@@ -150,14 +150,15 @@ struct Mode {
         on=held=false;
         return TurnedOff;
     }
-    // pressed: Switch bits held now. The game's photo mode wins.
-    unsigned step(unsigned pressed,bool snapshot) {
+    // pressed: Switch bits held now. blocked: the game's photo mode, a load,
+    // a cutscene or a video. It switches the camera off and keeps it off.
+    unsigned step(unsigned pressed,bool blocked) {
         const unsigned edges=pressed&~previous;
         previous=pressed;
-        if (on && snapshot) return stop();
+        if (on && blocked) return stop();
         if (edges&(ToggleKey|PadToggle)) {
             if (on) return stop();
-            if (snapshot) return NoEvent;
+            if (blocked) return NoEvent;
             on=true;
             held=false;
             return TurnedOn;
@@ -198,5 +199,49 @@ struct Overlay {
         if (same_fov(current.fov,written.fov)) target.fov=base.fov;
         return !same(target,current);
     }
+};
+
+// Near plane of the free camera in metres, so close views do not cut into
+// faces. A game value below it is kept.
+inline constexpr float freeNear=0.04f;
+
+// One camera property the free camera overrides, such as the near plane.
+// The game's latest value is kept apart from what this module wrote, so the
+// camera can be handed back once, like the pose.
+template<class T> struct Override {
+    bool valid{};
+    T base{},written{};
+    // The game's value, given what the camera holds now.
+    T game(T current) {
+        if (!valid || current!=written) base=current;
+        return base;
+    }
+    // Records value; returns whether the camera must be written.
+    bool want(T current,T value) {
+        written=value;
+        valid=true;
+        return current!=value;
+    }
+    // The game's value, only where the camera still holds what was written.
+    bool restore(T current,T &target) {
+        if (!valid) return false;
+        valid=false;
+        target=base;
+        return current==written && current!=base;
+    }
+};
+
+// The target's movement since the previous frame. Nothing on the first frame
+// or when the target changes, so a new target does not move the camera.
+struct Follow {
+    const void *target{};
+    Vec3 last{};
+    Vec3 step(const void *now,Vec3 at) {
+        const auto moved=now && now==target?at-last:Vec3{};
+        target=now;
+        last=at;
+        return moved;
+    }
+    void reset() {target=nullptr;}
 };
 }

@@ -19,6 +19,8 @@ struct Range {std::string_view name;float low,high;float Speeds::*field;};
 constexpr Range ranges[]={
     {"move_speed",0,1000,&Speeds::move},{"turn_speed",0,720,&Speeds::turn},{"roll_speed",0,720,&Speeds::roll},
     {"wheel_zoom",1,10,&Speeds::wheel},{"mouse_turn",0,10,&Speeds::mouse}};
+// Range of fov, in degrees, above the low end.
+constexpr float minGlobalFov=10;
 
 bool number(std::string_view text,float low,float high,float &out) {
     float value{};
@@ -49,8 +51,9 @@ Settings parse_settings(std::string_view text) {
     Settings s;
     s.present=true;
     bool section=false;
-    // One bit per key, then enabled, pad_toggle and the speeds.
+    // One bit per key, then enabled, pad_toggle, the speeds, follow and fov.
     constexpr unsigned enabledBit=1u<<KeyCount,padBit=enabledBit<<1,speedBit=padBit<<1;
+    constexpr unsigned followBit=speedBit<<std::size(ranges),fovBit=followBit<<1;
     unsigned seen{};
     while (!text.empty()) {
         const auto end=text.find('\n');
@@ -65,6 +68,12 @@ Settings parse_settings(std::string_view text) {
         bool ok=true;
         if (key=="enabled") {bit=enabledBit;ok=flag(value,s.enabled);}
         else if (key=="pad_toggle") {bit=padBit;ok=flag(value,s.padToggle);}
+        else if (key=="follow") {bit=followBit;ok=flag(value,s.follow);}
+        else if (key=="fov") {
+            bit=fovBit;
+            if (value=="off") s.fov=0;
+            else ok=number(value,minGlobalFov,maxFov,s.fov);
+        }
         else if (const auto r=std::find_if(std::begin(ranges),std::end(ranges),[&](const Range &x) {return x.name==key;});
                  r!=std::end(ranges)) {
             bit=speedBit<<(r-ranges);

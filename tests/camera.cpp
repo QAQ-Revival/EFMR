@@ -150,12 +150,52 @@ int overlay() {
     return 0;
 }
 
+int lens() {
+    // The near plane: the game's 0.3 is lowered, written once, handed back once.
+    Override<float> clip;
+    float value=std::min(clip.game(0.3f),freeNear);
+    if (value!=freeNear || !clip.want(0.3f,value)) return 70;
+    for (int i=0;i<2;++i)
+        if (clip.game(freeNear)!=0.3f || clip.want(freeNear,freeNear)) return 71;
+    // The game sets its value again on each push; a new game value is taken.
+    if (clip.game(0.5f)!=0.5f || !clip.want(0.5f,freeNear)) return 72;
+    float target{};
+    if (!clip.restore(freeNear,target) || target!=0.5f || clip.valid || clip.restore(freeNear,target)) return 73;
+    // The game rewrote it since: nothing to hand back.
+    clip.game(0.3f);
+    clip.want(0.3f,freeNear);
+    if (clip.restore(0.2f,target)) return 74;
+    // A game value already below the free one stays and is never written.
+    clip.game(0.01f);
+    if (clip.want(0.01f,std::min(0.01f,freeNear)) || clip.restore(0.01f,target)) return 75;
+    // The physical lens goes off and back on.
+    Override<bool> physical;
+    physical.game(true);
+    bool on{};
+    if (!physical.want(true,false) || !physical.restore(false,on) || !on) return 76;
+    return 0;
+}
+
+int follow() {
+    Follow f;
+    int a{},b{};
+    // Nothing on the first frame, then the target's movement.
+    if (!approx(f.step(&a,{1,2,3}),{0,0,0}) || !approx(f.step(&a,{1.5f,2,4}),{0.5f,0,1})) return 80;
+    // A new target does not move the camera, nor does a lost one.
+    if (!approx(f.step(&b,{9,9,9}),{0,0,0}) || !approx(f.step(nullptr,{}),{0,0,0}) ||
+        !approx(f.step(&b,{9,9,9}),{0,0,0})) return 81;
+    f.reset();
+    if (!approx(f.step(&b,{10,9,9}),{0,0,0}) || !approx(f.step(&b,{11,9,9}),{1,0,0})) return 82;
+    return 0;
+}
+
 int settings() {
     const Settings d;
     if (d.present || !d.enabled || !d.padToggle || d.keys[Toggle] || d.keys[Forward]!='W' || d.keys[Left]!='A' ||
         d.keys[Up]!=VK_SPACE || d.keys[Down]!=VK_CONTROL || d.keys[RollLeft]!='Q' || d.keys[Fast]!=VK_SHIFT ||
         d.keys[Reset]!=VK_HOME || d.keys[Hold]!=VK_F6 || d.hold!="f6" || d.speeds.move!=3 || d.speeds.turn!=120 ||
-        d.speeds.roll!=45 || d.speeds.wheel!=1.1f || d.speeds.mouse!=0.1f) return 60;
+        d.speeds.roll!=45 || d.speeds.wheel!=1.1f || d.speeds.mouse!=0.1f || d.follow || d.fov!=0 ||
+        d.free_camera() || d.global_fov()!=0) return 60;
     auto s=parse_settings("\xef\xbb\xbf; free camera\r\n[camera]\r\ntoggle = vk_f7\r\nenabled=on\r\n");
     if (!s.valid || !s.present || !s.enabled || s.keys[Toggle]!=VK_F7 || s.toggle!="f7" || s.keys[Back]!='S') return 61;
     s=parse_settings("[camera]\nenabled=off\npad_toggle=off\nforward=up\nback=down\nhold=off\nreset=;\n"
@@ -179,6 +219,18 @@ int settings() {
     // A rebound default frees its key for another action.
     s=parse_settings("[camera]\nforward=up\ntoggle=w\n");
     if (!s.valid || s.keys[Toggle]!='W') return 66;
+    // Follow and the field of view. The pad switch alone makes the free camera usable.
+    s=parse_settings("[camera]\nfollow=on\nfov=75\n");
+    if (!s.valid || !s.follow || s.fov!=75 || !s.free_camera() || s.global_fov()!=75) return 67;
+    s=parse_settings("[camera]\npad_toggle=off\nfov=150\n");
+    if (!s.valid || s.free_camera() || s.global_fov()!=150) return 68;
+    s=parse_settings("[camera]\nenabled=off\nfov=60\nfollow=off\n");
+    if (!s.valid || s.follow || s.free_camera() || s.global_fov()!=0) return 69;
+    s=parse_settings("[camera]\nfov=off\n");
+    if (!s.valid || s.fov!=0) return 90;
+    for (const char *bad:{"[camera]\nfov=10\n","[camera]\nfov=151\n","[camera]\nfov=wide\n","[camera]\nfov=70\nfov=80\n",
+                          "[camera]\nfollow=yes\n","[camera]\nfollow=on\nfollow=off\n"})
+        if (parse_settings(bad).valid) return 91;
     return 0;
 }
 }
@@ -188,5 +240,7 @@ int main() {
     if (const int r=free_camera()) return r;
     if (const int r=mode()) return r;
     if (const int r=overlay()) return r;
+    if (const int r=lens()) return r;
+    if (const int r=follow()) return r;
     return settings();
 }

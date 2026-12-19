@@ -23,6 +23,13 @@ constexpr const char *labels[]={"off","waiting for Unity","starting","unavailabl
 constexpr int32_t blockSource=0x5143;
 // Beyond.Input.GamepadKeyCode.
 enum Pad : int32_t {LeftStickBtn=3,RightStickBtn=6,ArrowUp=7,ArrowDown=8,LB=15,RB=17};
+// Beyond.Gameplay.View.DitherSource.CameraPitch.
+constexpr int32_t ditherPitch=2;
+// Il2CppTypeEnum of a generic instance such as List<Camera>.
+constexpr int GenericInst=21;
+// What the game shows instead of its world. The free camera yields to it.
+enum class Scene {None,Loading,Video,Cutscene};
+constexpr const char *scenes[]={"none","loading","video","cutscene"};
 
 // Generated entries. Vector2 comes back in RAX; Vector3 and Quaternion by
 // value pass through hidden pointers, as for the same C++ structs.
@@ -48,13 +55,20 @@ using Turn=void (*)(Object,float,float,const void *);
 using Zoom=void (*)(Object,float,bool,const void *);
 using Evaluate=void (*)(Object,Object,const void *);
 using Clear=void (*)(Object,const void *);
+using SetBool=void (*)(Object,bool,const void *);
+using GetInt=int32_t (*)(const void *);
+using SetDither=void (*)(Object,float,int32_t,const void *);
+// ScriptableRenderContext is one pointer, passed by value in a register.
+using Render=void (*)(Object,uint64_t,Object,const void *);
 
 struct Cam {
     uid::UnityApi api;
     il2cpp::Fields fields;
     Object (*class_from_type)(Object){};
     std::atomic<State> state{State::Idle};
-    std::atomic<bool> wanted{};
+    // The free camera can be switched on; the module connects (free camera
+    // or field of view).
+    std::atomic<bool> wanted{},needed{};
     std::atomic<DWORD> mainThread{};
     // Method infos, passed back to the methods they describe.
     struct {
@@ -62,6 +76,9 @@ struct Cam {
         Object getFov{},setFov{},mainCamera{},tick{},push{},turn{},zoom{};
         Object controller{},block{},blocked{},padKey{},stick{},trigger{},scroll{},axis{},player{},snapshot{};
         Object evaluate{},clear{};
+        Object getNear{},setNear{},getPhysical{},setPhysical{},frameCount{},render{};
+        Object instance{},loading{},loadingCg{},fmv{},timeline{},before{},after{};
+        Object mainChar{},entityPos{},setDither{};
     } m;
     GetObject transform{},mainCamera{};
     GetPose getPose{};
@@ -85,20 +102,39 @@ struct Cam {
     Weak (*gchandle_new)(Object,bool){};
     Weak mouseX{},mouseY{};
     Clear clear{};
+    GetFloat getNear{};
+    SetFloat setNear{};
+    GetBool getPhysical{};
+    SetBool setPhysical{};
+    GetInt frameCount{};
+    // GameInstance.get_instance, the scene checks and the main character.
+    GetStatic instance{};
+    GetBool loading{},loadingCg{},fmv{},timeline{},before{},after{};
+    GetStatic mainChar{};
+    GetVec entityPos{};
+    SetDither setDither{};
     // Originals, each stored before its hook is enabled.
     Tick tick{};
     Push push{};
     Turn turn{};
     Zoom zoom{};
     Evaluate evaluate{};
+    Render render{};
     size_t cachedPtr=SIZE_MAX,outputCamera=SIZE_MAX,snapshotSystem=SIZE_MAX;
+    // CameraState.Lens.FieldOfView from the start of the struct, and
+    // GameInstance.m_world and CameraMono.m_lastPitchOpacity.
+    size_t lensFov=SIZE_MAX,world=SIZE_MAX,pitchOpacity=SIZE_MAX;
     Object inputInstance{};
+    // Static fields: GameInstance.videoManager, GameWorld.levelLoader,
+    // cutsceneManager and dialogTimelineManager.
+    Object videoField{},loaderField{},cutsceneField{},dialogField{};
     // Written by the connecting thread before it publishes the state.
     std::string missing,note;
     std::atomic<unsigned> hooks{};
     // Published by the render thread under guard.
     std::mutex guard;
     Settings chosen,published;
+    float loggedFov{};
     std::atomic<unsigned> revision{};
     // Main thread only.
     unsigned applied{};
@@ -106,21 +142,32 @@ struct Cam {
     Mode mode;
     Free free;
     Overlay overlay;
+    // Near plane and physical lens of the camera.
+    Override<float> clip;
+    Override<bool> physical;
+    Follow follow;
     Weak camera{},blockedBy{};
     Object cameraSeen{},blockedSeen{};
     // The camera dither evaluator whose fades were cleared this session.
     Object cleared{};
     int64_t lastTick{},frequency{};
+    // Time.frameCount of the last frame driven, and of the last TailLateTick.
+    int32_t driven{},ticked{};
     bool busy{},swallow{},resetHeld{};
+    // The field of view goes into the game's camera state on each push.
+    bool fovLive{};
     // Counters for the report.
     std::atomic<bool> on{},held{},blockActive{};
-    std::atomic<uint64_t> overlays{},failures{},mouse{},wheel{},zooms{},reblocks{},clears{};
+    std::atomic<int> yielded{};
+    std::atomic<uint64_t> overlays{},failures{},mouse{},wheel{},zooms{},reblocks{},clears{},yields{};
+    std::atomic<uint64_t> untickedFrames{},fovPushes{};
     // Render thread only.
     struct Snapshot {
         State state=State::Idle;
         unsigned hooks{};
         bool on{},held{},blocked{};
-        uint64_t failures{},mouse{},wheel{},zooms{},reblocks{},clears{};
+        int yielded{};
+        uint64_t failures{},mouse{},wheel{},zooms{},reblocks{},clears{},yields{};
         bool operator==(const Snapshot &) const=default;
     } reported;
     unsigned attempts{};
@@ -158,23 +205,52 @@ void write(const Cam &s,Object camera,Object transform,const Pose &target,const 
     if (!same_fov(target.fov,current.fov)) s.setFov(camera,target.fov,s.m.setFov);
 }
 
+// The game sets both on each push. Close to a face its near plane cuts in,
+// and a physical lens would refit the field of view the free camera sets.
+void lens(Cam &s,Object camera) {
+    if (s.getNear) {
+        const float current=s.getNear(camera,s.m.getNear);
+        const float value=std::min(s.clip.game(current),freeNear);
+        if (s.clip.want(current,value)) s.setNear(camera,value,s.m.setNear);
+    }
+    if (s.getPhysical) {
+        const bool current=s.getPhysical(camera,s.m.getPhysical);
+        s.physical.game(current);
+        if (s.physical.want(current,false)) s.setPhysical(camera,false,s.m.setPhysical);
+    }
+}
+
 void overlay(Cam &s,Object camera) {
     const auto transform=s.transform(camera,s.m.transform);
     if (!transform) return;
     Pose current;
     read(s,camera,transform,current);
     const auto want=s.free.pose();
-    if (!s.overlay.update(current,want)) return;
-    write(s,camera,transform,want,current);
-    s.overlays.fetch_add(1,std::memory_order_relaxed);
+    if (s.overlay.update(current,want)) {
+        write(s,camera,transform,want,current);
+        s.overlays.fetch_add(1,std::memory_order_relaxed);
+    }
+    lens(s,camera);
 }
 
+void forget(Cam &s) {s.overlay.valid=s.clip.valid=s.physical.valid=false;}
+
+// Writes back only what still shows this module's values. Whatever the game
+// wrote since stays, so a fresh game pose is never replaced by an old one.
 void hand_back(Cam &s,Object camera) {
     const auto transform=camera?s.transform(camera,s.m.transform):nullptr;
-    if (!transform) {s.overlay.valid=false;return;}
+    if (!transform) {forget(s);return;}
     Pose current,target;
     read(s,camera,transform,current);
     if (s.overlay.restore(current,target)) write(s,camera,transform,target,current);
+    if (s.getNear) {
+        float clip{};
+        if (s.clip.restore(s.getNear(camera,s.m.getNear),clip)) s.setNear(camera,clip,s.m.setNear);
+    }
+    if (s.getPhysical) {
+        bool physical{};
+        if (s.physical.restore(s.getPhysical(camera,s.m.getPhysical),physical)) s.setPhysical(camera,physical,s.m.setPhysical);
+    }
 }
 
 // The main camera of the manager. A new camera starts from its own pose.
@@ -184,9 +260,21 @@ Object main_camera(Cam &s,Object manager) {
         if (s.camera) s.api.gchandle_free(s.camera);
         s.camera=camera?s.api.gchandle_new_weakref(camera,false):0;
         s.cameraSeen=camera;
-        s.overlay.valid=false;
+        forget(s);
     }
     return alive(s,camera)?camera:nullptr;
+}
+// The main camera last seen, for frames the game does not tick.
+Object last_camera(const Cam &s) {
+    const auto camera=s.camera?s.api.gchandle_get_target(s.camera):nullptr;
+    return alive(s,camera)?camera:nullptr;
+}
+// The brain's output camera, if it is the main camera.
+Object output(const Cam &s,Object brain) {
+    Object output{};
+    std::memcpy(&output,static_cast<char *>(brain)+s.outputCamera,sizeof(output));
+    const auto camera=last_camera(s);
+    return camera && output==camera?camera:nullptr;
 }
 
 // The character ignores its controls while this module's source is in
@@ -275,6 +363,39 @@ bool in_snapshot(const Cam &s) {
     return system && s.snapshot(system,s.m.snapshot);
 }
 
+Object read_static(const Cam &s,Object field) {
+    Object value{};
+    if (field) s.fields.field_static_get_value(field,&value);
+    return value;
+}
+// GameWorld statics are read only while a world exists, so its class has
+// its static data.
+Scene scene(const Cam &s) {
+    const auto game=s.instance?s.instance(s.m.instance):nullptr;
+    if (!game) return Scene::None;
+    if (s.fmv)
+        if (const auto video=read_static(s,s.videoField);video && s.fmv(video,s.m.fmv)) return Scene::Video;
+    Object world{};
+    std::memcpy(&world,static_cast<char *>(game)+s.world,sizeof(world));
+    if (!world) return Scene::None;
+    if (s.loading)
+        if (const auto loader=read_static(s,s.loaderField))
+            if (s.loading(loader,s.m.loading) || (s.loadingCg && s.loadingCg(loader,s.m.loadingCg))) return Scene::Loading;
+    if (s.timeline)
+        for (const auto field:{s.cutsceneField,s.dialogField})
+            if (const auto manager=read_static(s,field))
+                if (s.timeline(manager,s.m.timeline) || (s.before && s.before(manager,s.m.before)) ||
+                    (s.after && s.after(manager,s.m.after))) return Scene::Cutscene;
+    return Scene::None;
+}
+
+void follow(Cam &s) {
+    if (!s.mainChar || !s.entityPos) return;
+    const auto character=s.mainChar(s.m.mainChar);
+    const auto at=character?s.entityPos(character,s.m.entityPos):Vec3{};
+    s.free.position=s.free.position+s.follow.step(character,at);
+}
+
 float elapsed(Cam &s) {
     LARGE_INTEGER now{};
     QueryPerformanceCounter(&now);
@@ -291,15 +412,18 @@ void frame(Cam &s,Object manager) {
         s.applied=revision;
     }
     const bool wanted=s.wanted.load(std::memory_order_relaxed);
-    if (!wanted && !s.mode.on) {
+    const bool fov=s.active.global_fov()>0;
+    if (!wanted && !s.mode.on && !fov) {
         s.swallow=false;
+        s.fovLive=false;
         s.cleared=nullptr;
         release(s);
         return;
     }
-    const auto camera=main_camera(s,manager);
+    // Without a manager the game did not tick this frame.
+    const auto camera=manager?main_camera(s,manager):last_camera(s);
     const float dt=elapsed(s);
-    const bool focus=focused();
+    const bool focus=wanted && focused();
     const unsigned pressed=focus?keys(s):0;
     Device pad;
     bool snapshot{};
@@ -315,7 +439,19 @@ void frame(Cam &s,Object manager) {
     if (pressed&1u<<Toggle) switches|=ToggleKey;
     if (pressed&1u<<Hold) switches|=HoldKey;
     if (s.active.padToggle && pad.l3 && pad.r3) switches|=PadToggle;
-    const unsigned events=!wanted?s.mode.stop():camera?s.mode.step(switches,snapshot):NoEvent;
+    // Read when it can matter: the camera is on, a switch is held, or the
+    // field of view must leave the game's cutscenes alone.
+    Scene shown=Scene::None;
+    try {
+        if (s.mode.on || switches || fov) shown=scene(s);
+    } catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
+    const bool blocked=snapshot || shown!=Scene::None;
+    const unsigned events=!wanted?s.mode.stop():camera?s.mode.step(switches,blocked):NoEvent;
+    if ((events&TurnedOff) && shown!=Scene::None) {
+        s.yields.fetch_add(1,std::memory_order_relaxed);
+        s.yielded.store(int(shown),std::memory_order_relaxed);
+    }
+    s.fovLive=fov && !blocked;
     const bool driving=s.mode.driving() && camera;
     // Control goes back to the character first, whatever follows throws.
     if (!driving) release(s);
@@ -328,7 +464,7 @@ void frame(Cam &s,Object manager) {
         Pose current;
         if (transform) read(s,camera,transform,current);
         s.free.start(current);
-        s.overlay.valid=false;
+        forget(s);
     }
     const bool reset=((pressed&1u<<Reset) || (pad.r3 && !pad.l3));
     const bool resetEdge=reset && !s.resetHeld;
@@ -350,6 +486,13 @@ void frame(Cam &s,Object manager) {
         if (in.mouse.x || in.mouse.y) s.mouse.fetch_add(1,std::memory_order_relaxed);
         if (in.wheel) s.wheel.fetch_add(1,std::memory_order_relaxed);
     }
+    // Held included, so the character can be played with the camera in tow.
+    if (s.mode.on && s.active.follow) {
+        try {follow(s);} catch (...) {
+            s.follow.reset();
+            s.failures.fetch_add(1,std::memory_order_relaxed);
+        }
+    } else s.follow.reset();
     if (s.mode.on && camera) overlay(s,camera);
     s.on.store(s.mode.on,std::memory_order_relaxed);
     s.held.store(s.mode.held,std::memory_order_relaxed);
@@ -363,20 +506,54 @@ void tail_late_tick(Object self,float dt,const void *method) {
     if (!self || !on_main(s) || s.busy) return;
     s.busy=true;
     // A managed exception must not unwind into the game's caller.
-    try {frame(s,self);} catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
+    try {
+        if (s.frameCount) s.ticked=s.driven=s.frameCount(s.m.frameCount);
+        frame(s,self);
+    } catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
     s.busy=false;
 }
+// The field of view is written into the game's state for this push only,
+// so Cinemachine keeps its own lens and blends.
+struct LensFov {
+    float *at{};
+    float game{};
+    ~LensFov() {if (at) *at=game;}
+};
 void push_state(Object self,void *state,const void *method) {
     auto &s=cam();
+    const bool ours=self && on_main(s) && !s.busy && s.camera && (s.mode.on || s.fovLive);
+    const auto camera=ours?output(s,self):nullptr;
+    LensFov fov;
+    if (camera && state && s.fovLive && s.lensFov!=SIZE_MAX) {
+        fov.at=reinterpret_cast<float *>(static_cast<char *>(state)+s.lensFov);
+        fov.game=*fov.at;
+        *fov.at=s.active.global_fov();
+        s.fovPushes.fetch_add(1,std::memory_order_relaxed);
+    }
     s.push(self,state,method);
-    if (!self || !on_main(s) || s.busy || !s.mode.on || !s.camera) return;
-    Object output{};
-    std::memcpy(&output,static_cast<char *>(self)+s.outputCamera,sizeof(output));
-    const auto camera=s.api.gchandle_get_target(s.camera);
-    if (!camera || output!=camera || !alive(s,camera)) return;
+    if (!camera || !s.mode.on) return;
     s.busy=true;
     try {overlay(s,camera);} catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
     s.busy=false;
+}
+// Unity renders each frame, also while Time.timeScale is 0 and the game's
+// ticks stop. Once TailLateTick has missed a whole frame, each frame is
+// driven here, before the cameras are culled. A render earlier in a frame
+// the game still ticks, such as a render texture, leaves the frame alone.
+void render(Object self,uint64_t context,Object cameras,const void *method) {
+    auto &s=cam();
+    if (self && on_main(s) && !s.busy && s.camera && (s.mode.on || s.wanted.load(std::memory_order_relaxed))) {
+        s.busy=true;
+        try {
+            if (const int32_t now=s.frameCount(s.m.frameCount);now!=s.driven && now-s.ticked>1) {
+                s.driven=now;
+                frame(s,nullptr);
+                s.untickedFrames.fetch_add(1,std::memory_order_relaxed);
+            }
+        } catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
+        s.busy=false;
+    }
+    s.render(self,context,cameras,method);
 }
 // Turns and zoom of the game camera. Dropped while the free camera drives,
 // so the game camera stays where it is. The free camera reads the devices.
@@ -389,6 +566,17 @@ void on_zoom(Object self,float delta,bool tween,const void *method) {
     if (!s.swallow || !on_main(s)) {s.zoom(self,delta,tween,method);return;}
     s.zooms.fetch_add(1,std::memory_order_relaxed);
 }
+// _ClearDither leaves the main character's pitch fade, a source of its own.
+// Clears it and records full opacity as the last pitch fade, so the game
+// sets its own value again once the evaluation resumes.
+void clear_pitch(Cam &s,Object dither) {
+    if (!s.setDither || !s.mainChar || s.pitchOpacity==SIZE_MAX) return;
+    const auto character=s.mainChar(s.m.mainChar);
+    if (!character) return;
+    s.setDither(character,1.f,ditherPitch,s.m.setDither);
+    const float opaque=1;
+    std::memcpy(static_cast<char *>(dither)+s.pitchOpacity,&opaque,sizeof(opaque));
+}
 // The game fades characters, weapons and NPCs between the camera and its
 // target and close to the camera. A free camera reaches distances the game
 // camera never does, so while it is on (held included) the evaluation is
@@ -398,7 +586,10 @@ void evaluate_dither(Object self,Object camera,const void *method) {
     if (!self || !on_main(s) || !s.mode.on) {s.evaluate(self,camera,method);return;}
     if (self==s.cleared) return;
     s.cleared=self;
-    try {s.clear(self,s.m.clear);} catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
+    try {
+        s.clear(self,s.m.clear);
+        clear_pitch(s,self);
+    } catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
     s.clears.fetch_add(1,std::memory_order_relaxed);
 }
 
@@ -440,6 +631,15 @@ bool discover(Cam &s,Object domain) {
     const auto snapshot=type("Beyond.Gameplay","SnapshotSystem");
     const auto dither=type("Beyond.Gameplay.View","CameraMono");
     const auto legacy=type("UnityEngine","Input");
+    const auto unityTime=type("UnityEngine","Time");
+    const auto pipeline=type("HG.Rendering.Runtime","HGRenderPipeline");
+    const auto cameraState=type("Cinemachine","CameraState");
+    const auto world=type("Beyond.Gameplay.Core","GameWorld");
+    const auto loader=type("Beyond.Gameplay.Core","GameLevelLoader");
+    const auto video=type("Beyond.Gameplay.View","VideoManager");
+    const auto timeline=type("Beyond.Gameplay.Core","MainStreamTimelineManagerBase");
+    const auto entity=type("Beyond.Gameplay.Core","Entity");
+    const auto viewUtils=type("Beyond.Gameplay.View","ViewUtils");
     s.missing.clear();
     s.note.clear();
     auto add=[](std::string &list,const std::string &item) {list+=(list.empty()?"":",")+item;};
@@ -516,6 +716,52 @@ bool discover(Cam &s,Object domain) {
         m.push=nullptr;
         add(s.note,brain?"no brain hook ("+signatures(api,brain,"PushStateToUnityCamera")+")":"no CinemachineBrain");
     }
+    want(m.getNear,camera,"Camera","get_nearClipPlane",Float,{});
+    want(m.setNear,camera,"Camera","set_nearClipPlane",Void,{{Float}});
+    if (!m.getNear || !m.setNear) m.getNear=m.setNear=nullptr;
+    want(m.getPhysical,camera,"Camera","get_usePhysicalProperties",Boolean,{});
+    want(m.setPhysical,camera,"Camera","set_usePhysicalProperties",Void,{{Boolean}});
+    if (!m.getPhysical || !m.setPhysical) m.getPhysical=m.setPhysical=nullptr;
+    // Field offsets of value types count the boxed object header.
+    constexpr size_t header=2*sizeof(void *);
+    if (const auto field=cameraState?s.fields.class_get_field_from_name(cameraState,"Lens"):nullptr)
+        if (const auto lens=s.class_from_type(s.fields.field_get_type(field)))
+            if (const auto fov=s.fields.class_get_field_from_name(lens,"FieldOfView"))
+                s.lensFov=s.fields.field_get_offset(field)-header+s.fields.field_get_offset(fov)-header;
+    if (s.lensFov==SIZE_MAX) add(s.note,"no CameraState.Lens.FieldOfView");
+    // Frames the game does not tick are driven from the render pipeline.
+    want(m.frameCount,unityTime,"Time","get_frameCount",Int32,{},true);
+    if (m.frameCount) want(m.render,pipeline,"HGRenderPipeline","Render",Void,{{ValueType},{GenericInst}});
+    // What the game shows instead of its world.
+    want(m.instance,game,"GameInstance","get_instance",Class,{},true);
+    if (game)
+        if (auto field=s.fields.class_get_field_from_name(game,"m_world")) s.world=s.fields.field_get_offset(field);
+    if (s.world==SIZE_MAX) m.instance=nullptr;
+    auto statics=[&](Object &slot,Object klass,const char *label,const char *name) {
+        slot=klass?s.fields.class_get_field_from_name(klass,name):nullptr;
+        if (!slot) add(s.note,std::string("no ")+label+'.'+name);
+        return slot!=nullptr;
+    };
+    if (statics(s.videoField,game,"GameInstance","videoManager"))
+        want(m.fmv,video,"VideoManager","get_isPlayingFMV",Boolean,{});
+    if (statics(s.loaderField,world,"GameWorld","levelLoader")) {
+        want(m.loading,loader,"GameLevelLoader","get_isLoading",Boolean,{});
+        want(m.loadingCg,loader,"GameLevelLoader","get_isPlayingLoadingCg",Boolean,{});
+    }
+    if (statics(s.cutsceneField,world,"GameWorld","cutsceneManager") &&
+        statics(s.dialogField,world,"GameWorld","dialogTimelineManager")) {
+        want(m.timeline,timeline,"MainStreamTimelineManagerBase","get_isMainTimelinePlaying",Boolean,{});
+        want(m.before,timeline,"MainStreamTimelineManagerBase","get_isInBeforeScreen",Boolean,{});
+        want(m.after,timeline,"MainStreamTimelineManagerBase","get_isInAfterScreen",Boolean,{});
+    }
+    if (!m.instance) add(s.note,"no GameInstance.m_world");
+    // The main character: following and its pitch fade.
+    want(m.mainChar,controller,"PlayerController","GetMainCharacter",Class,{},true);
+    want(m.entityPos,entity,"Entity","get_position",ValueType,{});
+    want(m.setDither,viewUtils,"ViewUtils","SetEntityDither",Void,{{Class},{Float},integer},true);
+    if (dither)
+        if (auto field=s.fields.class_get_field_from_name(dither,"m_lastPitchOpacity")) s.pitchOpacity=s.fields.field_get_offset(field);
+    if (s.pitchOpacity==SIZE_MAX) add(s.note,"no CameraMono.m_lastPitchOpacity");
     return s.missing.empty();
 }
 
@@ -547,6 +793,23 @@ bool link(Cam &s,HMODULE game) {
     bind(m.player,s.player,"get_player",false);
     bind(m.snapshot,s.snapshot,"get_isInSnapshotMode",false);
     bind(m.clear,s.clear,"_ClearDither",false);
+    bind(m.getNear,s.getNear,"get_nearClipPlane",false);
+    bind(m.setNear,s.setNear,"set_nearClipPlane",false);
+    if (!s.getNear || !s.setNear) s.getNear=nullptr;
+    bind(m.getPhysical,s.getPhysical,"get_usePhysicalProperties",false);
+    bind(m.setPhysical,s.setPhysical,"set_usePhysicalProperties",false);
+    if (!s.getPhysical || !s.setPhysical) s.getPhysical=nullptr;
+    bind(m.frameCount,s.frameCount,"get_frameCount",false);
+    bind(m.instance,s.instance,"get_instance",false);
+    bind(m.fmv,s.fmv,"get_isPlayingFMV",false);
+    bind(m.loading,s.loading,"get_isLoading",false);
+    bind(m.loadingCg,s.loadingCg,"get_isPlayingLoadingCg",false);
+    bind(m.timeline,s.timeline,"get_isMainTimelinePlaying",false);
+    bind(m.before,s.before,"get_isInBeforeScreen",false);
+    bind(m.after,s.after,"get_isInAfterScreen",false);
+    bind(m.mainChar,s.mainChar,"GetMainCharacter",false);
+    bind(m.entityPos,s.entityPos,"get_position",false);
+    bind(m.setDither,s.setDither,"SetEntityDither",false);
     return s.missing.empty();
 }
 
@@ -572,6 +835,7 @@ unsigned install(Cam &s,HMODULE game) {
     if (s.m.zoom) hook(s.m.zoom,&on_zoom,s.zoom,"Zoom",false);
     if (s.clear) hook(s.m.evaluate,&evaluate_dither,s.evaluate,"EvaluateAllTouchedEntities",false);
     if (s.m.push) hook(s.m.push,&push_state,s.push,"PushStateToUnityCamera",false);
+    if (s.frameCount && s.m.render) hook(s.m.render,&render,s.render,"HGRenderPipeline.Render",false);
     hook(s.m.turn,&on_input,s.turn,"OnInput",true);
     // The per-frame entry that reads input and drives the camera comes last,
     // and only once the camera input can be taken over.
@@ -629,20 +893,30 @@ void configure(const std::filesystem::path &base,const Scripts &scripts,std::ost
         s.published=next;
     }
     s.revision.fetch_add(1,std::memory_order_release);
-    // Without a way to switch it on, stay disconnected.
-    const bool enabled=next.present && next.enabled && (next.keys[Toggle] || next.padToggle);
-    if (s.wanted.exchange(enabled)!=enabled) log<<"Free camera "<<(enabled?"requested":"released")<<'\n';
+    // Without a way to switch the free camera on and without a field of
+    // view, stay disconnected.
+    const bool wanted=next.free_camera();
+    const float fov=next.global_fov();
+    const bool needed=wanted || fov>0;
+    if (s.wanted.exchange(wanted)!=wanted) log<<"Free camera "<<(wanted?"requested":"released")<<'\n';
+    if (fov!=s.loggedFov) {
+        s.loggedFov=fov;
+        log<<"Camera field of view ";
+        if (fov>0) log<<fov<<'\n';
+        else log<<"released\n";
+    }
+    s.needed.store(needed);
     const auto state=s.state.load();
-    if (enabled && (state==State::Idle || state==State::Unavailable)) {
+    if (needed && (state==State::Idle || state==State::Unavailable)) {
         s.attempts=0;
         s.nextAttempt=0;
         s.state.store(State::Pending);
-    } else if (!enabled && state==State::Pending) s.state.store(State::Idle);
+    } else if (!needed && state==State::Pending) s.state.store(State::Idle);
 }
 
 void on_frame() {
     auto &s=cam();
-    if (s.state.load()!=State::Pending || !s.wanted.load()) return;
+    if (s.state.load()!=State::Pending || !s.needed.load()) return;
     // The device and the first frames can predate the managed game code.
     // Leave the launch handshake a few seconds, then retry with backoff.
     const auto now=GetTickCount64();
@@ -661,14 +935,15 @@ void on_frame() {
 
 void report(std::ostream &log) {
     auto &s=cam();
-    const Cam::Snapshot now{s.state.load(),s.hooks.load(),s.on.load(),s.held.load(),s.blockActive.load(),
-        s.failures.load(),s.mouse.load(),s.wheel.load(),s.zooms.load(),s.reblocks.load(),s.clears.load()};
+    const Cam::Snapshot now{s.state.load(),s.hooks.load(),s.on.load(),s.held.load(),s.blockActive.load(),s.yielded.load(),
+        s.failures.load(),s.mouse.load(),s.wheel.load(),s.zooms.load(),s.reblocks.load(),s.clears.load(),s.yields.load()};
     if (now==s.reported) return;
     s.reported=now;
     log<<"Free camera "<<labels[unsigned(now.state)]<<(s.wanted.load()?"":" (switched off)")<<" hooks="<<now.hooks
        <<" on="<<now.on<<" mode="<<(now.held?"held":"free")<<" blocked="<<now.blocked<<" reblocks="<<now.reblocks
        <<" mouseFrames="<<now.mouse<<" wheelFrames="<<now.wheel<<" zooms="<<now.zooms<<" fadeClears="<<now.clears
-       <<" overlays="<<s.overlays.load()<<" failures="<<now.failures;
+       <<" yields="<<now.yields<<" lastYield="<<scenes[now.yielded]<<" untickedFrames="<<s.untickedFrames.load()
+       <<" fovPushes="<<s.fovPushes.load()<<" overlays="<<s.overlays.load()<<" failures="<<now.failures;
     // Written by the connecting thread before it publishes the state.
     if (now.state==State::Unavailable && !s.missing.empty()) log<<" missing="<<s.missing;
     if ((now.state==State::Ready || now.state==State::Unavailable) && !s.note.empty()) log<<" ("<<s.note<<')';

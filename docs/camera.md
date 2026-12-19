@@ -2,6 +2,8 @@
 
 Version 0.1.0.225 added a free camera. From version 0.1.0.228 it uses the game's ordinary controls. Version 0.1.0.231 keeps nearby characters visible. Version 1.1.0.235 reads the mouse from Unity. When the free camera is on, the keyboard, mouse, wheel and gamepad fly the game's own main camera instead of moving the character. The game then culls and renders from the new view, and computes the previous-frame matrices and DLSS motion vectors itself.
 
+From version 1.1.0.241 the free camera gives way to loading screens, cutscenes and videos, lowers the near plane for close views, keeps moving while the game is paused, and can follow the main character. The same file can also set the field of view of the game camera.
+
 The runtime reads the optional `efmr-camera.ini` file beside the runtime DLL at startup and on F10. Leave the file absent to keep the feature off. The runtime then neither connects to the game code nor installs hooks. Use UTF-8 and at most 4096 bytes, including any BOM. An invalid file retains the previous selection.
 
 The file needs the `[camera]` section. Every key can be omitted. These are the defaults. `toggle` has no default; the example uses `f7`.
@@ -27,9 +29,11 @@ turn_speed=120
 roll_speed=45
 wheel_zoom=1.1
 mouse_turn=0.1
+follow=off
+fov=off
 ```
 
-The feature stays off unless the file names a `toggle` key or leaves `pad_toggle=on`.
+The free camera stays off unless the file names a `toggle` key or leaves `pad_toggle=on`. With neither, and with `fov=off`, the runtime does not connect. `enabled=off` turns off both the free camera and `fov`.
 
 Key names are the same as in script key bindings: `a` to `z`, `0` to `9`, other single characters on the current keyboard layout, `f1` to `f24` except `f10`, `numpad0` to `numpad9`, `add`, `subtract`, `multiply`, `divide`, `decimal`, `up`, `down`, `left`, `right`, `prior` (Page Up), `next` (Page Down), `home`, `end`, `insert`, `delete`, `space`, `return`, `back`, `tab`, `escape`, `shift`, `control`, `alt`, `oem_2`, `oem_5` and the mouse buttons `lbutton`, `rbutton`, `mbutton`, `xbutton1` and `xbutton2`. A `vk_` prefix is accepted. Each action takes one key, not a combination. A character that has no key on the current layout is rejected. `off` unbinds an action. Two actions cannot share a key. If a script or the enabled menu uses the `toggle` or `hold` key alone, the script takes precedence. The runtime then disables that key and writes, for example, `Free camera hold conflict key=f6` to the log. The hold function, or the keyboard switch, is then unavailable. To get it back, set the key to one that no script uses alone, for example `hold=f8` or `hold=end`, and press F10. The key names of version 0.1.0.225 (`yaw_left`, `lock`, `zoom_in`, `faster`, `zoom_speed` and the others) are no longer accepted. A file that still contains them is invalid.
 
@@ -38,8 +42,11 @@ Key names are the same as in script key bindings: `a` to `z`, `0` to `9`, other 
 * Press `toggle`, or press both sticks of a gamepad together, to switch the free camera on or off. Set `pad_toggle=off` to disable the gamepad switch.
 * The camera starts where the game camera is and stays there until moved. It no longer follows the character.
 * Press `hold` to leave the camera in place and give the controls back to the character. This lets you play from a fixed viewpoint. Press `hold` again to fly the camera again.
-* Switching off returns the view to the game camera.
+* Switching off returns the view to the game camera. Only what the free camera last set is returned: anything the game camera has changed since stays as the game set it.
 * The free camera cannot be switched on while the game's photo mode is open. Opening photo mode switches it off.
+* The free camera also gives way to the game while it loads a map (the loading screen and its video included), plays a cutscene or a timeline dialogue, including the fades before and after, or plays a full-screen video. Any of these switches it off, and it cannot be switched on until they end. It stays off afterwards; press `toggle` to fly again.
+* With `follow=on`, the camera moves with the main character while it is on, held included. Turning stays free. Switching to another character does not move the camera; it then follows the new one. Hold together with `follow=on` gives a camera that keeps its offset while you play.
+* The free camera keeps working while the game is paused, for example when something sets the game's time scale to 0. Movement uses real time, not game time.
 
 ## Controls
 
@@ -61,7 +68,13 @@ The runtime reads gamepads through the game, so every gamepad the game supports 
 
 The mouse turns the camera while the game hides the cursor. Each frame the runtime reads Unity's `Mouse X` and `Mouse Y` axes, which report the movement of the mouse itself. It never reads or moves the cursor, which the game holds in place while hidden. Moving right turns right and moving up looks up. While the game shows the cursor, for example in a menu, the mouse does not turn the camera. The right stick adds its own turn.
 
-The game fades characters, weapons and NPCs that come close to the camera or stand between the camera and its target. While the free camera is on, including while it is held, the runtime pauses this fade and restores anything already faded. Switching off resumes the game's behaviour.
+The game fades characters, weapons and NPCs that come close to the camera or stand between the camera and its target, and fades the main character when the camera looks steeply up or down. While the free camera is on, including while it is held, the runtime pauses these fades and restores anything already faded. Switching off resumes the game's behaviour.
+
+While the free camera is on, the near plane is at most 0.04 metres, so a close view does not cut into faces, and the camera's physical lens mode is off, so the field of view is the one the free camera sets. Switching off returns both.
+
+## Field of view
+
+`fov` sets the vertical field of view of the game camera in degrees, from just above 10 to 150. `off` leaves it to the game. The value replaces the game's own field of view, including its changes while aiming or using skills. Cutscenes, timeline dialogues, videos, loading screens and photo mode keep the game's value. The free camera starts from this value and zooms from it. Reset returns to it.
 
 ## Speeds
 
@@ -77,12 +90,15 @@ A frame never advances by more than 0.1 seconds.
 
 The runtime log contains a `Free camera` line when the state or a counter changes, at most once per statistics interval.
 
-* `hooks` counts the installed engine hooks, at most 5.
+* `hooks` counts the installed engine hooks, at most 6.
 * `on` shows the switch. `mode` is `free` or `held`.
 * `blocked` shows whether the character's controls are blocked. `reblocks` counts how often the block had to be applied again.
 * `mouseFrames` counts the frames in which the mouse turned the camera. `wheelFrames` counts the frames in which the wheel zoomed.
 * `zooms` counts the game zoom requests taken over.
 * `fadeClears` counts how often the runtime restored faded characters when the free camera took over.
+* `yields` counts how often the free camera switched off for a load, cutscene or video. `lastYield` is `loading`, `cutscene`, `video` or `none`.
+* `untickedFrames` counts the frames the runtime drove itself because the game did not update its camera, for example while paused.
+* `fovPushes` counts the frames in which `fov` replaced the game's field of view.
 * `overlays` counts the frames in which the runtime changed the camera.
 * `failures` counts errors from the game code that the runtime caught.
 * An `unavailable` line lists the missing game methods. Notes in parentheses list optional inputs that are not available.
