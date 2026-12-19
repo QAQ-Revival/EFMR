@@ -12,8 +12,9 @@ EFMR runs from its own folder. QAQR starts the game through `EFMRLoader.exe`, wh
 | `Core\EFMI` | The EFMI script library (API, merged skeleton, shape keys, text) that Mods call. Always loaded. It comes from [EFMI-Package](https://github.com/QAQ-Revival/EFMI-Package) under GPL-3.0. |
 | `Mods` | Mods, including native packs with `ef-vulkan.mod`. |
 | `efmr-*.ini` | Optional settings: `camera`, `hdr`, `hunting`, `names`, `options`, `uid`. See the other documents. |
-| `efmr-user.ini` | Values saved by native menus. |
+| `efmr-user.ini` | Values saved by native menus. Written to `efmr-user.ini.tmp`, flushed to disk, then swapped in, so a crash never leaves a partial file. |
 | `efmr.log` | Rewritten at every launch. Captures are kept as `efmr-capture-N.log`. |
+| `efmr.previous.log` | The log of the previous launch, replaced at every launch. A log kept as a capture does not become this file. |
 | `ShaderCache\EFMR` | Pipeline cache and captured programs. |
 
 The default `d3dx.ini` includes `Core\EFMI\main.ini`, scans `Mods` and skips `DISABLED*` and `desktop.ini`.

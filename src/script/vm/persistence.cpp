@@ -1,5 +1,7 @@
 #include "machine.h"
 #include <fstream>
+#include <sstream>
+#include <windows.h>
 
 namespace ef {
 namespace fs = std::filesystem;
@@ -85,21 +87,30 @@ bool Scripts::persist(const fs::path &path) {
         else updated[s.name]=s.val;
     }
     if (updated==impl->saved) {impl->changedValues.clear();return true;}
+    std::ostringstream text;
+    text.precision(9);
+    text<<"[Constants]\r\n";
+    for(const auto &[name,value]:updated) text<<name<<" = "<<value<<"\r\n";
+    const auto bytes=text.str();
+    // The new contents reach the disk before they replace the file. A crash
+    // at any point leaves either the previous file or the complete new one.
     auto tmp=path;tmp+=".tmp";
-    std::ofstream f(tmp,std::ios::trunc);
-    f << "[Constants]\n";
-    f.precision(9);
-    for(const auto &[name,value]:updated) f<<name<<" = "<<value<<'\n';
-    f.close();
-    if (!f) return false;
-    std::error_code ec;
+    const HANDLE file=CreateFileW(tmp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if (file==INVALID_HANDLE_VALUE) return false;
+    DWORD written=0;
+    const bool stored=WriteFile(file,bytes.data(),DWORD(bytes.size()),&written,nullptr) &&
+        written==bytes.size() && FlushFileBuffers(file);
+    CloseHandle(file);
+    if (!stored) return false;
     // A just-closed file can remain briefly locked on Windows. Retry
     // only this rename, without sleeping or rewriting the settings.
-    for (unsigned attempt=0;attempt<5;++attempt) {
-        fs::rename(tmp,path,ec);
-        if (ec!=std::errc::permission_denied && ec!=std::errc::device_or_resource_busy) break;
+    bool moved=false;
+    for (unsigned attempt=0;attempt<5 && !moved;++attempt) {
+        moved=MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
+        const auto error=moved?DWORD(ERROR_SUCCESS):GetLastError();
+        if (error!=ERROR_ACCESS_DENIED && error!=ERROR_SHARING_VIOLATION && error!=ERROR_LOCK_VIOLATION) break;
     }
-    if (ec) return false;
+    if (!moved) return false;
     impl->saved=std::move(updated);
     impl->changedValues.clear();
     return true;

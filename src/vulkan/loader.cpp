@@ -186,6 +186,10 @@ bool start_runtime(HMODULE loader, const fs::path &base) {
     rt = new Runtime();
     rt->base = base;
     keep_capture_log(base);
+    // The previous session's log survives one restart, for reports after a
+    // crash or hang. A log just kept as a capture is no longer there.
+    std::error_code previous;
+    fs::rename(base / "efmr.log", base / "efmr.previous.log", previous);
     rt->log.open(base / "efmr.log", std::ios::trunc);
 #define GET(fn) api.fn = reinterpret_cast<PFN_vk##fn>(GetProcAddress(loader, "vk" #fn));
     EF_VULKAN_API(GET)
