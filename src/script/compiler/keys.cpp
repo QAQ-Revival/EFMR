@@ -85,6 +85,8 @@ void Compiler::load_key(const Section &section,Id key,const fs::path &dir) {
     }
     if (preset) program.presets.insert_or_assign(resolve(section.name),Preset{std::move(binding),required});
     else {
+        binding.scope=space;
+        binding.section=section.name;
         program.keys.push_back(std::move(binding));
         ++program.stats.keys;
     }

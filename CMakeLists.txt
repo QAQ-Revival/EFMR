@@ -83,6 +83,8 @@ add_library(efrules STATIC
   src/script/key_latch.cpp src/script/key_latch.h
   src/script/reload.cpp src/script/reload.h
   src/script/syntax.h
+  src/control/protocol.cpp src/control/protocol.h
+  src/control/pipe.cpp src/control/pipe.h
 
   src/script/compiler/compile_commands.cpp
   src/script/compiler/clear.cpp
@@ -143,11 +145,12 @@ add_library(efrules STATIC
   src/script/redirect.h src/script/vm/redirect.cpp
   src/script/vm/menu.cpp
   src/script/vm/menu_palette.cpp
+  src/script/vm/control.cpp
   src/script/vm/persistence.cpp
   src/script/vm/pools.cpp
   src/script/vm/resources.cpp
 )
-target_link_libraries(efrules PRIVATE windowscodecs ole32 pcre2-8-static)
+target_link_libraries(efrules PRIVATE windowscodecs ole32 advapi32 pcre2-8-static)
 target_include_directories(efrules PUBLIC src)
 
 add_library(efruntime STATIC
@@ -272,6 +275,7 @@ add_library(efruntime STATIC
   src/vulkan/draw/state.h
 
   src/vulkan/frame/activity.h
+  src/vulkan/frame/control.cpp src/vulkan/frame/control.h
   src/vulkan/frame/frame.cpp src/vulkan/frame/frame.h src/vulkan/frame/reload.cpp
   src/vulkan/frame/frame_clock.h
   src/vulkan/frame/frame_trace.h
@@ -494,6 +498,10 @@ add_test(NAME script_clear COMMAND script_clear_tests)
 add_executable(menu_palette_tests tests/menu_palette.cpp)
 target_link_libraries(menu_palette_tests PRIVATE efrules)
 add_test(NAME menu_palette COMMAND menu_palette_tests)
+add_executable(control_tests tests/control.cpp)
+target_link_libraries(control_tests PRIVATE efrules)
+add_test(NAME control COMMAND control_tests)
+set_tests_properties(control PROPERTIES TIMEOUT 30)
 add_executable(native_options_tests tests/native_options.cpp)
 target_link_libraries(native_options_tests PRIVATE efrules)
 add_test(NAME native_options COMMAND native_options_tests)

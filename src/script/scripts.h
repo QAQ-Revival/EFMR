@@ -129,12 +129,25 @@ struct Statistics {
     MaterialFeatures features;
     uint64_t instructions{}, dispatches{}, matches{}, errors{}, keyActivations{},coreNs{},missingTextures{};
 };
+// An operation from the control channel. present() applies it where the
+// same user input would apply and stores the outcome. Pending means it did
+// not run in this frame. The span is not retained after present().
+struct ControlAction {
+    enum Kind : uint8_t {Key,Button,Slider} kind{};
+    enum Outcome : uint8_t {Pending,Applied,NotFound,Unsupported,Inactive,Unavailable,Range,MenuDisabled,Failed};
+    u32 target{},control{};
+    // Back for a cycle key, secondary for a button.
+    bool alternate{};
+    float value{};
+    Outcome outcome=Pending;
+};
 struct Frame {
     float time{}, cursorX{}, cursorY{};
     u32 width{}, height{};
     std::function<bool(std::string_view)> pressed;
     float dpi=96;
     bool focused=true;
+    std::span<ControlAction> actions;
 };
 struct OverlayItem {
     std::filesystem::path vertex,pixel;
@@ -152,6 +165,7 @@ struct OverlayItem {
     std::array<float,4> clearColor{};
 };
 namespace script { struct Machine; }
+namespace control { struct Snapshot; }
 class Scripts {
     friend class ScriptReload;
     friend class ScriptSetup;
@@ -191,6 +205,11 @@ public:
     Output execute(const Input &draw);
     const Statistics &stats() const;
     std::string diagnostics(size_t limit = 6) const;
+    // Total count of recorded loading and execution faults.
+    size_t failure_count() const;
+    // Key bindings and native menu controls in the order that control
+    // actions address them. Frame thread only.
+    void describe(control::Snapshot &out);
     float value(std::string name) const;
     bool defined(std::string name) const;
 };

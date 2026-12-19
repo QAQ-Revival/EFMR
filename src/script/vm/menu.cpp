@@ -14,11 +14,30 @@ void Machine::update_menus() {
     event.scalar=[&](Id id){return eval(id);};
     event.focused=frame.focused;
     const auto begin=menu.size();
-    for (auto &panel:program.menus) {
+    for (auto &action:frame.actions)
+        if (action.kind!=ControlAction::Key && action.target>=program.menus.size()) action.outcome=ControlAction::NotFound;
+    for (u32 index=0;index<program.menus.size();++index) {
+        auto &panel=program.menus[index];
         budget=500000;
+        // At most one control action per menu and frame. Others wait.
+        ControlAction *remote=nullptr;
+        for (auto &action:frame.actions)
+            if (action.kind!=ControlAction::Key && action.target==index && action.outcome==ControlAction::Pending) {
+                remote=&action;
+                break;
+            }
+        event.remote.reset();
         try {
             if (panel.held) set(std::exchange(panel.held,0),0.f);
             event.active=options.menu && !occupied && eval(panel.enabled)!=0;
+            // A focused legacy menu blocks clicks, not remote actions.
+            if (remote) {
+                if (!options.menu) remote->outcome=ControlAction::MenuDisabled;
+                else if (!event.active && eval(panel.enabled)==0) remote->outcome=ControlAction::Inactive;
+                else event.remote=menu::Remote{remote->control,remote->alternate,
+                    remote->kind==ControlAction::Slider?std::optional<float>(remote->value):std::nullopt};
+                if (!event.remote) remote=nullptr;
+            }
             event.character=event.active && (!panel.character || eval(panel.character)!=0);
             auto &values=panel.values;
             values.clear();
@@ -41,6 +60,17 @@ void Machine::update_menus() {
                 return true;
             };
             auto result=panel.controller.update(event,menuFocus,values);
+            if (remote) {
+                using Remote=menu::RemoteResult;
+                switch (result.remote) {
+                case Remote::Applied:remote->outcome=ControlAction::Applied;break;
+                case Remote::Missing:remote->outcome=ControlAction::NotFound;break;
+                case Remote::Unsupported:remote->outcome=ControlAction::Unsupported;break;
+                case Remote::Unavailable:remote->outcome=ControlAction::Unavailable;break;
+                case Remote::Range:remote->outcome=ControlAction::Range;break;
+                default:remote->outcome=ControlAction::Failed;break;
+                }
+            }
             if (!result.changes.valid) throw Fault{"invalid native menu action"};
             for (auto edit:result.changes.writes) set(panel.variables.at(edit.field),edit.value);
             if (result.heldField!=menu::none) {
@@ -75,6 +105,7 @@ void Machine::update_menus() {
         } catch (const Fault &e) {
             panel.controller.hide(menuFocus);
             record_fault(e.what);
+            if (remote) remote->outcome=ControlAction::Failed;
         }
     }
     // A later shortcut can take ownership from an earlier panel. Publish

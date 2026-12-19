@@ -134,6 +134,9 @@ void Machine::present_frame(const Frame &f) {
     for (auto id:program.present) invoke(id);
     update_keys();
     if (!program.menus.empty()) update_menus();
+    else for (auto &action:frame.actions)
+        if (action.kind!=ControlAction::Key) action.outcome=ControlAction::NotFound;
     for(auto id:program.post) invoke(id);
+    frame.actions={};
 }
 } // namespace ef::script

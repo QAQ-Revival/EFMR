@@ -19,6 +19,8 @@ EFMR runs from its own folder. QAQR starts the game through `EFMRLoader.exe`, wh
 
 The default `d3dx.ini` includes `Core\EFMI\main.ini`, scans `Mods` and skips `DISABLED*` and `desktop.ini`.
 
+While the game runs, QAQR can reload, hide and operate the mods through a named pipe. See [Manager control pipe](control.md).
+
 ## Loader
 
 ```

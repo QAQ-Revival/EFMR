@@ -124,6 +124,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         rt->log << "Rule loading failed. Leaving draws unchanged." << std::endl;
         rt->scripts=ef::Scripts{};
     }
+    control_loaded();
     rt->started=rt->last = std::chrono::steady_clock::now();
     track_meshes.store(true);
     active.store(*device);
@@ -146,6 +147,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         rt->watchDepthCopy.store(false,std::memory_order_relaxed);
         rt->scriptReload.close();
         rt->reloadKey=false;
+        close_control();
         for (auto &[chain,surface]:rt->surfaces) close_surface(surface);
         hdr_close();
         rt->surfaces.clear();rt->queues.clear();rt->families.clear();

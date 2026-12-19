@@ -100,6 +100,15 @@ struct Focus {
     Id owner{}; // zero means free
     std::optional<std::uint64_t> toggled;
 };
+// A control used from outside the game. A button runs its primary or
+// secondary action. A slider takes a value it can reach. The page and the
+// pointer do not matter, but the control must be visible and enabled.
+struct Remote {
+    Id control; // Control::id
+    bool secondary{};
+    std::optional<float> value; // set for a slider
+};
+enum class RemoteResult { None, Applied, Missing, Unsupported, Unavailable, Range, Failed };
 struct Input {
     std::uint64_t frame{};
     Point viewport{},cursor{};
@@ -112,6 +121,7 @@ struct Input {
     std::function<float(Id)> scalar;
     std::function<std::span<const float>()> fields;
     float time{};
+    std::optional<Remote> remote;
 };
 struct Item {
     Id id,image;
@@ -127,6 +137,7 @@ struct Result {
     Changes changes;
     std::vector<Item> items;
     Id heldField=none;
+    RemoteResult remote=RemoteResult::None;
 };
 
 struct Status {
@@ -148,6 +159,8 @@ class Controller {
 public:
     explicit Controller(Definition definition);
     const auto &bindings() const {return model.bindings;}
+    const Definition &definition() const {return model;}
+    Id current_page() const noexcept {return page;}
     void hide(Focus &focus) noexcept;
     Status status(const Focus &focus) const noexcept;
     Result update(const Input &input,Focus &focus,std::span<const float> values);

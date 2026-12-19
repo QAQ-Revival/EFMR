@@ -29,4 +29,10 @@ void ModsShortcut::sample(const Frame &input,std::ostream &log) {
     }
     held=down;
 }
+
+bool ModsShortcut::set(bool hidden,std::ostream &log) {
+    if (hide.exchange(hidden,std::memory_order_relaxed)==hidden) return false;
+    log<<(hidden?"Mods hidden":"Mods shown")<<'\n';
+    return true;
+}
 }

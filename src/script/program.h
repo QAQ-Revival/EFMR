@@ -183,6 +183,8 @@ struct Key {
     int current=-1;
     u32 delay{},releaseDelay{};
     bool wrap=true,smart=true,on{};
+    // The declaring file's namespace or path and the section name.
+    string scope,section;
     bool restores() const {return type==Hold || type==Toggle || type==Triggered;}
 };
 struct Preset {
@@ -206,6 +208,7 @@ struct NativeMenu {
     std::vector<float> values;
     Id held{};
     std::array<Id,6> outputs{};
+    string scope,section;
 };
 
 // Compiled command lists, lookups and the symbols they reference. The

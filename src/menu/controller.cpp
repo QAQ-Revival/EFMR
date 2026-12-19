@@ -180,6 +180,31 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
             break;
         }
     }
+    // A remote control joins this frame's edit group, so it commits,
+    // runs callbacks and changes page exactly as a click would.
+    auto remote=RemoteResult::None;
+    if (input.remote) {
+        const auto &r=*input.remote;
+        remote=RemoteResult::Applied;
+        if (!r.control || r.control>model.controls.size()) remote=RemoteResult::Missing;
+        else {
+            const auto &c=model.controls[r.control-1];
+            const bool slider=r.value.has_value();
+            if (slider?!c.slider:(c.slider || c.pad || (r.secondary?c.secondary:c.primary)==none))
+                remote=RemoteResult::Unsupported;
+            else if (!c.visible || !geometry.condition(c.visibleIf) || !geometry.enabled(c))
+                remote=RemoteResult::Unavailable;
+            else if (slider) {
+                const auto &s=*c.slider;
+                const float a=s.origin+s.inset*s.length,b=s.origin+(1-s.inset)*s.length,x=*r.value;
+                if (!std::isfinite(x) || x<std::min(a,b) || x>std::max(a,b)) remote=RemoteResult::Range;
+                else {
+                    edits.push_back({s.field,x});
+                    if (s.yField!=none) edits.push_back({s.yField,s.y});
+                }
+            } else apply(r.secondary?c.secondary:c.primary);
+        }
+    }
     Result result;
     if (!open || !down || cancelDrag || dismiss || (nextPage!=none && nextPage!=page)) drag=none;
     if (drag!=none && (!visible(model.controls[drag]) || !geometry.enabled(model.controls[drag]) ||
@@ -213,6 +238,7 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
         if (nextPage!=none && nextPage!=page) {page=nextPage;drag=none;}
         if (dismiss) hide(focus);
     }
+    result.remote=remote==RemoteResult::Applied && !result.changes.valid?RemoteResult::Failed:remote;
     result.open=open;result.page=page;result.pad=pad;
     const auto render=[&](const Control &c,bool highlighted,bool dragging,bool opener=false) {
         Rect uv{0,0,1,1};

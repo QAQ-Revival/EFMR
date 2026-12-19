@@ -16,6 +16,9 @@ struct Machine {
     std::unordered_map<Id,Transition> transitions;
     std::unordered_map<Id,std::vector<Override>> overrides;
     std::vector<Id> keyPosts;
+    // Keys pressed by a control action, released on the next frame.
+    std::vector<size_t> controlReleases;
+    void control_keys();
     // Lists are immutable for the life of a VM. Repeated execution of
     // one trigger must not count as distinct command sites.
     std::vector<const Instruction *> presetEvents;

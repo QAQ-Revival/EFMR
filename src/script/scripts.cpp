@@ -47,7 +47,8 @@ bool Scripts::uses_single_key(std::string_view key) const {
         }
         return false;
     };
-    for (const auto &action:impl->program.keys)
+    // Script keys do not respond while menus have sole control.
+    if (!impl->options.menuOnly) for (const auto &action:impl->program.keys)
         if (matches(action.forward) || matches(action.back)) return true;
     if (!impl->options.menu) return false;
     for (const auto &menu:impl->program.menus)
@@ -147,6 +148,11 @@ bool Scripts::defined(string n) const {return impl->program.names.contains(scrip
 float Scripts::value(string n) const {
     auto pos=impl->program.names.find(script::lower(n));
     return pos==impl->program.names.end()?0:impl->program.symbols[pos->second].val;
+}
+size_t Scripts::failure_count() const {
+    size_t total=0;
+    for (const auto &[_,n]:impl->program.failures) total+=n;
+    return total;
 }
 string Scripts::diagnostics(size_t limit) const {
     std::vector<std::pair<size_t,string>> notes;

@@ -229,5 +229,7 @@ void Compiler::load_menu(const File &file,const Section &section) {
     program.stats.features.menu=true;
     program.menus.push_back({menu::Controller(std::move(model)),std::move(variables),enabled,character});
     program.menus.back().outputs=outputs;
+    program.menus.back().scope=file.ns;
+    program.menus.back().section=section.name;
 }
 } // namespace ef::script

@@ -49,15 +49,19 @@ static void present_scripts() {
     const bool reload=keys.chord("f10");
     if (rt->hunting.enabled())
         rt->hunting.advance(rt->frame-1,rt->log,focused,keys.chord("ctrl f8"),keys.chord("ctrl f9"));
-    reload_scripts(reload);
+    // Control requests run here, between frames, on the thread that owns the scripts.
+    const bool requested=rt->control.server.waiting() && take_control();
+    reload_scripts(reload,requested);
     uid::sample_hud(f);
     rt->mods.sample(f,rt->log);
     // Hidden mods keep running and saving, but their keys and menus see no
     // input, so nothing changes out of sight. Held keys release as on focus loss.
     const bool hidden=rt->mods.hidden();
     if (hidden) f.pressed=[](std::string_view) {return false;};
+    f.actions=control_actions(hidden);
     const auto before=rt->scripts.stats().keyActivations;
     rt->scripts.present(f);
+    if (!f.actions.empty()) finish_control();
     static std::vector<menu::Rect> widgets;
     widgets.clear();
     for (const auto &item:rt->scripts.overlay())
@@ -73,6 +77,7 @@ static void present_scripts() {
                <<" owner="<<rt->scripts.value("$\\local\\modularmenufocus\\owner")<<std::endl;
     }
     rt->activity.publish(rt->scripts,f.time);
+    publish_control();
     if (now-rt->saved>std::chrono::seconds(2)) {
         rt->scripts.persist(rt->base/"efmr-user.ini");
         rt->saved=now;

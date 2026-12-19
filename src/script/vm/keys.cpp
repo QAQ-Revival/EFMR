@@ -2,11 +2,12 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace ef::script {
 namespace {
-bool changed(KeyButton &button,const Frame &frame,const Key &key) {
-    const bool now=frame.focused && frame.pressed &&
+bool changed(KeyButton &button,const Frame &frame,const Key &key,bool live) {
+    const bool now=live && frame.focused && frame.pressed &&
         std::any_of(button.chords.begin(),button.chords.end(),[&](const string &chord){return frame.pressed(chord);});
     if (now!=button.sampled || frame.time<button.since) {
         button.sampled=now;
@@ -117,11 +118,45 @@ void Machine::update_presets() {
     }
 }
 
+// A control action presses as a short tap. Cycle and activate keys release
+// on the next frame, so their release callbacks run as after a real press.
+void Machine::control_keys() {
+    for (auto index:std::exchange(controlReleases,{})) {
+        auto &key=program.keys[index];
+        if (key.forward.pressed || key.back.pressed) continue;
+        budget=500000;
+        try {release_key(key);} catch (const Fault &e) {record_fault(e.what);}
+    }
+    for (auto &action:frame.actions) {
+        if (action.kind!=ControlAction::Key || action.outcome!=ControlAction::Pending) continue;
+        if (action.target>=program.keys.size()) {action.outcome=ControlAction::NotFound;continue;}
+        auto &key=program.keys[action.target];
+        if (key.type==Key::Hold || (action.alternate && key.type!=Key::Cycle)) {
+            action.outcome=ControlAction::Unsupported;
+            continue;
+        }
+        const auto before=program.stats.keyActivations;
+        budget=500000;
+        try {press_key(key,action.alternate);}
+        catch (const Fault &e) {
+            record_fault(e.what);
+            action.outcome=ControlAction::Failed;
+            continue;
+        }
+        // A false condition or the end of a cycle without wrap does nothing.
+        if (program.stats.keyActivations==before) {action.outcome=ControlAction::Unavailable;continue;}
+        action.outcome=ControlAction::Applied;
+        if (key.type!=Key::Toggle) controlReleases.push_back(action.target);
+    }
+}
+
 void Machine::update_keys() {
     if (!program.presets.empty()) update_presets();
+    // Only menus and control actions drive script keys in menu-only mode.
+    const bool live=!options.menuOnly;
     for (auto &key:program.keys) {
-        const bool forward=changed(key.forward,frame,key);
-        const bool back=key.type==Key::Cycle && changed(key.back,frame,key);
+        const bool forward=changed(key.forward,frame,key,live);
+        const bool back=key.type==Key::Cycle && changed(key.back,frame,key,live);
         if (!forward && !back) continue;
         budget=500000;
         try {
@@ -130,6 +165,7 @@ void Machine::update_keys() {
             else if (key.type!=Key::Toggle && !key.forward.pressed && !key.back.pressed) release_key(key);
         } catch (const Fault &e) {record_fault(e.what);}
     }
+    if (!controlReleases.empty() || !frame.actions.empty()) control_keys();
     for (auto it=transitions.begin();it!=transitions.end();) {
         const auto &t=it->second;
         const float amount=t.timing.ms?std::max(0.f,frame.time-t.start)*1000.f/t.timing.ms:1.f;

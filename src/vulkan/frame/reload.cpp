@@ -10,15 +10,17 @@
 #include "vulkan/draw/hdr_twin.h"
 
 namespace ef::vk {
-void reload_scripts(bool pressed) {
+void reload_scripts(bool pressed,bool requested) {
     const bool edge=pressed && !rt->reloadKey;
     rt->reloadKey=pressed;
     auto &reload=rt->scriptReload;
-    if (!edge && !reload.active()) return;
+    if (!edge && !requested && !reload.active()) return;
     if (edge) rt->log<<"F10 preparing scripts in background"<<std::endl;
-    const auto status=reload.poll(rt->base/"Mods",edge);
+    else if (requested) rt->log<<"Control reload preparing scripts in background"<<std::endl;
+    const auto status=reload.poll(rt->base/"Mods",edge || requested);
     if (status==ScriptReload::Status::Failed) {
         rt->log<<"F10 kept current scripts because background loading failed"<<std::endl;
+        control_settled({false,"loading"});
         return;
     }
     if (status!=ScriptReload::Status::Ready) return;
@@ -27,6 +29,7 @@ void reload_scripts(bool pressed) {
     if (!rt->scripts.persist(rt->base/"efmr-user.ini")) {
         reload.discard();
         rt->log<<"F10 kept current scripts because pending settings could not be saved"<<std::endl;
+        control_settled({false,"save"});
         return;
     }
     ScriptReload::Build build;
@@ -35,8 +38,10 @@ void reload_scripts(bool pressed) {
     const auto cleared=Clock::now();
     if (!reload.activate(rt->scripts,build)) {
         rt->log<<"F10 kept current scripts because initialization failed"<<std::endl;
+        control_settled({false,"initialize"});
         return;
     }
+    control_loaded();
     const auto activated=Clock::now();
     rt->kernels.prewarm(std::move(build.shaders));
     rt->replaySamplers.reload();
@@ -77,5 +82,7 @@ void reload_scripts(bool pressed) {
     rt->log<<"F10 ms background="<<build.backgroundMs<<" switch="<<ms(start,done)
            <<" save="<<ms(start,saved)<<" kernels="<<ms(saved,cleared)<<" activate="<<ms(cleared,activated)
            <<" graphics="<<ms(activated,relinked)<<" resources="<<ms(relinked,done)<<std::endl;
+    control_settled({true,{},0,uint32_t(stats.files),uint32_t(stats.nativeEntries),uint32_t(stats.fallbackPacks),
+                     uint32_t(stats.shaderConflicts),rt->control.failures,ms(start,done)});
 }
 }

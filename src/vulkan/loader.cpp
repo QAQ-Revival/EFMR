@@ -210,6 +210,7 @@ bool start_runtime(HMODULE loader, const fs::path &base) {
         return false;
     }
     rt->log << "EFMR ready " << EF_BUILD << std::endl;
+    start_control(EF_BUILD);
     crash_upload::start(base, rt->log);
     return true;
 }

@@ -66,6 +66,7 @@ NativeOptions read_options(const std::filesystem::path &base,const NativeOptions
         else if (key=="radial_blur") selected.radialBlur=enabled;
         else if (key=="lod0") selected.lod0=enabled;
         else if (key=="block_log_upload") selected.blockLogUpload=enabled;
+        else if (key=="menu_only") selected.menuOnly=enabled;
         else return invalid();
     }
     return seen.empty()?invalid():selected;

@@ -10,6 +10,7 @@
 #include "draw/file_meshes.h"
 #include "draw/state.h"
 #include "frame/activity.h"
+#include "frame/control.h"
 #include "frame/frame_clock.h"
 #include "frame/frame_trace.h"
 #include "frame/metrics.h"
@@ -43,6 +44,7 @@ struct Runtime {
     // native menus are neither painted nor given input.
     ef::ModsShortcut mods;
     ef::Activity activity;
+    ControlState control;
     UiProbe uiProbe;
     Hunting hunting;
     ef::Kernels kernels;
