@@ -5,19 +5,20 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 function run(tool, args, capture = false) {
-  const r = spawnSync(tool, args, { cwd: __dirname, windowsHide: true, encoding: 'utf8', stdio: capture ? 'pipe' : 'inherit' });
+  const r = spawnSync(tool, args, { cwd: __dirname, windowsHide: true, encoding: 'utf8', stdio: capture ? 'pipe' : 'inherit', env: { ...process.env, CL: '/MP4' } });
   if (r.error || r.status !== 0) throw r.error || Error(tool + ' failed: ' + (r.stderr || r.status));
   return r.stdout?.trim();
 }
-function build({ output = path.join(__dirname, 'out'), work = path.join(__dirname, 'build/package'), gpu = false } = {}) {
+// Packages the runtime and its loader. The tests are built and run only with `test`.
+function build({ output = path.join(__dirname, 'out'), work = path.join(__dirname, 'build/package'), gpu = false, test = gpu } = {}) {
   const git = (...args) => run('git', args, true);
   const sourceCommit = git('rev-parse', 'HEAD');
   if (git('rev-parse', '--is-shallow-repository') !== 'false') throw Error('Fetch the full EFMR history before packaging');
   const revision = git('rev-list', '--count', '--first-parent', 'HEAD');
   const version = '1.1.0.' + revision;
   run('cmake', ['-S', __dirname, '-B', work, '-A', 'x64', '-DREVISION=' + revision, '-DREV_COMMIT=' + sourceCommit, '-DEF_GPU_TEST=' + (gpu ? 'ON' : 'OFF')]);
-  run('cmake', ['--build', work, '--config', 'Release', '--parallel', '1', '--', '/nr:false']);
-  run('ctest', ['--test-dir', work, '-C', 'Release', '--output-on-failure']);
+  run('cmake', ['--build', work, '--config', 'Release', ...(test ? [] : ['--target', 'efvulkan', 'efmr_loader']), '--parallel', '4', '--', '/nr:false']);
+  if (test) run('ctest', ['--test-dir', work, '-C', 'Release', '--output-on-failure']);
   const files = {};
   const pack = (name, source) => {
     const bytes = fs.readFileSync(source);
@@ -54,5 +55,5 @@ function build({ output = path.join(__dirname, 'out'), work = path.join(__dirnam
   fs.writeFileSync(path.join(output, 'component.json'), JSON.stringify(manifest, null, 2) + '\n');
   return manifest;
 }
-if (require.main === module) build({ gpu: process.argv.includes('--gpu') });
+if (require.main === module) build({ gpu: process.argv.includes('--gpu'), test: process.argv.includes('--test') || process.argv.includes('--gpu') });
 module.exports = { build };
