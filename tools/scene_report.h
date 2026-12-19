@@ -66,9 +66,14 @@ inline SceneResult scene_step(Scripts &scripts,const std::vector<SceneGroup> &gr
         }
         in.indirect=indirect;
         materials.word(g);
+        const auto resolve=in.resolve;
         for (size_t i=0;i<actor.draws.size();++i) {
-            const auto &[hash,count,first]=actor.draws[reverse?actor.draws.size()-i-1:i];
+            const auto index=reverse?actor.draws.size()-i-1:i;
+            const auto &[hash,count,first]=actor.draws[index];
             in.hash=hash;in.first=first;in.count=count;
+            if (!actor.vertices.empty()) in.resolve=[&,vb=actor.vertices[index]](std::string_view name) {
+                return name=="vb0"?vb:resolve(name);
+            };
             if (!scripts.interested(hash,in.arguments())) continue;
             auto result=scripts.execute(in);
             if (pass) {
@@ -122,9 +127,14 @@ inline SceneResult scene_step(Scripts &scripts,const std::vector<SceneGroup> &gr
 // persistence target. Compare packets, not the driver's timing or object IDs.
 inline int scene_report(const std::filesystem::path &mods,Kernels &kernels,std::span<wchar_t *> paths) {
     u32 steady=0;
-    bool indirect=false,moving=false,every=false;
+    bool indirect=false,moving=false,every=false,vertices=false;
     while (!paths.empty()) {
         const std::wstring_view option=paths.front();
+        if (option==L"--vertices" && !vertices) {
+            vertices=true;
+            paths=paths.subspan(1);
+            continue;
+        }
         if ((option==L"--indirect" && !indirect) || (option==L"--frames" && !every)) {
             (option==L"--indirect"?indirect:every)=true;
             paths=paths.subspan(1);
@@ -149,6 +159,7 @@ inline int scene_report(const std::filesystem::path &mods,Kernels &kernels,std::
             std::find(relative.begin(),relative.end(),"..")!=relative.end() ||
             !std::filesystem::is_directory(mods/relative)) return 2;
         auto &g=groups.emplace_back(mods/relative,u32(groups.size()));
+        if (vertices) g.add_vertices();
         std::cout<<"Group "<<groups.size()-1<<" selectors="<<g.draws.size()<<'\n';
         if (g.draws.empty()) return 2;
     }

@@ -301,6 +301,7 @@ Build `ef_audit` with GPU tests enabled. The scene probe loads the active script
 ```powershell
 ef_audit.exe <Mods> --scene-probe --steady=240 <folder1> <folder2>
 ef_audit.exe <Mods> --scene-probe --indirect --steady=240 <folder1> <folder2>
+ef_audit.exe <Mods> --scene-probe --vertices --steady=240 <folder1>
 ef_audit.exe <Mods> --scene-probe --motion=96 <folder1> <folder2>
 ef_audit.exe <Mods> --text-probe
 ```
@@ -312,6 +313,8 @@ Each summary includes packet ranges, selected material metadata, script decision
 For deterministic single-output computations, `hostReplays` counts hits verified directly against CPU data before staging. `hostCopy` counts the bytes restored from the cached result, including any unchanged bytes in the same 256-byte blocks. More than 16 separate runs use a full copy. The interval log reports this work as `replayCopyKB/frame`. It excludes any allocation copies needed to preserve older snapshots. A hit still requires the complete initial output and all relevant inputs to match. Mapped, padded or repacked data follows the existing staging path.
 
 `--frames` prints a `Frame` line with its digest for every steady or motion frame, not only the warm-up frames and the last one, so two runs (for example before and after editing a pack) can be compared frame by frame.
+
+`--vertices` gives each selected index range its own stable 64 KiB VB0 with a 16-byte stride and a game-view identity, as each native mesh has its own bind-space buffer in the game. Without it scripts see no VB0, so caches keyed by `@vb0` and the copies behind them never run. Compare `hostReplays` and `GPU` on the steady line, and the final `Dispatch` lines, to find work that a script repeats every frame.
 
 `--indirect` replays the same synthetic scene with decoded indirect arguments. Compare the frame summaries with the ordinary run to detect scripts that deliberately or accidentally exclude indirect calls. This mode does not fabricate arguments for unreadable game buffers.
 

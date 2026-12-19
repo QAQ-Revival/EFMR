@@ -70,7 +70,26 @@ struct SceneInput {
 
 struct SceneGroup {
     std::vector<Selector> draws;
+    // --vertices: a separate, stable game VB0 window for each selector, as
+    // each native mesh has its own bind-space buffer in the game.
+    std::vector<View> vertices;
     SceneInput regular,reversed;
+    void add_vertices() {
+        for (const auto &[hash,count,first]:draws) {
+            View v{std::make_shared<Data>(),0,0,0};
+            v.data->stride=16;
+            v.data->bytes=std::make_shared<Bytes>(size_t(4096)*16);
+            auto bytes=v.write();
+            for (size_t i=0;i<bytes.size()/4;++i) {
+                const float x=float((i*2654435761u+hash)%1000)/1000;
+                std::memcpy(bytes.data()+4*i,&x,4);
+            }
+            v.data->bufferSerial=hash;v.data->bindingLength=bytes.size();
+            v.data->identify_game_view(hash,0,bytes.size());
+            v.length=bytes.size();
+            vertices.push_back(std::move(v));
+        }
+    }
     SceneGroup(const std::filesystem::path &path,u32 index):regular(index,false),reversed(index,true) {
         auto program=ef::load(path);
         for (const auto &[hash,list]:program.pending)
