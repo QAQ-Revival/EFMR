@@ -1,6 +1,8 @@
 #include "script/scripts.h"
+#include "script/mods_shortcut.h"
 #include <fstream>
 #include <iostream>
+#include <sstream>
 
 using namespace ef;
 namespace fs=std::filesystem;
@@ -97,8 +99,46 @@ material=textures
     CHECK(vm.options().valid && vm.options().textureMaxSize==2048 && vm.options().glow);
     load("[native]\ntexture_max_size=off\n");
     CHECK(vm.options().valid && !vm.options().textureMaxSize);
+    CHECK(vm.options().modsKey=="f11" && read_options(root/"missing",vm.options()).modsKey=="f11");
+    load("[native]\nmods_key=off\n");
+    CHECK(vm.options().valid && vm.options().modsKey.empty() && vm.options().glow);
+    {
+        std::ostringstream log;
+        ModsShortcut mods;
+        bool down=false,shift=false;
+        Frame input;
+        input.pressed=[&](std::string_view key) {return key=="no_modifiers"?!shift:key=="f9" && down;};
+        auto press=[&](bool key) {down=key;mods.sample(input,log);return mods.hidden();};
+        mods.configure(vm,log);
+        CHECK(!mods.enabled() && !press(true));
+        load("[native]\nmods_key=f9\n");
+        mods.configure(vm,log);
+        CHECK(mods.enabled() && log.str().find("Mods shortcut toggle key=f9")!=std::string::npos);
+        // A key held through configuration needs a fresh press.
+        CHECK(!press(true) && !press(false) && press(true) && press(true) && press(false));
+        CHECK(!press(true) && !press(false));
+        shift=true;
+        CHECK(!press(true) && !press(false));
+        shift=false;
+        input.focused=false;
+        CHECK(!press(false));
+        input.focused=true;
+        CHECK(!press(true) && !press(false) && press(true));
+        mods.configure(vm,log);
+        CHECK(!mods.hidden() && log.str().find("Mods shown after reload")!=std::string::npos);
+        CHECK(log.str().find("Mods hidden")!=std::string::npos && log.str().find("Mods shown\n")!=std::string::npos);
+        // Script bindings and the HUD shortcut take precedence.
+        for (const auto &taken:{"[native]\nmods_key=f8\n","[native]\nmods_key=f9\nhud_key=f9\n"}) {
+            load(taken);
+            mods.configure(vm,log);
+            CHECK(!mods.enabled() && log.str().find("Mods shortcut conflict key=")!=std::string::npos);
+        }
+        load("[native]\nmods_key=f8\nmenu=off\n");
+        mods.configure(vm,log);
+        CHECK(mods.enabled());
+    }
     load("[native]\nglow=off\n");
-    for (const auto &bad:{"[native]\nglow=on\nglow=off","[native]\nmenu=no","[native]\nhud_key=f10",
+    for (const auto &bad:{"[native]\nglow=on\nglow=off","[native]\nmenu=no","[native]\nhud_key=f10","[native]\nmods_key=f10",
                          "[native]\ntexture_max_size=512","[native]\ninvalid=on","[native]\nmenu=off\n;\xff"}) {
         load(bad);
         CHECK(!vm.options().valid && !vm.options().glow && vm.options().menu);

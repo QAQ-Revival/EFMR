@@ -2,6 +2,7 @@
 #include "api.h"
 #include "shader/graphics.h"
 #include "script/reload.h"
+#include "script/mods_shortcut.h"
 #include "analysis/hunting.h"
 #include "compute/kernels.h"
 #include "draw/graphics_cache.h"
@@ -38,6 +39,9 @@ struct Runtime {
     MemoryBudget budget;
     ef::Scripts scripts;
     ef::ScriptReload scriptReload;
+    // While hidden, every draw keeps its original commands and the
+    // native menus are neither painted nor given input.
+    ef::ModsShortcut mods;
     ef::Activity activity;
     UiProbe uiProbe;
     Hunting hunting;

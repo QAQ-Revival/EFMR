@@ -11,6 +11,12 @@
 
 namespace ef::vk {
 bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &draw,uint64_t hunt,bool indirect) {
+    // Every script decision for a draw starts here. Hidden mods leave the
+    // game's draw untouched, after the callers have advanced the frame clock.
+    if (rt->mods.hidden()) {
+        if (hunt) rt->hunting.resolve(hunt,{"original","hidden"});
+        return false;
+    }
     const auto [count,first,base,instances,start,vertices]=draw;
     auto found=rt->pipelines.find(s.pipeline);
     if (found==rt->pipelines.end()) return false;

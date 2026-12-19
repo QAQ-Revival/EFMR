@@ -58,6 +58,7 @@ void reload_scripts(bool pressed) {
     rt->meshes={};
     const auto &stats=rt->scripts.stats();
     uid::configure(rt->base,rt->scripts,rt->log);
+    rt->mods.configure(rt->scripts,rt->log);
     lod::configure(rt->scripts.options().lod0,rt->log);
     camera::configure(rt->base,rt->scripts,rt->log);
     crash_upload::configure(rt->scripts.options().blockLogUpload,rt->log);

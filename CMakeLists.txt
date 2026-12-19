@@ -78,6 +78,7 @@ add_library(efrules STATIC
   src/script/material_fields.h
   src/script/scripts.cpp src/script/scripts.h
   src/script/options.cpp src/script/options.h
+  src/script/mods_shortcut.cpp src/script/mods_shortcut.h
   src/script/virtual_key.cpp src/script/virtual_key.h
   src/script/reload.cpp src/script/reload.h
   src/script/syntax.h

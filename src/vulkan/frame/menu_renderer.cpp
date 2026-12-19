@@ -170,7 +170,7 @@ bool record_layers(Surface &sc,SurfaceSlot &slot,const std::vector<OverlayItem> 
 
 VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present) {
     const auto &items=rt->scripts.overlay();
-    if (items.empty() || uid::hud_hidden()) return {};
+    if (items.empty() || uid::hud_hidden() || rt->mods.hidden()) return {};
     Timing::Measure timer{rt->metrics.menuCost};
     auto surface=rt->surfaces.find(present.pSwapchains[0]);
     auto q=rt->queues.find(queue);

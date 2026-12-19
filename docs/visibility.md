@@ -38,6 +38,7 @@ Version 0.1.0.206 reads the optional `efmr-options.ini` file at startup and F10.
 ```ini
 [native]
 hud_key=off
+mods_key=f11
 menu=on
 glow=on
 rain=on
@@ -47,6 +48,8 @@ translucency=on
 Choose `f6`, `f7`, `f8` or `f9` for the shortcut. A conflicting script or enabled menu takes precedence. Since version 1.1.0.238 a press hides the game interface and the next press restores it. Holding the key does not repeat, and a press with Shift, Ctrl or Alt is ignored. Escape and reloading restore the interface. Focus loss keeps the selection. After focus returns, release the key before using it again.
 
 The runtime adds its own entry, `EFMR.HideHUD`, with an empty mask to the game's list of UI camera culling masks (`CameraManager.AddUICamCullingMaskConfig`) and removes it to restore the interface. The UI camera uses the mask of the most recent entry. An entry that the game adds later therefore takes precedence until the game removes it, and the game's own fades continue unchanged underneath. Menus opened while the interface is hidden are also invisible. Input is unchanged. While hidden, the runtime adds the entry again every 0.5 seconds, because a new game session starts with an empty list. The runtime omits its own overlay while the entry is applied. `HUD camera` in the runtime report shows `hidden`, `restored`, `pending` after a failed call, or `unavailable` before the game has created its camera manager.
+
+From version 1.1.0.246, `mods_key` hides every mod for a comparison with the unmodified game. Choose `f6`, `f7`, `f8`, `f9`, `f11` or `off`. A conflicting script, enabled menu or the HUD shortcut takes precedence, and the free camera gives up the same key. A press shows the game's original draws and the next press restores the mods. Holding, modifiers and focus behave as for the HUD shortcut. While hidden, no draw reaches the scripts, so replacements, skips, shader overrides, follow scaling and private passes all stop, and the native menus are neither painted nor given input. Mod scripts keep running each frame and saving their state, but their keys and menus see no keys pressed, so a selection cannot change out of sight. A held key is released as on focus loss. HDR output, the free camera, UID and HUD hiding, LOD0 lock and the radial blur switch are unaffected. F10 shows the mods again. The log records `Mods hidden`, `Mods shown` and `Mods shown after reload`.
 
 The other switches affect native commands. Turning off the menu also disables its shortcuts and palette. Glow and rain can be disabled independently. Turning off translucency keeps nonzero draws opaque and preserves material cutouts. Legacy material and menu scripts retain their own controls.
 

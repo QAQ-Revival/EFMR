@@ -103,6 +103,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         rt->watchViewport.store(stats.graphicsPasses!=0,std::memory_order_relaxed);
         rt->watchVertices.store(stats.vertexSelectors!=0,std::memory_order_relaxed);
         uid::configure(rt->base,rt->scripts,rt->log);
+        rt->mods.configure(rt->scripts,rt->log);
         lod::configure(rt->scripts.options().lod0,rt->log);
         camera::configure(rt->base,rt->scripts,rt->log);
         crash_upload::configure(rt->scripts.options().blockLogUpload,rt->log);

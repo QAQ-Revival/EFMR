@@ -5,6 +5,8 @@
 namespace ef {
 struct NativeOptions {
     std::string hudKey;
+    // Shortcut that hides every mod and native menu until pressed again.
+    std::string modsKey="f11";
     bool glow=true,rain=true,translucency=true,menu=true,proportions=true;
     // Default for a native material that sets no per-draw fade rule itself.
     bool noFade=true;

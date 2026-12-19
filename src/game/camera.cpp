@@ -887,10 +887,12 @@ State connect(Cam &s) {
     return s.tick && s.turn?State::Ready:State::Unavailable;
 }
 
-// A single-key script binding or the HUD shortcut takes precedence over a camera key.
+// A single-key script binding, the HUD shortcut or the mods shortcut takes
+// precedence over a camera key.
 void claim(Settings &s,Key key,const std::string &name,const Scripts &scripts,std::ostream &log,const char *label) {
     if (!s.keys[key]) return;
-    if (scripts.uses_single_key(name) || scripts.options().hudKey==name) {
+    const auto &options=scripts.options();
+    if (scripts.uses_single_key(name) || options.hudKey==name || options.modsKey==name) {
         log<<"Free camera "<<label<<" conflict key="<<name<<'\n';
         s.keys[key]=0;
     } else log<<"Free camera "<<label<<" key="<<name<<'\n';

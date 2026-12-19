@@ -119,13 +119,18 @@ static void present_scripts() {
     }
     reload_scripts(reload);
     uid::sample_hud(f);
+    rt->mods.sample(f,rt->log);
+    // Hidden mods keep running and saving, but their keys and menus see no
+    // input, so nothing changes out of sight. Held keys release as on focus loss.
+    const bool hidden=rt->mods.hidden();
+    if (hidden) f.pressed=[](std::string_view) {return false;};
     const auto before=rt->scripts.stats().keyActivations;
     rt->scripts.present(f);
     static std::vector<menu::Rect> widgets;
     widgets.clear();
     for (const auto &item:rt->scripts.overlay())
         if (item.widget) widgets.push_back({item.params[0],item.params[1],item.params[2],item.params[3]});
-    filter_menu_input(focused?hwnd:nullptr,widgets,rt->log);
+    filter_menu_input(focused && !hidden?hwnd:nullptr,widgets,rt->log);
     if (menuEdge) {
         rt->log<<"Menu shortcut frame="<<rt->frame<<" accepted="<<rt->scripts.stats().keyActivations-before<<std::endl;
         rt->traceMenu=3;

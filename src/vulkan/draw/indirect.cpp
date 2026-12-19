@@ -50,7 +50,8 @@ bool decode(VkCommandBuffer cmd,Bound args,Bound counter,u32 count,u32 stride,Li
     const auto linked=state!=rt->commands.end() && rt->shader_watch()?
         rt->pipelines.find(state->second.pipeline):rt->pipelines.end();
     const bool shader=linked!=rt->pipelines.end() && linked->second.shader_commands(rt->scripts.follow_active());
-    const bool skipOnly=shader && !linked->second.regexCommands && linked->second.overrides->skipOnly &&
+    // Hidden mods omit nothing here. Expanded draws reach scripted_draw.
+    const bool skipOnly=shader && !rt->mods.hidden() && !linked->second.regexCommands && linked->second.overrides->skipOnly &&
         (!rt->scripts.defined("$\\efmiv1\\enable_mods") || rt->scripts.value("$\\efmiv1\\enable_mods")!=0);
     auto &miss=m.indirectMiss;
     auto omit=[&] {
