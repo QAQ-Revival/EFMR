@@ -155,6 +155,7 @@ add_library(efruntime STATIC
   src/game/il2cpp.cpp src/game/il2cpp.h
   src/game/lod_lock.cpp src/game/lod_lock.h
   src/game/camera.cpp src/game/camera.h
+  src/game/crash_upload.cpp src/game/crash_upload.h
 
   src/shader/cutout.cpp
   src/shader/shadow_coverage.cpp
@@ -546,6 +547,15 @@ set_tests_properties(postfx_scene_corpus PROPERTIES TIMEOUT 600)
 add_executable(ui_tests tests/ui.cpp)
 target_link_libraries(ui_tests PRIVATE efruntime)
 add_test(NAME ui COMMAND ui_tests)
+add_library(crashsight_stub SHARED tests/crashsight_stub.cpp)
+set_target_properties(crashsight_stub PROPERTIES OUTPUT_NAME CrashSight64
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/crash_upload_stub")
+target_link_libraries(crashsight_stub PRIVATE ws2_32)
+add_executable(crash_upload_tests tests/crash_upload.cpp)
+target_link_libraries(crash_upload_tests PRIVATE efruntime minhook ws2_32)
+add_dependencies(crash_upload_tests crashsight_stub)
+add_test(NAME crash_upload COMMAND crash_upload_tests $<TARGET_FILE:crashsight_stub>)
+add_test(NAME crash_upload_disabled COMMAND crash_upload_tests $<TARGET_FILE:crashsight_stub> --disabled)
 
 option(EF_GPU_TEST "Exercise the runtime on an NVIDIA adapter with the Vulkan SDK" OFF)
 if(EF_GPU_TEST)

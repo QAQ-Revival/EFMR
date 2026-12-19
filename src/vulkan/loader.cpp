@@ -2,6 +2,7 @@
 #include "runtime.h"
 #include "hooks.h"
 #include "draw/restore_gate.h"
+#include "game/crash_upload.h"
 #include <MinHook.h>
 #include <cstring>
 #include <type_traits>
@@ -205,6 +206,7 @@ bool start_runtime(HMODULE loader, const fs::path &base) {
         return false;
     }
     rt->log << "EFMR ready " << EF_BUILD << std::endl;
+    crash_upload::start(base, rt->log);
     return true;
 }
 } // namespace ef::vk

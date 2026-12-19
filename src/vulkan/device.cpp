@@ -4,6 +4,7 @@
 #include "uid/service.h"
 #include "game/lod_lock.h"
 #include "game/camera.h"
+#include "game/crash_upload.h"
 #include "frame/streamline.h"
 #include "frame/hdr_output.h"
 #include "draw/hdr_twin.h"
@@ -104,6 +105,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         uid::configure(rt->base,rt->scripts,rt->log);
         lod::configure(rt->scripts.options().lod0,rt->log);
         camera::configure(rt->base,rt->scripts,rt->log);
+        crash_upload::configure(rt->scripts.options().blockLogUpload,rt->log);
         if (stats.uidLegacy || stats.uidConflicts) rt->log<<"UID scripts verified="<<stats.uidLegacy
             <<" unrecognised="<<stats.uidConflicts<<'\n';
         rt->log<<"scripts="<<stats.files<<" instructions="<<stats.actions<<" selectors="<<stats.selectors
@@ -132,6 +134,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         rt->setRestoreTracking(false);
         uid::report(rt->log);
         uid::suspend();
+        crash_upload::report(rt->log);
         track_meshes.store(false);
         rt->watchRaster.store(false,std::memory_order_relaxed);
         rt->watchViewport.store(false,std::memory_order_relaxed);

@@ -14,6 +14,8 @@ struct NativeOptions {
     // LOD0 lock: the game keeps characters, NPCs, enemies and weapons at
     // LOD0 at every distance (game/lod_lock.h).
     bool lod0=true;
+    // Blocks in-game CrashSight exception and crash log uploads (game/crash_upload.h).
+    bool blockLogUpload=true;
     bool valid=true;
 };
 NativeOptions read_options(const std::filesystem::path &base,const NativeOptions &previous);

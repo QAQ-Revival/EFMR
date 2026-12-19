@@ -87,7 +87,11 @@ material=textures
     load("[native]\nradial_blur=off\n");
     CHECK(vm.options().valid && !vm.options().radialBlur && vm.options().noFade && vm.options().lod0);
     load("[native]\nlod0=off\n");
-    CHECK(vm.options().valid && !vm.options().lod0 && vm.options().radialBlur);
+    CHECK(vm.options().valid && !vm.options().lod0 && vm.options().radialBlur && vm.options().blockLogUpload);
+    load("[native]\nblock_log_upload=off\n");
+    CHECK(vm.options().valid && !vm.options().blockLogUpload && vm.options().lod0);
+    load("[native]\nblock_log_upload=on\n");
+    CHECK(vm.options().valid && vm.options().blockLogUpload);
     load("[native]\nglow=off\n");
     for (const auto &bad:{"[native]\nglow=on\nglow=off","[native]\nmenu=no","[native]\nhud_key=f10",
                          "[native]\ninvalid=on","[native]\nmenu=off\n;\xff"}) {
