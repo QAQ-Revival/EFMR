@@ -1,6 +1,7 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
 #include "frame.h"
+#include "menu_input.h"
 #include "uid/service.h"
 #include "game/lod_lock.h"
 #include "game/camera.h"
@@ -120,6 +121,11 @@ static void present_scripts() {
     uid::sample_hud(f);
     const auto before=rt->scripts.stats().keyActivations;
     rt->scripts.present(f);
+    static std::vector<menu::Rect> widgets;
+    widgets.clear();
+    for (const auto &item:rt->scripts.overlay())
+        if (item.widget) widgets.push_back({item.params[0],item.params[1],item.params[2],item.params[3]});
+    filter_menu_input(focused?hwnd:nullptr,widgets,rt->log);
     if (menuEdge) {
         rt->log<<"Menu shortcut frame="<<rt->frame<<" accepted="<<rt->scripts.stats().keyActivations-before<<std::endl;
         rt->traceMenu=3;

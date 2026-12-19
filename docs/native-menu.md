@@ -100,6 +100,12 @@ An active shortcut can open a page outside the character screen. Like an explici
 
 A drag starts inside the rectangle and updates the two variables relative to its top-left corner. Its bottom-right corner is (1,1). Coordinates can extend beyond the rectangle during capture so the action can apply a circular limit without losing direction. Use a nonpersistent variable for the held flag. Release, page changes and loss of focus clear it. The move action runs on each captured frame. The optional secondary action can reset the control. Gamepad confirmation does not sample the mouse position.
 
+## Mouse input over menus
+
+While any native menu widget is on screen, including a closed menu's opener and a showing tooltip, the runtime subclasses the game window. A mouse button pressed on a drawn widget does not reach the game, and neither does its release, even when the pointer leaves the widget first. Wheel input over a widget, or during such a press, is also withheld. Presses that start elsewhere, their releases and pointer movement still reach the game. Window messages and raw mouse input are filtered separately, so the game never sees half of a press. Menus still read buttons from the hardware state. Keyboard input is not filtered.
+
+The subclass is installed on the window's own thread when the first widget appears. It is removed after the last widget disappears and no swallowed press is still held. Focus loss forgets held presses. The log records `Menu input filter attached`, then `Menu input filter detached` with the number of swallowed window messages and raw packets. If installation fails, the log reports `Menu input filter unavailable` once and the menu works without filtering.
+
 ## Conditional layers and scrolling
 
 Declare `menu-visuals` alongside `menu`. Place each style immediately after the panel, button, slider or drag pad it belongs to.

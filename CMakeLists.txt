@@ -44,7 +44,7 @@ target_include_directories(reflect PUBLIC vendor/spirv-reflect)
 
 # The script interpreter and reference kernels also run without Vulkan.
 add_library(efrules STATIC
-  src/menu/controller.cpp src/menu/controller.h src/menu/layout.h
+  src/menu/controller.cpp src/menu/controller.h src/menu/layout.h src/menu/pointer_gate.h
   src/menu/palette.cpp src/menu/palette.h src/script/palette.h
   src/rig/skeleton.cpp src/rig/skeleton.h
   src/rig/weighted.cpp src/rig/weighted.h
@@ -274,6 +274,7 @@ add_library(efruntime STATIC
   src/vulkan/frame/frame_clock.h
   src/vulkan/frame/frame_trace.h
   src/vulkan/frame/menu_renderer.cpp
+  src/vulkan/frame/menu_input.cpp src/vulkan/frame/menu_input.h
   src/vulkan/frame/private_renderer.cpp src/vulkan/frame/private_renderer.h
   src/vulkan/frame/private_layers.cpp src/vulkan/frame/private_layers.h
   src/vulkan/frame/overlay_bindings.cpp src/vulkan/frame/overlay_bindings.h
@@ -303,7 +304,7 @@ target_include_directories(efruntime PRIVATE vendor/glslang vendor/SPIRV-Headers
 target_include_directories(efruntime PUBLIC vendor/Vulkan-Headers/include)
 target_link_libraries(efruntime
   PUBLIC efrules
-  PRIVATE minhook reflect glslang glslang-default-resource-limits SPIRV SPIRV-Tools-opt pcre2-8-static
+  PRIVATE minhook reflect glslang glslang-default-resource-limits SPIRV SPIRV-Tools-opt pcre2-8-static comctl32
 )
 
 if(MSVC)
@@ -333,7 +334,7 @@ foreach(lib IN ITEMS efrules efruntime efvulkan efmr_loader)
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup identity_components wide_identity instance_routes route_pose route_inline confirmed weighted_rig pose_status bind_correction shape_key sparse_shape quantized_shape proportions follow menu menu_state text_layout camera hdr_math)
+foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup identity_components wide_identity instance_routes route_pose route_inline confirmed weighted_rig pose_status bind_correction shape_key sparse_shape quantized_shape proportions follow menu menu_state menu_pointer text_layout camera hdr_math)
   add_executable(${test}_tests tests/${test}.cpp)
   target_link_libraries(${test}_tests PRIVATE efrules)
   add_test(NAME ${test} COMMAND ${test}_tests)
