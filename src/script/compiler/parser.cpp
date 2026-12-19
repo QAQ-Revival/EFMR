@@ -80,6 +80,7 @@ struct Compiler::Parser {
             auto &program=compiler.program;
             if (!program.symbols[id].name.starts_with('$')) throw Fault{"local proportion source"};
             const auto reference=program.expr({Code::Value,id});
+            compiler.note_read(id);
             program.proportionReads.push_back(reference);
             program.stats.features.proportionControls=true;
             return reference;
@@ -114,6 +115,7 @@ struct Compiler::Parser {
             return compiler.program.expr({property?Code::Query:Code::Func,id,method,Id(compiler.program.args.size()-1),float(index)});
         }
         const auto reference=compiler.program.expr({index?Code::Index:Code::Value,id,index});
+        if (!index) compiler.note_read(id);
         if (!index && compiler.proportionScope &&
             compiler.proportionScope->contains(compiler.program.symbols[id].name)) {
             compiler.program.proportionReads.push_back(reference);

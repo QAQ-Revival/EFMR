@@ -93,6 +93,7 @@ struct Reload {
     bool ok{};
     std::string_view reason; // loading, save or initialize when not ok
     uint32_t generation{},scripts{},nativeEntries{},fallbackPacks{},shaderConflicts{},failures{};
+    uint32_t unprovided{}; // variables read in an expression that nothing provides
     double ms{};
 };
 

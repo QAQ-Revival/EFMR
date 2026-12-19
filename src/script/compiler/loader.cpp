@@ -32,9 +32,13 @@ File read_file(const fs::path &path,const fs::path &base,const JoinedEntries &jo
     auto logical=path.lexically_relative(base);
     const bool native=lower(utf(path.extension()))==".efvk";
     if (native) logical.replace_extension(".ini");
-    File f{lower(utf(logical)),path.parent_path(),{},native};
+    File f{lower(utf(logical)),utf(path.lexically_relative(base)),{},path.parent_path(),{},native};
+    if (auto found=joined.find(path);found!=joined.end())
+        for (const auto &[line,part]:found->second.parts) f.parts.emplace_back(line,utf(part.lexically_relative(base)));
     auto in=entry_stream(path,joined);
+    u32 number=0;
     for (string line;std::getline(*in,line);) {
+        ++number;
         if (line.starts_with("\xef\xbb\xbf")) line.erase(0,3);
         auto comment=line.find(';');
         if (comment!=line.npos && line.find('"')<comment) {
@@ -45,7 +49,10 @@ File read_file(const fs::path &path,const fs::path &base,const JoinedEntries &jo
         if (line.empty()) continue;
         if (line.front()=='[' && line.back()==']') {
             f.sections.push_back({lower(trim(SV(line).substr(1,line.size()-2)))});
-        } else if (!f.sections.empty()) f.sections.back().lines.emplace_back(std::move(line));
+        } else if (!f.sections.empty()) {
+            f.sections.back().lines.emplace_back(std::move(line));
+            f.sections.back().numbers.push_back(number);
+        }
         else {
             auto [key,value]=pair_of(line);
             if (key=="namespace") f.ns=lower(value);
@@ -190,6 +197,47 @@ static size_t private_passes(const Program &p) {
     return count;
 }
 
+// A $ variable gets a value only from a declaration or assignment (Set,
+// Store), a key or preset step, a native menu field or state output, a
+// palette field, a follow result, an actor route or identity result, or a
+// legacy UID flag. Saved values only apply to declared persistent variables.
+void Compiler::check_reads() {
+    std::vector<bool> provided(program.symbols.size());
+    auto give=[&](Id id){if (id<provided.size()) provided[id]=true;};
+    for (const auto &[_,list]:program.lists)
+        for (const auto &i:list.code) if (i.op==Op::Set || i.op==Op::Store) give(i.a);
+    auto steps=[&](const Key &key){for (const auto &step:key.steps) for (const auto &[id,_]:step.values) give(id);};
+    for (const auto &key:program.keys) steps(key);
+    for (const auto &[_,preset]:program.presets) steps(preset.action);
+    for (const auto &menu:program.menus) {
+        for (auto id:menu.variables) give(id);
+        for (auto id:menu.outputs) give(id);
+    }
+    for (const auto &[_,palette]:program.palettes) for (auto id:palette.ids) give(id);
+    for (const auto &op:program.follows) give(op.moved);
+    for (const auto &q:program.identityQueries) {
+        give(q.slot);
+        if (q.callback) give(q.record);
+    }
+    for (const auto &[id,_]:program.legacyUidFlags) give(id);
+    program.unprovided.clear();
+    for (const auto &[id,site]:program.reads) {
+        if (provided[id]) continue;
+        auto [file,line]=site;
+        UnprovidedRead read{program.symbols[id].name,{},line};
+        if (file<program.sources.size()) {
+            const auto &source=program.sources[file];
+            read.file=source.path;
+            for (const auto &[start,part]:source.parts) if (line>=start) {read.file=part;read.line=line-start+1;}
+        }
+        program.unprovided.push_back(std::move(read));
+    }
+    std::sort(program.unprovided.begin(),program.unprovided.end(),[](const auto &a,const auto &b) {
+        return std::tie(a.file,a.line,a.name)<std::tie(b.file,b.line,b.name);
+    });
+    program.stats.unprovided=program.unprovided.size();
+}
+
 void Compiler::load(const fs::path &mods,std::stop_token stop) {
     root=fs::absolute(mods).parent_path();
     RecursiveIncludes search(fs::absolute(mods));
@@ -205,6 +253,7 @@ void Compiler::load(const fs::path &mods,std::stop_token stop) {
     link_phases();
     find_compute_inputs();
     find_iterations();
+    check_reads();
     if (program.bufferCommands) {
         program.stats.shaderPredicates+=indexChecks.size();
         for (auto &rule:indexChecks) program.predicates.push_back(std::move(rule));

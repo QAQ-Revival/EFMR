@@ -38,7 +38,9 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
         ++program.failures["syntax "+why];
         code.push_back({Op::Invalid,program.intern(why)});
     };
-    for (const auto &raw:section.lines) {
+    for (size_t at=0;at<section.lines.size();++at) {
+        const auto &raw=section.lines[at];
+        if (at<section.numbers.size()) sourceLine=section.numbers[at];
         string line=lower(raw);
         const bool postLine=take(line,"post ");
         const bool preLine=take(line,"pre ");

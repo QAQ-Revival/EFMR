@@ -92,11 +92,11 @@ int protocol() {
     CHECK(status_reply("s","1.1.0.1 abc",status)==
           R"({"protocol":1,"id":"s","ok":true,"version":"1.1.0.1 abc","ready":true,"generation":9,"hidden":false,)"
           R"("menuOnly":true,"reloading":false,"scripts":12,"nativeEntries":3,"fallbackPacks":1,"failures":2})");
-    const Reload done{true,{},3,10,2,0,1,4,12.34};
+    const Reload done{true,{},3,10,2,0,1,4,2,12.34};
     CHECK(reload_reply("r",done)==R"({"protocol":1,"id":"r","ok":true,"generation":3,"scripts":10,"nativeEntries":2,)"
-          R"("fallbackPacks":0,"shaderConflicts":1,"failures":4,"ms":12.3})");
+          R"("fallbackPacks":0,"shaderConflicts":1,"failures":4,"unprovided":2,"ms":12.3})");
     CHECK(settled_line("r1,r2",done)==
-          "Reload settled request=r1,r2 ok=1 generation=3 scripts=10 nativeEntries=2 fallbackPacks=0 shaderConflicts=1 failures=4 ms=12.3");
+          "Reload settled request=r1,r2 ok=1 generation=3 scripts=10 nativeEntries=2 fallbackPacks=0 shaderConflicts=1 failures=4 unprovided=2 ms=12.3");
     const Reload failed{false,"save",5};
     CHECK(reload_reply("r",failed)==R"({"protocol":1,"id":"r","ok":false,"error":"reload_failed","reason":"save","generation":5})");
     CHECK(settled_line("",failed)=="Reload settled request= ok=0 reason=save generation=5");

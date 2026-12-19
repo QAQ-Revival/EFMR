@@ -131,8 +131,11 @@ struct Manifest {
             }
         }
         for (const auto &[entry,files]:parts) {
-            auto &text=joined[entry];
+            auto &joinedEntry=joined[entry];
+            auto &text=joinedEntry.text;
+            unsigned lines=0;
             auto append=[&](const fs::path &path,bool part) {
+                if (part) joinedEntry.parts.emplace_back(lines+1,path);
                 std::ifstream input(path);
                 bool content=false;
                 for (string line;std::getline(input,line);) {
@@ -144,6 +147,7 @@ struct Manifest {
                     }
                     text+=line;
                     text+='\n';
+                    ++lines;
                 }
                 return input.eof() && !input.bad() && content;
             };
@@ -159,7 +163,7 @@ struct Manifest {
 std::unique_ptr<std::istream> entry_stream(const fs::path &path,const JoinedEntries &joined) {
     if (!joined.empty()) {
         auto it=joined.find(path);
-        if (it!=joined.end()) return std::make_unique<std::istringstream>(it->second);
+        if (it!=joined.end()) return std::make_unique<std::istringstream>(it->second.text);
     }
     return std::make_unique<std::ifstream>(path);
 }

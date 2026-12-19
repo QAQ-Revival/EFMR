@@ -201,6 +201,12 @@ struct Symbol {
     bool assigned{},persist{};
     bool savedValue{},savedBinding{},passId{},hasDefault{};
 };
+// A scalar variable that some expression reads but nothing can ever set:
+// no declaration, assignment or runtime output. It always reads as zero.
+struct UnprovidedRead {
+    string name,file;
+    u32 line{};
+};
 struct NativeMenu {
     menu::Controller controller;
     std::vector<Id> variables;
@@ -268,6 +274,11 @@ struct Program {
     std::vector<Id> menuCommands;
     std::vector<MaterialRule> materials;
     struct { Id mask{},alpha{},channel{},invert{},kind{},composite{}; } translucency;
+    // First expression read of each $ variable: source file index and line.
+    struct Source { string path; std::vector<std::pair<u32,string>> parts; };
+    std::vector<Source> sources;
+    std::unordered_map<Id,std::pair<u32,u32>> reads;
+    std::vector<UnprovidedRead> unprovided;
 
     Id intern(string n) {
         auto [it,added]=names.try_emplace(n,Id(symbols.size()));

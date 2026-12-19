@@ -4,9 +4,14 @@
 #include <stop_token>
 
 namespace ef::script {
-struct Section { string name; std::vector<string> lines; };
+// Source line numbers follow lines when the section was read from a file.
+struct Section { string name; std::vector<string> lines; std::vector<u32> numbers; };
 struct File {
     string ns;
+    // Paths relative to the Mods parent, for diagnostics. Appended entry
+    // parts start at the given line of the joined text.
+    string path;
+    std::vector<std::pair<u32,string>> parts;
     fs::path dir;
     std::vector<Section> sections;
     bool native{};
@@ -36,6 +41,8 @@ private:
     fs::path root;
     std::unordered_map<string,Id> locals;
     string space;
+    // Where the expression being compiled came from (Program::sources).
+    u32 sourceFile{},sourceLine{};
     bool native{};
     bool expandedDraw{};
     const std::set<string> *proportionScope{};
@@ -77,6 +84,10 @@ private:
     void load_key(const Section &section,Id key,const fs::path &dir);
     void load_override(const Section &section,Id key,const fs::path &dir);
     void find_compute_inputs();
+    void check_reads();
+    void note_read(Id id) {
+        if (program.symbols[id].name.starts_with('$')) program.reads.try_emplace(id,sourceFile,sourceLine);
+    }
     void find_iterations();
     void link_phases();
 };

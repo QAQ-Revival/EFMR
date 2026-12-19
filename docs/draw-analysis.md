@@ -328,6 +328,18 @@ Some small compute programs run on the CPU without a queue round trip. The runti
 
 `ef_audit.exe <folder> --brow-probe` compares the CPU brow programs with the HLSL in that folder on Vulkan. Each shader is copied with one added declaration, so its fingerprint no longer selects the CPU path. The inputs cover zero, positive and negative head weights, skinned and posed vertices, two palette scales and a missing head pose. It checks that positions are within 1e-6 and that untouched words are identical.
 
+## Unprovided variables
+
+At startup and after each F10 reload, the load summary line ends with `unprovided=N`. It is followed by one line for each `$` variable that an expression reads but nothing in the loaded scripts can set. Such a variable always reads as zero, which usually means a misspelt or removed name.
+
+```
+Unprovided variable $\local\tangtang\lod\component_id first read Mods\汤汤\Tangtang_Modular\BodyAdjustHeight.efvk:252
+```
+
+The name is the fully qualified, lower-case variable, so a variable without an explicit namespace is shown in its file's namespace. The location is the first read in load order, relative to the folder that contains `Mods`. For a native entry with parts, the location names the `.efpart` file and its own line. A read inside a generated section, such as a shader rule's actions, can show the section's first line or line 0. Pool elements (`$Pool[...]`) are not checked.
+
+The following count as providing a value: a `global`, `local` or `persist` declaration, any assignment (including one to another namespace, such as `$\Other\name = 1`), `store`, a key or preset step, a native menu field or `state_*` output, the fields of a `palette.layout` or `palette.draw` namespace, a `follow` result, the slot and record of an actor route or identity query, and the legacy UID flags. Values in `efmr-user.ini` and the bridge files apply only to declared persistent variables. A saved value alone does not provide one. `ef_audit.exe <Mods>` prints the same lines after its program summary.
+
 ## Pipeline cache
 
 The runtime saves its private graphics pipeline cache under `ShaderCache/EFMR/graphics.vkcache` beside the active DLL. If the cache was used, a background worker can save it during a reporting interval, at most once every 30 seconds. An orderly shutdown waits for that worker and saves any further changes. The payload is limited to 64 MiB. Larger caches use the subset returned by [vkGetPipelineCacheData](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetPipelineCacheData.html). An unchanged payload leaves the file untouched.

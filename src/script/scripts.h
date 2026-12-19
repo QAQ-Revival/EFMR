@@ -126,6 +126,8 @@ struct Statistics {
     uint64_t identityOriginal{},identityAmbiguous{},identityRecycled{};
     uint64_t shapeBuilds{},shapeReuses{};
     size_t uidLegacy{},uidConflicts{};
+    // Variables read in an expression that nothing provides (see unprovided()).
+    size_t unprovided{};
     MaterialFeatures features;
     uint64_t instructions{}, dispatches{}, matches{}, errors{}, keyActivations{},coreNs{},missingTextures{};
 };
@@ -205,6 +207,8 @@ public:
     Output execute(const Input &draw);
     const Statistics &stats() const;
     std::string diagnostics(size_t limit = 6) const;
+    // One line per variable that an expression reads and nothing provides.
+    std::string unprovided() const;
     // Total count of recorded loading and execution faults.
     size_t failure_count() const;
     // Key bindings and native menu controls in the order that control

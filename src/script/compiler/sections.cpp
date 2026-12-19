@@ -152,6 +152,9 @@ void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
 
 void Compiler::load_file(const File &f) {
     ++program.stats.files;
+    sourceFile=u32(program.sources.size());
+    program.sources.push_back({f.path,f.parts});
+    sourceLine=0;
     space=f.ns;
     native=f.native;
     expandedDraw=native || f.nativePackage;
@@ -170,6 +173,7 @@ void Compiler::load_file(const File &f) {
     load_shader_rules(f);
     for (const auto &s:f.sections) {
         ++program.stats.sections;
+        sourceLine=s.numbers.empty()?0:s.numbers.front();
         locals.clear();
         proportionScope=nullptr;
         if (f.proportionSections) {

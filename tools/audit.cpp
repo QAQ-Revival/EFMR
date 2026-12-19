@@ -200,7 +200,8 @@ int wmain(int argc, wchar_t **argv) {
               <<" custom graphics passes="<<s.graphicsPasses<<" vertex selectors="<<s.vertexSelectors<<'\n';
     std::cout << "Program: " << s.files << " files, " << s.actions << " commands, " << s.selectors
               << " IB selectors, " << s.callbacks << " callbacks, " << s.invalid << " uncompiled, "
-              << s.dispatches<<" dispatches, "<< s.errors << " execution failures\n" << vm.diagnostics(32);
+              << s.dispatches<<" dispatches, "<< s.errors << " execution failures, "<<s.unprovided
+              << " unprovided variables\n" << vm.diagnostics(32) << vm.unprovided();
     size_t hide = 0, mesh = 0;
     for (const auto &[_, rules] : p.by_hash) {
         for (auto &rule : rules) {

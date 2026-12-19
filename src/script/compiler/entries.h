@@ -8,7 +8,13 @@
 #include <vector>
 
 namespace ef::script {
-using JoinedEntries=std::map<std::filesystem::path,std::string>;
+// An entry with its parts appended. Each part records the joined line on
+// which it starts, so diagnostics can name the part and its own line.
+struct JoinedEntry {
+    std::string text;
+    std::vector<std::pair<unsigned,std::filesystem::path>> parts;
+};
+using JoinedEntries=std::map<std::filesystem::path,JoinedEntry>;
 using ProportionSections=std::map<std::string,std::set<std::string>>;
 using ProportionFiles=std::map<std::wstring,ProportionSections>;
 std::unique_ptr<std::istream> entry_stream(const std::filesystem::path &path,const JoinedEntries &joined);

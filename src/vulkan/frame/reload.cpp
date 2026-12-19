@@ -71,7 +71,8 @@ void reload_scripts(bool pressed,bool requested) {
         <<" unrecognised="<<stats.uidConflicts<<'\n';
     rt->log<<"F10 reloaded "<<stats.files<<" scripts nativeEntries="<<stats.nativeEntries
            <<" fallbackPacks="<<stats.fallbackPacks<<" shaderOverrides="<<stats.shaderOverrides
-           <<" shaderConflicts="<<stats.shaderConflicts<<std::endl;
+           <<" shaderConflicts="<<stats.shaderConflicts<<" unprovided="<<stats.unprovided<<std::endl;
+    rt->log<<rt->scripts.unprovided();
     if (stats.nativeTranslucency) rt->log<<"TTL: validated depth-copy replay enabled with opaque fallback\n";
     else if (stats.opaqueTranslucency) rt->log<<"TTL: opaque fallback from first draw (capture inactive)\n";
     if (stats.privatePasses && !rt->privateQueue)
@@ -83,6 +84,6 @@ void reload_scripts(bool pressed,bool requested) {
            <<" save="<<ms(start,saved)<<" kernels="<<ms(saved,cleared)<<" activate="<<ms(cleared,activated)
            <<" graphics="<<ms(activated,relinked)<<" resources="<<ms(relinked,done)<<std::endl;
     control_settled({true,{},0,uint32_t(stats.files),uint32_t(stats.nativeEntries),uint32_t(stats.fallbackPacks),
-                     uint32_t(stats.shaderConflicts),rt->control.failures,ms(start,done)});
+                     uint32_t(stats.shaderConflicts),rt->control.failures,uint32_t(stats.unprovided),ms(start,done)});
 }
 }

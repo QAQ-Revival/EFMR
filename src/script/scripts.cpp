@@ -154,6 +154,12 @@ size_t Scripts::failure_count() const {
     for (const auto &[_,n]:impl->program.failures) total+=n;
     return total;
 }
+string Scripts::unprovided() const {
+    std::ostringstream s;
+    for (const auto &u:impl->program.unprovided)
+        s<<"Unprovided variable "<<u.name<<" first read "<<u.file<<":"<<u.line<<'\n';
+    return s.str();
+}
 string Scripts::diagnostics(size_t limit) const {
     std::vector<std::pair<size_t,string>> notes;
     for (auto &[name,n]:impl->program.failures) notes.emplace_back(n,name);

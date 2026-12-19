@@ -82,10 +82,10 @@ The pipe answers `status` itself, even before the game's first frame or while th
 `reload` starts the same background reload as F10. The reply arrives when the reload has settled, which can take several seconds. A reload requested while another is in progress replaces it, and both requests receive the result of the last one.
 
 ```json
-{"protocol":1,"id":"r1","ok":true,"generation":5,"scripts":31,"nativeEntries":26,"fallbackPacks":0,"shaderConflicts":0,"failures":0,"ms":42.7}
+{"protocol":1,"id":"r1","ok":true,"generation":5,"scripts":31,"nativeEntries":26,"fallbackPacks":0,"shaderConflicts":0,"failures":0,"unprovided":0,"ms":42.7}
 ```
 
-`ms` is the time the render thread spent switching to the new scripts. If the runtime keeps the current scripts, the reply has `"error":"reload_failed"` and a `reason`.
+`unprovided` counts variables that some expression reads but no declaration, assignment or runtime output provides. They always read as zero. The log names each one; see [Unprovided variables](draw-analysis.md#unprovided-variables). `ms` is the time the render thread spent switching to the new scripts. If the runtime keeps the current scripts, the reply has `"error":"reload_failed"` and a `reason`.
 
 | `reason` | Cause |
 |---|---|
@@ -232,7 +232,7 @@ The menu does not need to be open, the control does not need to be on the curren
 Each settled reload, from F10 or the pipe, writes one line.
 
 ```
-Reload settled request=<ids> ok=1 generation=<n> scripts=<n> nativeEntries=<n> fallbackPacks=<n> shaderConflicts=<n> failures=<n> ms=<ms>
+Reload settled request=<ids> ok=1 generation=<n> scripts=<n> nativeEntries=<n> fallbackPacks=<n> shaderConflicts=<n> failures=<n> unprovided=<n> ms=<ms>
 Reload settled request=<ids> ok=0 reason=<reason> generation=<n>
 ```
 
@@ -252,7 +252,7 @@ The client connects to `\\.\pipe\EFMR.Control.12345` and sends these messages in
 > efmr/1 s1 status
 < {"protocol":1,"id":"s1","ok":true,"version":"1.1.0.250 1a2b3c4d5e6f","ready":true,"generation":4,"hidden":false,"menuOnly":false,"reloading":false,"scripts":31,"nativeEntries":26,"fallbackPacks":0,"failures":0}
 > efmr/1 r1 reload
-< {"protocol":1,"id":"r1","ok":true,"generation":5,"scripts":31,"nativeEntries":26,"fallbackPacks":0,"shaderConflicts":0,"failures":0,"ms":42.7}
+< {"protocol":1,"id":"r1","ok":true,"generation":5,"scripts":31,"nativeEntries":26,"fallbackPacks":0,"shaderConflicts":0,"failures":0,"unprovided":0,"ms":42.7}
 > efmr/1 l1 list
 < {"protocol":1,"id":"l1","ok":true,"generation":5,"keys":[],"menus":[{"index":0,"scope":"panel","section":"nativemenuwardrobe","active":true,"open":false,"page":1,"controls":[{"id":1,"kind":"button","page":1,"image":null,"enabled":true,"primary":{"writes":[{"variable":"$\\panel\\outfit","kind":"cycle","operand":3,"value":0}],"page":null,"close":false,"run":false},"secondary":null},{"id":2,"kind":"slider","page":1,"image":null,"enabled":true,"variable":"$\\panel\\tint","value":0.5,"min":0,"max":1}]}]}
 > efmr/1 b1 button 5 0 1
@@ -270,7 +270,7 @@ The log of the game then contains these lines among others.
 ```
 Control reload request=r1
 Control reload preparing scripts in background
-Reload settled request=r1 ok=1 generation=5 scripts=31 nativeEntries=26 fallbackPacks=0 shaderConflicts=0 failures=0 ms=42.7
+Reload settled request=r1 ok=1 generation=5 scripts=31 nativeEntries=26 fallbackPacks=0 shaderConflicts=0 failures=0 unprovided=0 ms=42.7
 Control button request=b1 result=ok
 Control slider request=t1 result=ok
 Control slider request=t2 result=range

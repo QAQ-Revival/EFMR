@@ -247,7 +247,7 @@ std::string reload_reply(std::string_view id,const Reload &r) {
     auto w=head(id,true);
     w.field("generation",r.generation).field("scripts",r.scripts).field("nativeEntries",r.nativeEntries)
      .field("fallbackPacks",r.fallbackPacks).field("shaderConflicts",r.shaderConflicts)
-     .field("failures",r.failures).key("ms").number(r.ms,1);
+     .field("failures",r.failures).field("unprovided",r.unprovided).key("ms").number(r.ms,1);
     return w.close('}').take();
 }
 
@@ -321,6 +321,7 @@ std::string settled_line(std::string_view requests,const Reload &r) {
     add("fallbackPacks",r.fallbackPacks);
     add("shaderConflicts",r.shaderConflicts);
     add("failures",r.failures);
+    add("unprovided",r.unprovided);
     char buffer[48];
     line+=" ms=";
     line.append(buffer,std::to_chars(buffer,buffer+sizeof buffer,std::isfinite(r.ms)?r.ms:0.0,
