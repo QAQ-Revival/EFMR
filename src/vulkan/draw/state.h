@@ -183,6 +183,8 @@ struct GraphicsPipeline {
     }
     std::array<u32, 16> stride{};
     std::array<bool,16> perVertex{};
+    // vb3 repeats vb0's attributes: a previous-position stream (history_streams.h).
+    bool historyStream{};
     bool dynamicStride{};
     bool dynamicBlend{};
     bool fixed = true;

@@ -348,6 +348,14 @@ vb0=ref ResourceScaledHead
 
 `head` takes an output, vertex input, trilinear displacement field, instance configuration, matrix palette, starting matrix row, positive palette scale and weight. A 16- or 40-byte vertex record retains all attributes after xyz. For a merged pose use `skeleton.config`, `skeleton.palette` and `skeleton.current+3*$head_bone` in the corresponding fields. The input field uses four float4 header rows followed by the displacement grid.
 
+### Previous positions on vb3
+
+CPU-posed meshes such as brows and lashes bind the game's previous-frame positions on vb3, a separate copy of the vb0 layout, for motion vectors. GPU-skinned meshes bind one stream to both slots, so vb3 already follows a replaced vb0. When a script replaces vb0 of a CPU-posed mesh with its own data and does not assign vb3, the runtime binds that script's vb0 from the previous frame to vb3. A result reused unchanged shares one stream. A result recomputed every frame binds the previous frame's copy.
+
+This applies only when every vb3 attribute repeats a vb0 attribute at the same offset and format, both slots have the same stride and the game bound them at different locations. The previous result must come from the immediately preceding frame for the same index range and draw, with the same window size. The following cases keep the game's vb3: a script assignment to vb3, a replacement that references a game buffer, the first frame of a replacement, a skipped frame, or a second game instance of the mesh in either frame.
+
+The sampled `passes` row adds `history=N` for the draws that received this stream. Their `vb3=` counts then show it as shared or separate.
+
 ### Following a scaled owner
 
 Version 0.1.0.224 adds the `follow-scale` capability. Props, weapons and effects that the game places from an unscaled pose can follow the nearest scaled character without a compute dispatch.

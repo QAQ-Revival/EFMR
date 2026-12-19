@@ -259,6 +259,8 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
             layout.perVertex[b.binding]=true;
             layout.stride[b.binding]=b.stride;
         }
+        layout.historyStream=layout.perVertex[0] && layout.perVertex[3] && ef::HistoryStreams::mirrored(
+            std::span(input.pVertexAttributeDescriptions,input.vertexAttributeDescriptionCount),3,0);
         rt->link_shaders(layout);
         if (layout.fixed) plan_variants(info[i],cache,layout,pass);
         if (layout.pixelSource && layout.pixelSource->postfx) build_postfx(info[i],cache,layout);

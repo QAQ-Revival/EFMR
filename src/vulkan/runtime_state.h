@@ -7,6 +7,7 @@
 #include "compute/kernels.h"
 #include "draw/graphics_cache.h"
 #include "draw/mesh_cache.h"
+#include "draw/history_streams.h"
 #include "draw/file_meshes.h"
 #include "draw/state.h"
 #include "frame/activity.h"
@@ -50,6 +51,7 @@ struct Runtime {
     ef::Kernels kernels;
     ef::FileMeshes<Upload> uploads;
     ef::MeshCache<Upload> meshes;
+    ef::HistoryStreams history;
     std::unordered_map<VkBuffer, Region> buffers;
     std::unordered_map<VkDeviceMemory, Mapping> mapped;
     std::unordered_map<VkCommandBuffer, CommandState> commands;

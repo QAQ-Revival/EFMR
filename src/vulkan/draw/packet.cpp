@@ -39,6 +39,23 @@ static Bound geometry(VkCommandBuffer cmd,const ef::View &v,Upload **cached=null
     recording.pins.push_back(gpu);
     return {gpu->buffer,v.offset};
 }
+// The script replaced vb0 with its own data and left vb3, which the game
+// binds separately with a copy of vb0's layout: its previous positions.
+// Bind the script's vb0 of the previous frame there (history_streams.h).
+static void previous_positions(VkCommandBuffer cmd,const CommandState &s,const ef::Input &in,
+    const ef::View &positions,u32 stride,BatchDraw &draw) {
+    const auto game=s.vb[0],old=s.vb[3];
+    if (!positions.data || positions.data->mapped || positions.original>=0 ||
+        (old.buffer==game.buffer && old.offset==game.offset)) return;
+    const ef::HistoryStreams::Key key{in.hash,in.first,in.count,draw.draw.first,draw.draw.count,stride,draw.draw.base};
+    const auto last=rt->history.exchange(rt->frame,key,{uint64_t(game.buffer),game.offset},positions);
+    if (!last.data) return;
+    const auto bound=ef::HistoryStreams::same(last,positions)?draw.vb[0]:snapshot(cmd,last);
+    if (!bound.buffer) return;
+    draw.vb[3]=bound;
+    draw.stride[3]=draw.stride[0];
+    draw.history=true;
+}
 
 bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &layout,
     const ef::Input &in,const ef::Packet &packet,BatchDraw &draw,PoseUploads *poses) {
@@ -109,6 +126,9 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &
         } else draw.vb[j]=geometry(cmd,v);
         if (!draw.vb[j].buffer) return false;
     }
+    if (layout.historyStream && draw.vb[0].buffer && !draw.vb[3].buffer && s.vb[3].buffer &&
+        strideAt(0)==strideAt(3) && (!layout.dynamicStride || s.dynamicStride[3]))
+        previous_positions(cmd,s,in,slots.vb[0],layout.dynamicStride?u32(draw.stride[0]):strideAt(0),draw);
     // Some passes split attributes of the same stream across bindings.
     // Resolve explicit replacements first, including higher numbered slots.
     for (size_t j=0;j<draw.vb.size();++j) {

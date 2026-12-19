@@ -92,7 +92,7 @@ void sample_draw(CommandState &s,const GraphicsPipeline &layout,const ef::Input 
             if (in.outputs && !batch.empty()) {
                 ef::PoseSample pose;
                 ef::PoseSample::CallerIndices caller;
-                u32 native=0,shared=0,separate=0;
+                u32 native=0,shared=0,separate=0,history=0;
                 for (size_t i=0;i<batch.size();++i) {
                     const auto &draw=batch[i];
                     if (!draw.ib.buffer && !caller.width) {
@@ -108,10 +108,12 @@ void sample_draw(CommandState &s,const GraphicsPipeline &layout,const ef::Input 
                         if (!b.buffer) ++native;
                         else if (same) ++shared;
                         else ++separate;
+                        history+=draw.history;
                     }
                     pose.add(out.draws[i],index,layout.blendOffset,caller,same);
                 }
                 if (layout.perVertex[3]) row<<" vb3="<<native<<"/"<<shared<<"/"<<separate;
+                if (history) row<<" history="<<history;
                 if (pose.configs || pose.vertices) {
                     row<<" config="<<std::hex<<pose.config<<" pos="<<pose.positions<<"/"<<pose.history
                        <<" blend="<<pose.blend<<" bones="<<pose.current<<"/"<<pose.previous<<std::dec

@@ -6,6 +6,7 @@
 #include "vulkan/draw/depth_probe.h"
 #include "vulkan/draw/pose_sample.h"
 #include "vulkan/draw/mesh_cache.h"
+#include "vulkan/draw/history_streams.h"
 #include "vulkan/resources/upload_ranges.h"
 #include "vulkan/resources/index_uploads.h"
 #include <cstring>
@@ -298,6 +299,36 @@ int main() {
     CHECK(meshes.find(live.record(),5,upload)->first==8);
     meshes.expire(125);
     CHECK(!meshes.bytes && meshes.items.empty());
+    {
+        // A brow-like layout: vb3 repeats vb0's position, nothing else.
+        struct Attribute {unsigned location,binding,format,offset;};
+        const Attribute brow[]{{0,0,106,0},{1,0,106,12},{2,0,109,24},{3,1,103,0},{7,3,106,0}};
+        const Attribute colour[]{{0,0,106,0},{7,3,37,0}};
+        const Attribute plain[]{{0,0,106,0},{1,1,103,0}};
+        CHECK(ef::HistoryStreams::mirrored(brow,3,0));
+        CHECK(!ef::HistoryStreams::mirrored(colour,3,0) && !ef::HistoryStreams::mirrored(plain,3,0));
+        ef::HistoryStreams history;
+        const ef::HistoryStreams::Key key{0x7289c46d,0,1878,0,1878,40,0};
+        const ef::HistoryStreams::Instance a{1,0},b{1,4096};
+        auto script=allocate(800);
+        word<float>(script,0)=1;
+        auto f1=script.record();
+        CHECK(!history.exchange(1,key,a,f1).data);
+        // The script's next result: last frame's version, in every pass.
+        reinterpret_cast<float *>(script.write().data())[0]=2;
+        auto f2=script.record();
+        CHECK(!ef::HistoryStreams::same(f1,f2));
+        auto last=history.exchange(2,key,a,f2);
+        CHECK(last.data==f1.data && word<float>(last,0)==1 && history.exchange(2,key,a,f2).data==f1.data);
+        // An unchanged result is the same version: no new upload needed.
+        CHECK(ef::HistoryStreams::same(history.exchange(3,key,a,script.record()),f2));
+        // Another game instance of the mesh hides both frames' history.
+        CHECK(history.exchange(4,key,a,f2).data && !history.exchange(4,key,b,f2).data && !history.exchange(4,key,a,f2).data);
+        CHECK(!history.exchange(5,key,a,f2).data && history.exchange(6,key,a,f2).data);
+        // Another window size or a skipped frame is unknown history.
+        CHECK(!history.exchange(7,key,a,allocate(400)).data && !history.exchange(9,key,a,f2).data);
+        CHECK(history.exchange(10,key,a,f2).data && history.previous.size()==1);
+    }
     auto saved=uv.record(), copy=uv.copy();
     CHECK(saved.data==uv.record().data && saved.read().data()==uv.read().data());
     uv.write()[8]=17;

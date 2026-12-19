@@ -17,6 +17,7 @@ struct BatchDraw {
     std::array<VkDeviceSize,16> stride{};
     VkPipeline pipeline{};
     bool wide{},noFade{},keptMesh{},nonIndexed{};
+    bool history{}; // vb3 is the script's vb0 from the previous frame
     const char *step="index";
     // On failure only, consumed under the same graphics pipeline lock.
     const Register *rejectedSlot{};

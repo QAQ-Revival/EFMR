@@ -164,6 +164,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         rt->kernels.stop();
         rt->uploads.clear();
         rt->meshes={};
+        rt->history={};
         rt->buffers.clear();
         rt->mapped.clear();
         rt->commands.clear();
