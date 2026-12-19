@@ -239,8 +239,10 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
         if (auto *dynamic = info[i].pDynamicState) {
             for (u32 k = 0; k < dynamic->dynamicStateCount; ++k) {
                 auto s = dynamic->pDynamicStates[k];
-                layout.raster.add(s);
-                layout.benignDynamic|=benign_dynamic(s);
+                const bool knownRaster=layout.raster.add(s);
+                const u32 benign=benign_dynamic(s);
+                layout.benignDynamic|=benign;
+                if (!knownRaster && !benign && s!=VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE) layout.otherDynamic=true;
                 if (s==VK_DYNAMIC_STATE_BLEND_CONSTANTS) layout.dynamicBlend=true;
                 if (s==VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE) layout.dynamicStride=true;
                 if (s==VK_DYNAMIC_STATE_VERTEX_INPUT_EXT) layout.fixed=false;

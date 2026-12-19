@@ -147,8 +147,14 @@ struct DescriptorState {
     std::unordered_map<VkRenderPass,std::shared_ptr<RenderPass>> passes;
     std::unordered_map<VkFramebuffer,std::shared_ptr<Framebuffer>> frames;
     std::unordered_map<VkShaderModule,ef::Interface> shaders;
+    struct SetMeta {
+        VkDescriptorPool pool{};
+        u32 dynamicCount{};
+    };
     std::unordered_map<VkDescriptorSetLayout,std::shared_ptr<SetShape>> shapes;
+    std::unordered_map<VkDescriptorSetLayout,u32> layoutDynamicCounts;
     std::unordered_map<VkDescriptorSet,GameSet> sets;
+    std::unordered_map<VkDescriptorSet,SetMeta> setMeta;
     std::unordered_map<VkDescriptorUpdateTemplate,std::vector<VkDescriptorUpdateTemplateEntry>> templates;
 };
 struct PipelineLayout {

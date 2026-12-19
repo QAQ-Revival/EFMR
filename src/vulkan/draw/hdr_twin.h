@@ -11,6 +11,7 @@ struct SceneDraw {
     VkPipeline twin{};
     std::shared_ptr<PipelineLayout> layout; // the private clone, compatible with the game's sets
     u32 setCount{};
+    u32 usedSets{};                         // descriptor sets actually read by vs/ps
     std::array<UseSet,8> sets;
     u32 vertices{};                         // vertex bindings read by the pipeline
     std::array<Bound,16> vb{};
@@ -24,6 +25,7 @@ struct SceneDraw {
     PFN_vkCmdBindIndexBuffer2 index2{};
     RasterRequirements raster;
     u32 dynamic{};                          // benign states the twin keeps dynamic
+    uint64_t dynamicStamp{};                // scene non-benign dynamic counter at draw time
     VkViewport viewport{};
     VkRect2D scissor{};
     bool indexed{};

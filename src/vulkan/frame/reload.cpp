@@ -40,7 +40,7 @@ void reload_scripts(bool pressed) {
     const auto activated=Clock::now();
     rt->kernels.prewarm(std::move(build.shaders));
     rt->replaySamplers.reload();
-    for (auto &[_,commands]:rt->commands) commands.restore.reject();
+    for (auto &[_,commands]:rt->commands) {commands.restore.reject();commands.scene.primary=false;}
     rt->setRestoreTracking(false);
     for (auto &[_,recording]:rt->recordings) retire_transparency(recording);
     rt->transparency.reset();

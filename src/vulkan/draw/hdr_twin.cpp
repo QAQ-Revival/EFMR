@@ -35,9 +35,14 @@ struct Blit {
     bool operator!=(const Blit &b) const {return std::memcmp(this,&b,sizeof(float)*6)!=0 || known!=b.known;}
 } shownBlit;
 
-void miss(const char *reason) {
-    static std::set<std::string_view> said;
-    if (said.size()<32 && said.insert(reason).second) rt->log<<"HDR scene skipped reason="<<reason<<std::endl;
+std::set<std::string_view> said;
+
+void miss(const char *reason,const char *detail=nullptr) {
+    if (said.size()<32 && said.insert(reason).second) {
+        rt->log<<"HDR scene skipped reason="<<reason;
+        if (detail && *detail) rt->log<<'('<<detail<<')';
+        rt->log<<std::endl;
+    }
 }
 
 bool sampled(VkDescriptorType t) {
@@ -127,6 +132,7 @@ void configure_scene() {
 void release_scene() {
     latest={};
     shownBlit={};
+    said.clear();
     twins.store(0,std::memory_order_relaxed);
     release_hdr_scene();
 }
@@ -195,8 +201,10 @@ void note_scene_draw(VkCommandBuffer cmd,CommandState &s,const GraphicsPipeline 
             const auto &use=s.sets[slot.set];
             const auto set=rt->desc.sets.find(use.set);
             if (set==rt->desc.sets.end() || use.offsets.size()!=set->second.shape->dynamicCount) return miss("sets");
+            d->usedSets|=1u<<slot.set;
         }
         d->sets=s.sets;
+        d->dynamicStamp=s.scene.dynamicStamp;
         d->vertices=p.sceneVertices;
         d->dynamicStride=p.dynamicStride;
         for (u32 i=0;i<16;++i) if (d->vertices&(1u<<i)) {
@@ -270,23 +278,34 @@ void finish_scene(VkCommandBuffer cmd,Recording &record,const CommandState &s) n
     try {
         // The scene image covers the render area from its origin.
         if (d->area.offset.x || d->area.offset.y) return miss("area");
-        // The game continues this recording: restore exactly what it bound.
-        // A zero epoch means some binding change went untracked.
+        // The game continues this recording: restore only the states the twin
+        // pass touches, using per-recording tracking independent of earlier passes.
         const GraphicsPipeline *current{};
+        std::vector<std::pair<u32,const SceneSetBind *>> restoreSets;
         if (!d->adopted) {
-            if (!s.restore.scene) return miss("restore");
+            if (!s.scene.primary) return miss("restore-not-primary");
+            if (s.scene.activeQueries || s.scene.activeConditional || s.scene.activeTransform) return miss("restore-query");
+            if (s.scene.unboundSets) return miss("restore-unbound",s.scene.unboundWhy);
+            if (s.scene.dynamicStamp!=d->dynamicStamp) return miss("restore-dynamic-after");
             const auto found=rt->pipelines.find(s.pipeline);
             current=found==rt->pipelines.end()?nullptr:&found->second;
-            if (s.pipeline && !current) return miss("restore");
+            if (s.pipeline && !current) return miss("restore-pipeline");
             // Binding the twin overwrites any value its pipeline keeps static.
-            if (current && (current->benignDynamic&~d->dynamic)) return miss("dynamic");
-            if (s.restore.layout && (!current || !current->layout || current->layout->restoreId!=s.restore.layout))
-                return miss("restore");
-            if ((s.raster.viewport.mode==RasterMode::Dynamic && !s.restore.viewport) ||
-                (s.raster.viewport.mode==RasterMode::WithCount && !s.restore.viewportCount) ||
-                (s.raster.scissor.mode==RasterMode::Dynamic && !s.restore.scissor) ||
-                (s.raster.scissor.mode==RasterMode::WithCount && !s.restore.scissorCount) ||
-                (s.ib.buffer && s.restore.index2 && !s.bindIndex2)) return miss("restore");
+            if (current && (current->otherDynamic || (current->benignDynamic&~d->dynamic))) return miss("dynamic");
+            if (d->vertices && s.scene.badVertex) return miss("restore-vertices");
+            if (d->indexed && (s.scene.badIndex || (s.ib.buffer && s.scene.index2 && !s.bindIndex2)))
+                return miss("restore-index");
+            if (d->raster.viewport==RasterMode::Dynamic && s.scene.viewport.bad) return miss("restore-viewport");
+            if (d->raster.scissor==RasterMode::Dynamic && s.scene.scissor.bad) return miss("restore-scissor");
+            for (u32 i=0;i<s.scene.sets.size();++i) {
+                const auto &use=s.scene.sets[i];
+                if (!use.set || !use.layout || !use.layout->layout) continue;
+                if (rt->desc.setMeta.find(use.set)==rt->desc.setMeta.end()) continue;
+                restoreSets.push_back({i,&use});
+            }
+            std::sort(restoreSets.begin(),restoreSets.end(),[](const auto &a,const auto &b) {
+                return a.second->order!=b.second->order?a.second->order<b.second->order:a.first<b.first;
+            });
         }
         const auto lut=rt->desc.imageViews.find(d->lut);
         if (lut==rt->desc.imageViews.end() || lut->second.serial!=d->lutSerial) return miss("lut");
@@ -294,6 +313,7 @@ void finish_scene(VkCommandBuffer cmd,Recording &record,const CommandState &s) n
         if (!target) return miss("image");
         record.pins.push_back(target);
         record.pins.push_back(d->layout);
+        for (const auto &[_,use]:restoreSets) record.pins.push_back(use->layout);
         // Nothing below can throw.
         VkClearValue clear{};
         VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -302,9 +322,11 @@ void finish_scene(VkCommandBuffer cmd,Recording &record,const CommandState &s) n
         begin.clearValueCount=1;begin.pClearValues=&clear;
         api.CmdBeginRenderPass(cmd,&begin,VK_SUBPASS_CONTENTS_INLINE);
         api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,d->twin);
-        for (u32 i=0;i<d->setCount;++i) if (const auto &use=d->sets[i];use.set)
+        for (u32 i=0;i<d->setCount;++i) if ((d->usedSets&(1u<<i)) && d->sets[i].set) {
+            const auto &use=d->sets[i];
             api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,d->layout->layout,i,1,&use.set,
                                       u32(use.offsets.size()),use.offsets.data());
+        }
         u32 strided{};
         for (u32 i=0;i<16;++i) if (d->dynamicStride && (d->vertices&(1u<<i))) strided|=1u<<i;
         bind_vertices(cmd,d->vertices,d->vb,d->sizes,d->strides,d->sized,strided,d->vertices2);
@@ -319,20 +341,25 @@ void finish_scene(VkCommandBuffer cmd,Recording &record,const CommandState &s) n
         api.CmdEndRenderPass(cmd);
         if (!d->adopted) {
             if (s.pipeline) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,game_pipeline(s.pipeline));
-            if (s.restore.layout) for (u32 i=0;i<current->layout->restoreSets;++i) if (const auto &use=s.sets[i];use.set)
-                api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,current->layout->layout,i,1,&use.set,
-                                          u32(use.offsets.size()),use.offsets.data());
-            if (s.ib.buffer) {
-                if (s.restore.index2) s.bindIndex2(cmd,s.ib.buffer,s.ib.offset,s.indexSize,s.type);
+            for (const auto &[slot,use]:restoreSets)
+                api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,use->layout->layout,slot,1,&use->set,
+                                          u32(use->offsets.size()),use->offsets.data());
+            if (d->indexed && s.ib.buffer) {
+                if (s.scene.index2) s.bindIndex2(cmd,s.ib.buffer,s.ib.offset,s.indexSize,s.type);
                 else api.CmdBindIndexBuffer(cmd,s.ib.buffer,s.ib.offset,s.type);
             }
-            bind_vertices(cmd,d->vertices,s.vb,s.sizes,s.strides,s.sized,s.restore.strides,s.bindVertices2);
-            const auto &v=s.raster.viewport;
-            const auto &r=s.raster.scissor;
-            if (v.mode==RasterMode::Dynamic) s.restore.viewport(cmd,0,1,&v.value);
-            if (v.mode==RasterMode::WithCount) s.restore.viewportCount(cmd,1,&v.value);
-            if (r.mode==RasterMode::Dynamic) s.restore.scissor(cmd,0,1,&r.value);
-            if (r.mode==RasterMode::WithCount) s.restore.scissorCount(cmd,1,&r.value);
+            if (d->vertices)
+                bind_vertices(cmd,d->vertices,s.vb,s.sizes,s.strides,s.sized,s.scene.vertexStrides,s.bindVertices2);
+            if (d->raster.viewport==RasterMode::Dynamic && s.scene.viewport.set) {
+                const auto &v=s.scene.viewport;
+                if (v.withCount) v.dispatchCount(cmd,u32(v.values.size()),v.values.data());
+                else v.dispatch(cmd,v.first,u32(v.values.size()),v.values.data());
+            }
+            if (d->raster.scissor==RasterMode::Dynamic && s.scene.scissor.set) {
+                const auto &r=s.scene.scissor;
+                if (r.withCount) r.dispatchCount(cmd,u32(r.values.size()),r.values.data());
+                else r.dispatch(cmd,r.first,u32(r.values.size()),r.values.data());
+            }
         }
         latest={target,d->target,d->targetSerial,d->targetWidth,d->targetHeight,d->area.extent,
                 d->lut,d->lutSerial,d->lutWidth,d->lutHeight};

@@ -189,7 +189,8 @@ int main() {
     API(CreateGraphicsPipelines);API(CreateDescriptorPool);API(AllocateDescriptorSets);API(UpdateDescriptorSets);
     API(CreateCommandPool);API(AllocateCommandBuffers);API(BeginCommandBuffer);API(EndCommandBuffer);
     API(CmdBeginRenderPass);API(CmdEndRenderPass);API(CmdBindPipeline);API(CmdBindDescriptorSets);
-    API(CmdSetViewport);API(CmdSetScissor);API(CmdDraw);
+    API(CmdSetViewport);API(CmdSetScissor);API(CmdDraw);API(CmdPushConstants);API(CmdExecuteCommands);
+    API(CmdBeginQuery);API(CmdEndQuery);
     API(CmdSetStencilReference);API(CmdSetStencilCompareMask);API(CmdSetDepthBias);API(CmdSetBlendConstants);API(DestroyPipeline);API(DestroyDevice);
 #undef API
     VkQueue queue{};
@@ -317,18 +318,23 @@ int main() {
     const VkDescriptorSetLayout sets[]{empty,empty,empty,setLayout};
     VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pl.setLayoutCount=4;pl.pSetLayouts=sets;
-    VkPipelineLayout layout{};
+    VkPipelineLayout layout{},uiLayout{};
     VK(CreatePipelineLayout(device,&pl,nullptr,&layout));
+    // A second layout with push constants, as later interface passes may use.
+    VkPushConstantRange pushRange{VK_SHADER_STAGE_FRAGMENT_BIT,0,16};
+    auto uiPl=pl;
+    uiPl.pushConstantRangeCount=1;uiPl.pPushConstantRanges=&pushRange;
+    VK(CreatePipelineLayout(device,&uiPl,nullptr,&uiLayout));
     const VkDescriptorPoolSize sizes[]{{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,4},{VK_DESCRIPTOR_TYPE_SAMPLER,2},
                                        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,4}};
     VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    dp.maxSets=2;dp.poolSizeCount=3;dp.pPoolSizes=sizes;
+    dp.maxSets=3;dp.poolSizeCount=3;dp.pPoolSizes=sizes;
     VkDescriptorPool descriptorPool{};
     VK(CreateDescriptorPool(device,&dp,nullptr,&descriptorPool));
-    const VkDescriptorSetLayout pair[]{setLayout,setLayout};
+    const VkDescriptorSetLayout trio[]{setLayout,setLayout,empty};
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    ai.descriptorPool=descriptorPool;ai.descriptorSetCount=2;ai.pSetLayouts=pair;
-    VkDescriptorSet gameSet[2]{};
+    ai.descriptorPool=descriptorPool;ai.descriptorSetCount=3;ai.pSetLayouts=trio;
+    VkDescriptorSet gameSet[3]{};
     VK(AllocateDescriptorSets(device,&ai,gameSet));
     VkSamplerCreateInfo smp{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     smp.addressModeU=smp.addressModeV=smp.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -438,7 +444,7 @@ int main() {
     const auto vsBlit=hlsl(blitVertex,VK_SHADER_STAGE_VERTEX_BIT),psBlit=hlsl(blitPixel,VK_SHADER_STAGE_FRAGMENT_BIT);
     const auto psUber=module(final_pass());
     CHECK(vsFull && psUi && vsBlit && psBlit && psUber);
-    auto pipeline=[&](VkShaderModule vs,VkShaderModule ps,VkRenderPass rp,bool blend) {
+    auto pipeline=[&](VkShaderModule vs,VkShaderModule ps,VkRenderPass rp,bool blend,VkPipelineLayout pipeLayout) {
         VkPipelineShaderStageCreateInfo stages[2]{{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
                                                   {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
         stages[0].stage=VK_SHADER_STAGE_VERTEX_BIT;stages[0].module=vs;stages[0].pName="main";
@@ -470,20 +476,38 @@ int main() {
         VkGraphicsPipelineCreateInfo gi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         gi.stageCount=2;gi.pStages=stages;gi.pVertexInputState=&input;gi.pInputAssemblyState=&assembly;
         gi.pViewportState=&viewport;gi.pRasterizationState=&raster;gi.pMultisampleState=&multisample;
-        gi.pColorBlendState=&colour;gi.pDynamicState=&dynamic;gi.pDepthStencilState=&depth;gi.layout=layout;gi.renderPass=rp;
+        gi.pColorBlendState=&colour;gi.pDynamicState=&dynamic;gi.pDepthStencilState=&depth;gi.layout=pipeLayout;gi.renderPass=rp;
         VkPipeline out{};
         CreateGraphicsPipelines(device,nullptr,1,&gi,nullptr,&out);
         return out;
     };
-    const auto uberPipe=pipeline(vsFull,psUber,gamePass,false);
-    const auto uiPipe=pipeline(vsFull,psUi,gamePass,true);
-    const auto blitPipe=pipeline(vsBlit,psBlit,blitPass,false);
+    const auto uberPipe=pipeline(vsFull,psUber,gamePass,false,layout);
+    const auto uiPipe=pipeline(vsFull,psUi,gamePass,true,uiLayout);
+    const auto blitPipe=pipeline(vsBlit,psBlit,blitPass,false,layout);
     CHECK(uberPipe && uiPipe && blitPipe);
     {
         std::unique_lock lock(ef::vk::rt->guard);
         const auto &p=ef::vk::rt->pipelines.at(uberPipe);
         CHECK(p.scene[0] && !p.scene[1]);
         CHECK(!ef::vk::rt->pipelines.at(uiPipe).scene[0] && !ef::vk::rt->pipelines.at(blitPipe).scene[0]);
+    }
+
+    // Earlier-frame work inside the same primary command buffer: paired query,
+    // push constants, empty descriptor set and an executed secondary.
+    VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    qpi.queryType=VK_QUERY_TYPE_OCCLUSION;qpi.queryCount=1;
+    VkQueryPool queryPool{};
+    VK(vkCreateQueryPool(device,&qpi,nullptr,&queryPool));
+    VkCommandBuffer secondary{};
+    {
+        VkCommandBufferAllocateInfo sai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        sai.commandPool=pool;sai.level=VK_COMMAND_BUFFER_LEVEL_SECONDARY;sai.commandBufferCount=1;
+        VK(AllocateCommandBuffers(device,&sai,&secondary));
+        VkCommandBufferInheritanceInfo inh{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
+        VkCommandBufferBeginInfo sbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        sbi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;sbi.pInheritanceInfo=&inh;
+        VK(BeginCommandBuffer(secondary,&sbi));
+        VK(EndCommandBuffer(secondary));
     }
 
     // One frame of the game's last steps, with either function table.
@@ -494,7 +518,8 @@ int main() {
         PFN_vkCmdBeginRenderPass begin;PFN_vkCmdEndRenderPass end;PFN_vkCmdBindPipeline pipeline;
         PFN_vkCmdBindDescriptorSets sets;PFN_vkCmdSetViewport viewport;PFN_vkCmdSetScissor scissor;PFN_vkCmdDraw draw;
         PFN_vkCmdSetStencilReference reference;PFN_vkCmdSetStencilCompareMask compare;PFN_vkCmdSetDepthBias bias;
-        PFN_vkCmdSetBlendConstants constants;
+        PFN_vkCmdSetBlendConstants constants;PFN_vkCmdPushConstants push;PFN_vkCmdExecuteCommands exec;
+        PFN_vkCmdBeginQuery beginQuery;PFN_vkCmdEndQuery endQuery;
     };
     // The game sets its dynamic depth, stencil and blend values around the final pass.
     const float constants[4]{0.25f,0.5f,0.75f,1};
@@ -504,11 +529,21 @@ int main() {
         t.bias(cmd,0,0,0);
         t.constants(cmd,constants);
     };
-    auto frame=[&](VkCommandBuffer cmd,const Table &t,VkFramebuffer first,VkFramebuffer second,bool blit) {
+    auto frame=[&](VkCommandBuffer cmd,const Table &t,VkFramebuffer first,VkFramebuffer second,bool blit,bool prelude) {
         VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         rb.renderPass=gamePass;rb.framebuffer=first;rb.renderArea=whole;rb.clearValueCount=2;rb.pClearValues=clear;
+        if (prelude) {
+            vkCmdResetQueryPool(cmd,queryPool,0,1);
+            t.begin(cmd,&rb,VK_SUBPASS_CONTENTS_INLINE);
+            t.beginQuery(cmd,queryPool,0,0);
+            t.endQuery(cmd,queryPool,0);
+            t.end(cmd);
+            t.push(cmd,uiLayout,VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(constants),constants);
+            t.exec(cmd,1,&secondary);
+        }
         t.begin(cmd,&rb,VK_SUBPASS_CONTENTS_INLINE);
         t.pipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,uberPipe);
+        t.sets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&gameSet[2],0,nullptr);
         t.sets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,3,1,&gameSet[0],0,nullptr);
         t.viewport(cmd,0,1,&full);
         t.scissor(cmd,0,1,&whole);
@@ -516,6 +551,7 @@ int main() {
         t.draw(cmd,3,1,0,0);
         dynamic(cmd,t,2);
         t.pipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,uiPipe);
+        t.sets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,uiLayout,3,1,&gameSet[0],0,nullptr);
         t.scissor(cmd,0,1,&top);
         t.draw(cmd,3,1,0,0);
         t.end(cmd);
@@ -537,13 +573,13 @@ int main() {
     const auto &api=ef::vk::api;
     const Table direct{api.CmdBeginRenderPass,api.CmdEndRenderPass,api.CmdBindPipeline,api.CmdBindDescriptorSets,
                        api.CmdSetViewport,api.CmdSetScissor,api.CmdDraw,vkCmdSetStencilReference,vkCmdSetStencilCompareMask,
-                       vkCmdSetDepthBias,api.CmdSetBlendConstants};
+                       vkCmdSetDepthBias,api.CmdSetBlendConstants,vkCmdPushConstants,vkCmdExecuteCommands,vkCmdBeginQuery,vkCmdEndQuery};
     const Table hooked{CmdBeginRenderPass,CmdEndRenderPass,CmdBindPipeline,CmdBindDescriptorSets,
                        CmdSetViewport,CmdSetScissor,CmdDraw,CmdSetStencilReference,CmdSetStencilCompareMask,
-                       CmdSetDepthBias,CmdSetBlendConstants};
+                       CmdSetDepthBias,CmdSetBlendConstants,CmdPushConstants,CmdExecuteCommands,CmdBeginQuery,CmdEndQuery};
     {
         auto cmd=command(false);
-        frame(cmd,direct,fbUberRef,fbNextRef,false);
+        frame(cmd,direct,fbUberRef,fbNextRef,false,false);
         CHECK(submit(cmd));
     }
     // Readback of all targets.
@@ -576,7 +612,7 @@ int main() {
     };
 
     auto cmd=command(true);
-    frame(cmd,hooked,fbUber,fbNext,true);
+    frame(cmd,hooked,fbUber,fbNext,true,true);
     std::optional<ef::vk::HdrScene> found;
     VkImage sceneImage{};
     {
@@ -630,7 +666,8 @@ int main() {
     for (auto fb:{fbUber,fbNext,fbUberRef,fbNextRef,fbStandIn}) vkDestroyFramebuffer(device,fb,nullptr);
     for (auto rp:{gamePass,blitPass}) vkDestroyRenderPass(device,rp,nullptr);
     for (auto m:{vsFull,psUi,vsBlit,psBlit,psUber}) vkDestroyShaderModule(device,m,nullptr);
-    vkDestroyPipelineLayout(device,layout,nullptr);
+    vkDestroyQueryPool(device,queryPool,nullptr);
+    for (auto l:{layout,uiLayout}) vkDestroyPipelineLayout(device,l,nullptr);
     for (auto l:{empty,setLayout}) vkDestroyDescriptorSetLayout(device,l,nullptr);
     vkDestroyDescriptorPool(device,descriptorPool,nullptr);
     vkDestroySampler(device,sampler,nullptr);

@@ -8,6 +8,13 @@ void invalidateRestore(VkCommandBuffer cmd);
 // A depth, stencil, line or blend-constant value was set. Replays lose their
 // proof; the HDR scene pass, which never changes these values, keeps its own.
 void invalidateReplay(VkCommandBuffer cmd);
+void sceneQuery(VkCommandBuffer cmd,int delta);
+void sceneConditional(VkCommandBuffer cmd,int delta);
+void sceneTransform(VkCommandBuffer cmd,int delta);
+void sceneDynamic(VkCommandBuffer cmd);
+void sceneUnbound(VkCommandBuffer cmd,const char *why);
+void sceneBadVertex(VkCommandBuffer cmd);
+void sceneBadIndex(VkCommandBuffer cmd);
 
 // Bit of a dynamic state that only concerns depth, stencil, lines or blend
 // constants, else zero. A pipeline keeping such state dynamic leaves its value alone.

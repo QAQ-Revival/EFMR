@@ -17,9 +17,51 @@ void invalidateRestore(VkCommandBuffer cmd) {
     if (!track_meshes.load(std::memory_order_relaxed) || !rt->watchRestore.load(std::memory_order_relaxed)) return;
     std::unique_lock lock(rt->guard);
     auto state=rt->commands.find(cmd);
-    if (state!=rt->commands.end()) state->second.restore.reject();
+    if (state!=rt->commands.end()) {
+        state->second.restore.reject();
+        state->second.scene.primary=false;
+    }
     auto record=rt->recordings.find(cmd);
     if (record!=rt->recordings.end()) retire_transparency(record->second);
+}
+static void update_scene_counter(VkCommandBuffer cmd,u32 SceneRestore::*field,int delta) {
+    if (!track_meshes.load(std::memory_order_relaxed) || !rt->watchRestore.load(std::memory_order_relaxed)) return;
+    std::unique_lock lock(rt->guard);
+    auto state=rt->commands.find(cmd);
+    if (state==rt->commands.end() || !state->second.scene.primary) return;
+    auto &v=state->second.scene.*field;
+    if (delta>0) ++v;
+    else if (v) --v;
+}
+void sceneQuery(VkCommandBuffer cmd,int delta) {update_scene_counter(cmd,&SceneRestore::activeQueries,delta);}
+void sceneConditional(VkCommandBuffer cmd,int delta) {update_scene_counter(cmd,&SceneRestore::activeConditional,delta);}
+void sceneTransform(VkCommandBuffer cmd,int delta) {update_scene_counter(cmd,&SceneRestore::activeTransform,delta);}
+void sceneDynamic(VkCommandBuffer cmd) {
+    if (!track_meshes.load(std::memory_order_relaxed) || !rt->watchRestore.load(std::memory_order_relaxed)) return;
+    std::unique_lock lock(rt->guard);
+    auto state=rt->commands.find(cmd);
+    if (state!=rt->commands.end() && state->second.scene.primary) ++state->second.scene.dynamicStamp;
+}
+void sceneUnbound(VkCommandBuffer cmd,const char *why) {
+    if (!track_meshes.load(std::memory_order_relaxed) || !rt->watchRestore.load(std::memory_order_relaxed)) return;
+    std::unique_lock lock(rt->guard);
+    auto state=rt->commands.find(cmd);
+    if (state!=rt->commands.end() && state->second.scene.primary) {
+        state->second.scene.unboundSets=true;
+        if (!state->second.scene.unboundWhy) state->second.scene.unboundWhy=why;
+    }
+}
+void sceneBadVertex(VkCommandBuffer cmd) {
+    if (!track_meshes.load(std::memory_order_relaxed) || !rt->watchRestore.load(std::memory_order_relaxed)) return;
+    std::unique_lock lock(rt->guard);
+    auto state=rt->commands.find(cmd);
+    if (state!=rt->commands.end() && state->second.scene.primary) state->second.scene.badVertex=true;
+}
+void sceneBadIndex(VkCommandBuffer cmd) {
+    if (!track_meshes.load(std::memory_order_relaxed) || !rt->watchRestore.load(std::memory_order_relaxed)) return;
+    std::unique_lock lock(rt->guard);
+    auto state=rt->commands.find(cmd);
+    if (state!=rt->commands.end() && state->second.scene.primary) state->second.scene.badIndex=true;
 }
 static uint64_t version(VkBuffer b) {
     auto it=rt->buffers.find(b);
@@ -95,13 +137,16 @@ VkResult VKAPI_CALL onBeginCommandBuffer(VkCommandBuffer cmd, const VkCommandBuf
                 if (!s.inherited) s.compute=std::make_unique<ComputeTrace>();
             }
         }
-        if (rt->watchRestore.load(std::memory_order_relaxed) && rt->watchRaster.load(std::memory_order_relaxed) && !i->pNext &&
+        if (rt->watchRestore.load(std::memory_order_relaxed) && rt->watchRaster.load(std::memory_order_relaxed) &&
             !(i->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)) {
             auto owner=rt->pools.find(cmd);
             if (owner!=rt->pools.end() && owner->second.primary) {
-                auto &trace=rt->commands[cmd].restore;
-                trace.epoch=++rt->nextResource;
-                if (hdr_wanted()) trace.scene=trace.epoch;
+                auto &s=rt->commands[cmd];
+                if (!i->pNext) {
+                    s.restore.epoch=++rt->nextResource;
+                    if (hdr_wanted()) s.restore.scene=s.restore.epoch;
+                }
+                if (hdr_wanted()) s.scene.primary=true;
             }
         }
         if ((i->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT) && i->pInheritanceInfo)
@@ -117,12 +162,14 @@ void VKAPI_CALL onCmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point
         auto &state=rt->commands[cmd];
         state.pipeline=p;
         bound=game_pipeline(p);
-        if (state.raster.any() || state.blendConstants || state.restore.tracked()) {
+        if (state.raster.any() || state.blendConstants || state.restore.tracked() || state.scene.primary) {
             const auto it=rt->pipelines.find(p);
             state.raster.bind(it==rt->pipelines.end()?RasterRequirements{}:it->second.raster);
             if (it==rt->pipelines.end() || !it->second.dynamicBlend) state.blendConstants.reset();
             if (state.restore.tracked())
                 state.restore.bind(it==rt->pipelines.end()?RestorePipeline{}:it->second.restore);
+            if (state.scene.primary && (it==rt->pipelines.end() || !it->second.dynamicStride))
+                state.scene.vertexStrides=0;
         }
     } else if (point==VK_PIPELINE_BIND_POINT_COMPUTE && active.load(std::memory_order_relaxed) &&
                rt->hunting.traces_compute()) {
@@ -154,6 +201,7 @@ void VKAPI_CALL onCmdBindIndexBuffer(VkCommandBuffer cmd, VkBuffer b, VkDeviceSi
             s.restore.index=version(b);s.restore.index2=false;
             ++s.restore.revision;
         }
+        if (s.scene.primary) {s.scene.index2=false;s.scene.badIndex=false;}
     }
     api.CmdBindIndexBuffer(cmd, b, off, type);
 }
@@ -167,6 +215,7 @@ void onCmdBindIndexBuffer2(PFN_vkCmdBindIndexBuffer2 next,VkCommandBuffer cmd, V
             s.restore.index=version(b);s.restore.index2=true;
             ++s.restore.revision;
         }
+        if (s.scene.primary) {s.scene.index2=true;s.scene.badIndex=false;}
     }
     next(cmd, b, off, size, type);
 }
@@ -175,6 +224,7 @@ void VKAPI_CALL onCmdBindVertexBuffers(VkCommandBuffer cmd, u32 first, u32 n, co
         std::unique_lock lock(rt->guard);
         auto &s = rt->commands[cmd];
         if (s.restore.tracked() && (first>=s.vb.size() || n>s.vb.size()-first)) s.restore.reject();
+        if (s.scene.primary && (first>=s.vb.size() || n>s.vb.size()-first)) s.scene.badVertex=true;
         for (u32 i = 0; i < n && i + first < s.vb.size(); ++i) {
             s.vb[first+i] = {b[i], o[i]};s.sized[first+i]=false;
             if (s.restore.tracked()) {s.restore.vertices[first+i]=version(b[i]);++s.restore.revision;}
@@ -188,6 +238,7 @@ void onCmdBindVertexBuffers2(PFN_vkCmdBindVertexBuffers2 next,VkCommandBuffer cm
         std::unique_lock lock(rt->guard);
         auto &s=rt->commands[cmd];
         if (s.restore.tracked() && (first>=s.vb.size() || n>s.vb.size()-first)) s.restore.reject();
+        if (s.scene.primary && (first>=s.vb.size() || n>s.vb.size()-first)) s.scene.badVertex=true;
         for (u32 i=0;i<n && first+i<s.vb.size();++i) {
             s.vb[first+i]={b[i],off[i]};
             s.sized[first+i]=sizes!=nullptr;
@@ -198,6 +249,7 @@ void onCmdBindVertexBuffers2(PFN_vkCmdBindVertexBuffers2 next,VkCommandBuffer cm
                 if (strides) s.restore.strides|=1u<<(first+i);
                 ++s.restore.revision;
             }
+            if (s.scene.primary && strides) s.scene.vertexStrides|=1u<<(first+i);
         }
         s.bindVertices2=next;
         s.dynamicBindings=std::any_of(s.sized.begin(),s.sized.end(),[](bool v){return v;});
@@ -208,9 +260,11 @@ void onCmdExecuteCommands(PFN_vkCmdExecuteCommands next,VkCommandBuffer cmd,u32 
     if (active.load()) {
         std::unique_lock lock(rt->guard);
         auto &parent=rt->commands[cmd];
+        parent.pipeline=nullptr;
         parent.raster={};
         parent.blendConstants.reset();
         parent.restore.reject();
+        parent.scene.clear_bindings();
         for (u32 i=0;i<count;++i) {
             auto found=rt->commands.find(children[i]);
             if (found==rt->commands.end() || children[i]==cmd) continue;

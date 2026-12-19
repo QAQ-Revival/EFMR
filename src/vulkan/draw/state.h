@@ -18,6 +18,53 @@ struct CustomPipeline {
     u32 extra{};
     ~CustomPipeline(){if (pipeline) api.DestroyPipeline(device,pipeline,nullptr);}
 };
+struct SceneSetBind {
+    std::shared_ptr<PipelineLayout> layout;
+    VkDescriptorSet set{};
+    std::vector<u32> offsets;
+    uint64_t order{};
+};
+template<class T,class Fn,class CountFn>
+struct SceneRasterList {
+    bool set{};
+    bool bad{};
+    bool withCount{};
+    u32 first{};
+    std::vector<T> values;
+    Fn dispatch{};
+    CountFn dispatchCount{};
+};
+// Per-recording state restored after the HDR scene pass. Independent from the
+// strict TTL replay epoch so unrelated earlier passes do not block highlights.
+struct SceneRestore {
+    bool primary{};
+    u32 activeQueries{};
+    u32 activeConditional{};
+    u32 activeTransform{};
+    uint64_t dynamicStamp{};
+    uint64_t setOrder{};
+    bool unboundSets{};
+    const char *unboundWhy{};
+    bool badVertex{};
+    bool badIndex{};
+    bool index2{};
+    u32 vertexStrides{};
+    SceneRasterList<VkViewport,PFN_vkCmdSetViewport,PFN_vkCmdSetViewportWithCount> viewport;
+    SceneRasterList<VkRect2D,PFN_vkCmdSetScissor,PFN_vkCmdSetScissorWithCount> scissor;
+    std::array<SceneSetBind,8> sets{};
+    void clear_bindings() noexcept {
+        sets={};
+        setOrder=0;
+        unboundSets=false;
+        unboundWhy=nullptr;
+        badVertex=false;
+        badIndex=false;
+        index2=false;
+        vertexStrides=0;
+        viewport={};
+        scissor={};
+    }
+};
 struct CommandState {
     u32 indexed{};
     std::unique_ptr<IndexCommands> indices;
@@ -32,6 +79,7 @@ struct CommandState {
     RecordedRaster raster;
     std::optional<std::array<float,4>> blendConstants;
     RestoreTrace restore;
+    SceneRestore scene;
     ef::ttl::Sequence transparency;
     ef::ttl::PassScope passScope;
     PoseGates poseGates;
@@ -105,6 +153,7 @@ struct GraphicsPipeline {
     VkPipeline scene[2]{};
     u32 sceneVertices{}; // vertex bindings the twins read
     u32 benignDynamic{}; // benign_dynamic bits declared dynamic
+    bool otherDynamic{}; // any dynamic state outside viewport, scissor, stride and benign_dynamic
     const Variant &effect(bool emission,bool cutout,bool singleSample) const {
         if (cutout) return masked;
         if (emission) return glow;

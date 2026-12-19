@@ -26,6 +26,15 @@ static bool image_type(VkDescriptorType t) {
 }
 VkResult VKAPI_CALL onCreateDescriptorSetLayout(VkDevice d,const VkDescriptorSetLayoutCreateInfo *ci,const VkAllocationCallbacks *a,VkDescriptorSetLayout *out) {
     auto result=api.CreateDescriptorSetLayout(d,ci,a,out);
+    if (result==VK_SUCCESS && d==active.load()) {
+        u32 dyn=0;
+        for (u32 i=0;i<ci->bindingCount;++i)
+            if (dynamic(ci->pBindings[i].descriptorType)) dyn+=ci->pBindings[i].descriptorCount;
+        {
+            std::unique_lock lock(rt->guard);
+            rt->desc.layoutDynamicCounts[*out]=dyn;
+        }
+    }
     if (result==VK_SUCCESS && d==active.load() && ci->bindingCount && !ci->flags) {
         auto shape=std::make_shared<SetShape>();
         shape->device=d;
@@ -55,7 +64,11 @@ VkResult VKAPI_CALL onCreateDescriptorSetLayout(VkDevice d,const VkDescriptorSet
     return result;
 }
 void VKAPI_CALL onDestroyDescriptorSetLayout(VkDevice d,VkDescriptorSetLayout layout,const VkAllocationCallbacks *a) {
-    if (d==active.load()) {std::unique_lock lock(rt->guard);rt->desc.shapes.erase(layout);}
+    if (d==active.load()) {
+        std::unique_lock lock(rt->guard);
+        rt->desc.shapes.erase(layout);
+        rt->desc.layoutDynamicCounts.erase(layout);
+    }
     api.DestroyDescriptorSetLayout(d,layout,a);
 }
 VkResult VKAPI_CALL onAllocateDescriptorSets(VkDevice d,const VkDescriptorSetAllocateInfo *ci,VkDescriptorSet *sets) {
@@ -65,6 +78,8 @@ VkResult VKAPI_CALL onAllocateDescriptorSets(VkDevice d,const VkDescriptorSetAll
         for(u32 i=0;i<ci->descriptorSetCount;++i) {
             auto it=rt->desc.shapes.find(ci->pSetLayouts[i]);
             if (it!=rt->desc.shapes.end()) rt->desc.sets[sets[i]]={ci->descriptorPool,it->second,++rt->desc.nextVersion};
+            const auto dyn=rt->desc.layoutDynamicCounts.find(ci->pSetLayouts[i]);
+            rt->desc.setMeta[sets[i]]={ci->descriptorPool,dyn==rt->desc.layoutDynamicCounts.end()?UINT32_MAX:dyn->second};
         }
     }
     return r;
@@ -72,7 +87,10 @@ VkResult VKAPI_CALL onAllocateDescriptorSets(VkDevice d,const VkDescriptorSetAll
 VkResult VKAPI_CALL onFreeDescriptorSets(VkDevice d,VkDescriptorPool pool,u32 n,const VkDescriptorSet *sets) {
     if (d==active.load()) {
         std::unique_lock lock(rt->guard);
-        for (u32 i=0;i<n;++i) rt->desc.sets.erase(sets[i]);
+        for (u32 i=0;i<n;++i) {
+            rt->desc.sets.erase(sets[i]);
+            rt->desc.setMeta.erase(sets[i]);
+        }
     }
     return api.FreeDescriptorSets(d,pool,n,sets);
 }
@@ -80,6 +98,7 @@ static void discard_pool(VkDevice d,VkDescriptorPool pool) {
     if (d==active.load()) {
         std::unique_lock lock(rt->guard);
         std::erase_if(rt->desc.sets,[&](auto &v){return v.second.pool==pool;});
+        std::erase_if(rt->desc.setMeta,[&](auto &v){return v.second.pool==pool;});
     }
 }
 VkResult VKAPI_CALL onResetDescriptorPool(VkDevice d,VkDescriptorPool pool,VkDescriptorPoolResetFlags flags) {
@@ -215,6 +234,47 @@ static void track_sets(VkCommandBuffer cmd,VkPipelineLayout layout,u32 first,u32
                 ++trace.revision;
             }
         }
+        if (state.scene.primary) {
+            auto &sc=state.scene;
+            const auto found=rt->layouts.find(layout);
+            if (!complete || found==rt->layouts.end() || !found->second->layout ||
+                first>=sc.sets.size() || n>sc.sets.size()-first) {
+                sc.unboundSets=true;
+                if (!sc.unboundWhy)
+                    sc.unboundWhy=!complete?"bind-incomplete":(found==rt->layouts.end() || !found->second->layout)?"bind-layout":"bind-range";
+            } else {
+                u32 spos=0;
+                bool ok=true;
+                const auto order=++sc.setOrder;
+                for (u32 i=0;i<n;++i) {
+                    if (!sets[i]) {sc.sets[first+i]={};continue;}
+                    const auto meta=rt->desc.setMeta.find(sets[i]);
+                    u32 count=0;
+                    if (meta!=rt->desc.setMeta.end() && meta->second.dynamicCount!=UINT32_MAX) {
+                        count=meta->second.dynamicCount;
+                    } else if (m) {
+                        ok=false;
+                        if (!sc.unboundWhy) sc.unboundWhy="bind-set-meta";
+                        break;
+                    }
+                    if (count>m-spos) {
+                        ok=false;
+                        if (!sc.unboundWhy) sc.unboundWhy="bind-offsets";
+                        break;
+                    }
+                    auto &dst=sc.sets[first+i];
+                    dst.layout=found->second;
+                    dst.set=sets[i];
+                    dst.offsets.assign(offsets+spos,offsets+spos+count);
+                    dst.order=order;
+                    spos+=count;
+                }
+                if (!ok || spos!=m) {
+                    sc.unboundSets=true;
+                    if (!sc.unboundWhy) sc.unboundWhy="bind-offset-mismatch";
+                }
+            }
+        }
         u32 pos=0;
         for(u32 i=0;i<n && first+i<state.sets.size();++i) {
             auto &binding=state.sets[first+i];
@@ -224,7 +284,15 @@ static void track_sets(VkCommandBuffer cmd,VkPipelineLayout layout,u32 first,u32
                 if (it==rt->desc.sets.end()) trace.reject();
                 else trace.versions[first+i]=it->second.version;
             }
-            if (it==rt->desc.sets.end()) {if(m) pos=m; continue;}
+            if (it==rt->desc.sets.end()) {
+                const auto meta=rt->desc.setMeta.find(sets[i]);
+                if (meta!=rt->desc.setMeta.end() && meta->second.dynamicCount!=UINT32_MAX) {
+                    const auto count=meta->second.dynamicCount;
+                    if (count<=m-pos) pos+=count;
+                    else if (m) pos=m;
+                } else if (m) pos=m;
+                continue;
+            }
             auto count=it->second.shape->dynamicCount;
             if (count && count<=m-pos) {
                 binding.offsets.assign(offsets+pos,offsets+pos+count);
@@ -267,7 +335,10 @@ void onCmdBindDescriptorSets2(PFN_vkCmdBindDescriptorSets2 next,VkCommandBuffer 
         track_sets(cmd,i->layout,i->firstSet,i->descriptorSetCount,i->pDescriptorSets,i->dynamicOffsetCount,
                    i->pDynamicOffsets,!i->pNext && (i->stageFlags&VK_SHADER_STAGE_VERTEX_BIT) &&
                    (i->stageFlags&VK_SHADER_STAGE_FRAGMENT_BIT));
-    else if (i->stageFlags&(VK_SHADER_STAGE_TASK_BIT_EXT|VK_SHADER_STAGE_MESH_BIT_EXT)) invalidateRestore(cmd);
+    else if (i->stageFlags&(VK_SHADER_STAGE_TASK_BIT_EXT|VK_SHADER_STAGE_MESH_BIT_EXT)) {
+        invalidateReplay(cmd);
+        sceneUnbound(cmd,"vkCmdBindDescriptorSets2-mesh");
+    }
     next(cmd,i);
 }
 

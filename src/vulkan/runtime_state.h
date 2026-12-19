@@ -93,7 +93,7 @@ struct Runtime {
     // Caller holds guard. Only a subsequent successful primary begin may opt in.
     void setRestoreTracking(bool enabled) {
         if (watchRestore.exchange(enabled,std::memory_order_relaxed)!=enabled)
-            for (auto &[_,state]:commands) state.restore.reject();
+            for (auto &[_,state]:commands) {state.restore.reject();state.scene.primary=false;}
     }
     uint64_t nextResource{};
     uint64_t nextPosePass{};

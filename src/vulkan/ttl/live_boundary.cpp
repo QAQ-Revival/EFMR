@@ -128,7 +128,7 @@ void onCmdEndRendering(PFN_vkCmdEndRendering next,VkCommandBuffer cmd) {
     finish_pass(cmd);
 }
 void onCmdEndRenderPass2(PFN_vkCmdEndRenderPass2 next,VkCommandBuffer cmd,const VkSubpassEndInfo *end) {
-    if (!end || end->pNext) invalidateRestore(cmd);
+    if (!end || end->pNext) invalidateReplay(cmd);
     next(cmd,end);
     finish_pass(cmd,end && !end->pNext);
 }
@@ -139,7 +139,7 @@ void onCmdPipelineBarrier(PFN_vkCmdPipelineBarrier next,VkCommandBuffer cmd,VkPi
     next(cmd,src,dst,flags,memoryCount,memory,bufferCount,buffers,imageCount,images);
 }
 void onCmdPipelineBarrier2(PFN_vkCmdPipelineBarrier2 next,VkCommandBuffer cmd,const VkDependencyInfo *info) {
-    if (info && info->pNext) invalidateRestore(cmd);
+    if (info && info->pNext) invalidateReplay(cmd);
     if (info) transitions(cmd,info->imageMemoryBarrierCount,info->pImageMemoryBarriers);
     next(cmd,info);
 }
