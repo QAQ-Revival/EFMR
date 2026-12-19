@@ -37,15 +37,15 @@ filename=outfit.dds
 [NativeMenuWardrobe]
 active=$active
 design=1000,500
-toggle=f7,xb_start
+toggle=f7,ps_options
 cursor=120,120
-move=-20,0,xb_dpad_left
-move=20,0,xb_dpad_right
-move=0,-20,xb_dpad_up
-move=0,20,xb_dpad_down
-accept=xb_a
-alternate=xb_x
-close=escape,xb_b
+move=-20,0,ps_dpad_left
+move=20,0,ps_dpad_right
+move=0,-20,ps_dpad_up
+move=0,20,ps_dpad_down
+accept=ps_cross
+alternate=ps_square
+close=escape,ps_circle
 panel=*,60,60,350,220,none
 button=1,90,90,70,70,ResourceOutfit,NativeActionNext
 slider=1,90,180,290,24,none,$tint,0,1
@@ -99,6 +99,45 @@ drag=2,100,50,200,200,ResourceWheel,$x,$y,$held,NativeActionMove,NativeActionRes
 An active shortcut can open a page outside the character screen. Like an explicit character shortcut, it transfers focus between native menus. A focused legacy menu retains priority. The opener still requires the character condition. Cursor bounds are left, top, right and bottom in design units.
 
 A drag starts inside the rectangle and updates the two variables relative to its top-left corner. Its bottom-right corner is (1,1). Coordinates can extend beyond the rectangle during capture so the action can apply a circular limit without losing direction. Use a nonpersistent variable for the held flag. Release, page changes and loss of focus clear it. The move action runs on each captured frame. The optional secondary action can reset the control. Gamepad confirmation does not sample the mouse position.
+
+## Key names and short presses
+
+From version 1.1.0.247, key lists in menus and script keys accept these names in addition to the keyboard and mouse keys.
+
+* `wheel_up`, `wheel_down`, `wheel_left` and `wheel_right` press once for each frame in which the wheel turns that way.
+* `numpad_enter` is only the numpad Enter. `return` still matches both Enter keys.
+
+Controller buttons are written with the PlayStation layout as the reference. Each row names the same physical place on a DualShock 4 or DualSense (`ps_`), an Xbox controller (`xb_`) and a Switch Pro Controller (`ns_`). Face buttons match by place, not by letter.
+
+| PlayStation | Xbox | Switch |
+| --- | --- | --- |
+| `ps_cross` (bottom) | `xb_a` | `ns_b` |
+| `ps_circle` (right) | `xb_b` | `ns_a` |
+| `ps_square` (left) | `xb_x` | `ns_y` |
+| `ps_triangle` (top) | `xb_y` | `ns_x` |
+| `ps_l1`, `ps_r1` | `xb_left_shoulder`, `xb_right_shoulder` | `ns_l`, `ns_r` |
+| `ps_l2`, `ps_r2` | `xb_left_trigger`, `xb_right_trigger` | `ns_zl`, `ns_zr` |
+| `ps_l3`, `ps_r3` | `xb_left_thumb`, `xb_right_thumb` | `ns_left_stick`, `ns_right_stick` |
+| `ps_share` (also `ps_create`) | `xb_back` | `ns_minus` |
+| `ps_options` | `xb_start` | `ns_plus` |
+| `ps_ps` | `xb_guide` | `ns_home` |
+| `ps_dpad_up`, `_down`, `_left`, `_right` | `xb_dpad_…` | `ns_dpad_…` |
+| `ps_touchpad`, `ps_mute` | none | none |
+| none | none | `ns_capture` |
+
+An Xbox trigger presses past XInput's standard threshold, about an eighth of its travel. The `xb_` names read XInput. The `ps_` and `ns_` names read the system joystick driver, which does not take the controller from the game.
+
+One key list, such as a menu's `accept` or all `key` lines of a script key, is one binding. A controller family that the binding names anywhere uses exactly the names written for it. A family it never names follows the binding's `ps_` names by place, or its `xb_` names if it has no `ps_` names, or else its `ns_` names. A chord whose button has no counterpart, such as `ps_touchpad`, is not carried over. Keyboard keys and modifiers in a chord are carried over unchanged.
+
+* `accept=xb_a` also accepts ✕ on a PlayStation controller and B (bottom) on a Switch controller.
+* `accept=ps_cross,xb_b` accepts ✕, B on an Xbox controller only, and B (bottom) on a Switch controller, which follows the PlayStation name.
+* `accept=ps_cross,xb_a,ns_a` uses each name as written.
+
+Names of several families within one chord must all be held at once and are taken literally. When Steam Input or a driver also presents a PlayStation controller as an Xbox controller, one press can match both a `ps_` and an `xb_` alternative. The binding still presses once, because its alternatives share one press edge.
+
+The runtime samples every key that a chord reads about every 4 ms, not only at each frame, so a press shorter than a frame is seen once on the next frame. Holding a key still reads as held on every frame. A release and a new press between two frames read as released for one frame, then pressed. Several presses between two frames count once. For a key pressed since the last frame, Shift, Ctrl, Alt and `no_modifiers` in the same chord count as they were when the key went down, so releasing Ctrl slightly before the key does not lose `ctrl k`. Keys no chord has read for five seconds stop being sampled. Without focus nothing is sampled and every key reads as released. A key still held when focus returns counts as a new press.
+
+The wheel and numpad Enter are read from the game window's messages through a hook on the window's own thread, installed only while a chord reads one of them. If the hook cannot be installed, the log reports `Key input message hook unavailable` and those names never press. The log reports `Key input controllers playstation=… switch=…` when the set of connected PlayStation or Switch controllers changes.
 
 ## Mouse input over menus
 

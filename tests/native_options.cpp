@@ -107,7 +107,7 @@ material=textures
         ModsShortcut mods;
         bool down=false,shift=false;
         Frame input;
-        input.pressed=[&](std::string_view key) {return key=="no_modifiers"?!shift:key=="f9" && down;};
+        input.pressed=[&](std::string_view key) {return key=="f9 no_modifiers"?down && !shift:key=="f9" && down;};
         auto press=[&](bool key) {down=key;mods.sample(input,log);return mods.hidden();};
         mods.configure(vm,log);
         CHECK(!mods.enabled() && !press(true));

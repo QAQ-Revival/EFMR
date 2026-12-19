@@ -80,6 +80,7 @@ add_library(efrules STATIC
   src/script/options.cpp src/script/options.h
   src/script/mods_shortcut.cpp src/script/mods_shortcut.h
   src/script/virtual_key.cpp src/script/virtual_key.h
+  src/script/key_latch.cpp src/script/key_latch.h
   src/script/reload.cpp src/script/reload.h
   src/script/syntax.h
 
@@ -276,6 +277,7 @@ add_library(efruntime STATIC
   src/vulkan/frame/frame_trace.h
   src/vulkan/frame/menu_renderer.cpp
   src/vulkan/frame/menu_input.cpp src/vulkan/frame/menu_input.h
+  src/vulkan/frame/key_input.cpp src/vulkan/frame/key_input.h
   src/vulkan/frame/private_renderer.cpp src/vulkan/frame/private_renderer.h
   src/vulkan/frame/private_layers.cpp src/vulkan/frame/private_layers.h
   src/vulkan/frame/overlay_bindings.cpp src/vulkan/frame/overlay_bindings.h
@@ -335,7 +337,7 @@ foreach(lib IN ITEMS efrules efruntime efvulkan efmr_loader)
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup identity_components wide_identity instance_routes route_pose route_inline confirmed weighted_rig pose_status bind_correction shape_key sparse_shape quantized_shape proportions follow menu menu_state menu_pointer text_layout camera hdr_math)
+foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup identity_components wide_identity instance_routes route_pose route_inline confirmed weighted_rig pose_status bind_correction shape_key sparse_shape quantized_shape proportions follow menu menu_state menu_pointer text_layout camera hdr_math key_latch)
   add_executable(${test}_tests tests/${test}.cpp)
   target_link_libraries(${test}_tests PRIVATE efrules)
   add_test(NAME ${test} COMMAND ${test}_tests)

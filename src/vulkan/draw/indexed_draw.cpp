@@ -32,7 +32,7 @@ static bool replace(VkCommandBuffer cmd,u32 count,u32 instances,u32 first,int ba
         rt->metrics.lockWait.ns+=ns;
         rt->metrics.longestLockNs=std::max(rt->metrics.longestLockNs,ns);
     }
-    sample_menu_key(GetTickCount64());
+    sample_focus(GetTickCount64());
     rt->clock.drew=true;
     auto found = rt->commands.find(cmd);
     if (found == rt->commands.end()) return false;

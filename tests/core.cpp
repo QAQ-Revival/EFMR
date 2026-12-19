@@ -256,13 +256,6 @@ int main() {
         cache.account(7*mib,0);
         CHECK(!cache.memory());
     }
-    ef::MenuKey shortcut;
-    shortcut.sample(true);shortcut.sample(false);
-    CHECK(shortcut.consume() && !shortcut.consume());
-    shortcut.sample(true);
-    CHECK(shortcut.consume() && shortcut.consume() && !shortcut.pending);
-    shortcut.sample(false);
-    CHECK(!shortcut.consume());
     ef::FrameClock clock;
     ef::FrameTimes times;
     uint64_t t=1000000;

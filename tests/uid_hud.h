@@ -81,7 +81,7 @@ $a=1
     ef::Frame frame;
     bool down=false,cancel=false,modifier=false;
     frame.pressed=[&](std::string_view key) {
-        return key=="f8"?down:key=="escape"?cancel:key=="no_modifiers"?!modifier:false;
+        return key=="f8"?down:key=="escape"?cancel:key=="f8 no_modifiers"?down && !modifier:false;
     };
     auto step=[&](unsigned t,bool press) {
         down=press;

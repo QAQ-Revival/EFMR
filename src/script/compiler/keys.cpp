@@ -1,4 +1,5 @@
 #include "compiler.h"
+#include "script/key_latch.h"
 #include <algorithm>
 
 namespace ef::script {
@@ -29,6 +30,9 @@ void Compiler::load_key(const Section &section,Id key,const fs::path &dir) {
             else if (value=="cycle") binding.type=Key::Cycle;
         }
     }
+    // Every key line of one direction is one binding.
+    follow_pad_layout(binding.forward.chords);
+    follow_pad_layout(binding.back.chords);
     const bool preset=section.name.starts_with("preset");
     if (preset) binding.type=Key::Triggered;
     const bool cycle=binding.type==Key::Cycle;

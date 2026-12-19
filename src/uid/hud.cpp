@@ -53,7 +53,8 @@ void HudShortcut::sample(const Frame &input) {
     if (!input.focused || !input.pressed) {held=true;return;}
     if (input.pressed("escape")) hide.store(false);
     const bool down=input.pressed(key);
-    if (down && !held && input.pressed("no_modifiers") && !input.pressed("escape")) hide.store(!hide.load());
+    // One chord, so modifiers count as they were when the key went down.
+    if (down && !held && input.pressed(key+" no_modifiers") && !input.pressed("escape")) hide.store(!hide.load());
     held=down;
 }
 

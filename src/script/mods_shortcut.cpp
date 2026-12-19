@@ -21,7 +21,8 @@ void ModsShortcut::sample(const Frame &input,std::ostream &log) {
     // Require a fresh press after focus returns.
     if (!input.focused || !input.pressed) {held=true;return;}
     const bool down=input.pressed(key);
-    if (down && !held && input.pressed("no_modifiers")) {
+    // One chord, so modifiers count as they were when the key went down.
+    if (down && !held && input.pressed(key+" no_modifiers")) {
         const bool hidden=!hide.load(std::memory_order_relaxed);
         hide.store(hidden,std::memory_order_relaxed);
         log<<(hidden?"Mods hidden":"Mods shown")<<'\n';

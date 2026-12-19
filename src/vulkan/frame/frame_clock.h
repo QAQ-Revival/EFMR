@@ -23,19 +23,6 @@ struct FrameTimes {
     }
 };
 
-// A short press can fall entirely between two game frames. Only game
-// frames consume the pending edge, even when DLSS presents extra images.
-struct MenuKey {
-    bool held{},pending{};
-    void sample(bool down) {
-        if (down && !held) pending=true;
-        held=down;
-    }
-    bool consume() {
-        return std::exchange(pending,false) || held;
-    }
-};
-
 // A generated present can arrive between two passes of the next frame.
 // Consume completed render submissions before the next script starts, or
 // on the first present if it comes sooner. Never use a generated present

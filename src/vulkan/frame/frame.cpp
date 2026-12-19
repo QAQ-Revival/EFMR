@@ -5,55 +5,17 @@
 #include "uid/service.h"
 #include "game/lod_lock.h"
 #include "game/camera.h"
-#include "script/virtual_key.h"
-#include <Xinput.h>
+#include "key_input.h"
 #include <algorithm>
 #include <cstring>
 
 namespace ef::vk {
-// Sample only the game's own bound controls, once per game frame.
-static WORD gamepad_buttons() {
-    // The extended ordinal also reports Guide on compatible XInput
-    // providers. Ordinary XInput still supplies the d-pad and thumb keys.
-    static const auto state=[]() -> decltype(&XInputGetState) {
-        auto module=LoadLibraryExW(L"xinput1_4.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
-        if (!module) return nullptr;
-        auto fn=GetProcAddress(module,MAKEINTRESOURCEA(100));
-        if (!fn) fn=GetProcAddress(module,"XInputGetState");
-        return reinterpret_cast<decltype(&XInputGetState)>(fn);
-    }();
-    if (!state) return 0;
-    static ULONGLONG retry[XUSER_MAX_COUNT]{};
-    const auto tick=GetTickCount64();
-    WORD buttons=0;
-    for (DWORD i=0;i<XUSER_MAX_COUNT;++i) {
-        if (tick<retry[i]) continue;
-        XINPUT_STATE sample{};
-        if (state(i,&sample)==ERROR_SUCCESS) buttons|=sample.Gamepad.wButtons;
-        else retry[i]=tick+2000;
-    }
-    return buttons;
-}
-static WORD gamepad_mask(std::string_view key) {
-    static const std::map<std::string_view,WORD> buttons={
-        {"xb_dpad_up",XINPUT_GAMEPAD_DPAD_UP},{"xb_dpad_down",XINPUT_GAMEPAD_DPAD_DOWN},
-        {"xb_dpad_left",XINPUT_GAMEPAD_DPAD_LEFT},{"xb_dpad_right",XINPUT_GAMEPAD_DPAD_RIGHT},
-        {"xb_left_thumb",XINPUT_GAMEPAD_LEFT_THUMB},{"xb_right_thumb",XINPUT_GAMEPAD_RIGHT_THUMB},
-        {"xb_left_shoulder",XINPUT_GAMEPAD_LEFT_SHOULDER},{"xb_right_shoulder",XINPUT_GAMEPAD_RIGHT_SHOULDER},
-        {"xb_a",XINPUT_GAMEPAD_A},{"xb_b",XINPUT_GAMEPAD_B},{"xb_x",XINPUT_GAMEPAD_X},{"xb_y",XINPUT_GAMEPAD_Y},
-        {"xb_start",XINPUT_GAMEPAD_START},{"xb_back",XINPUT_GAMEPAD_BACK},{"xb_guide",0x0400}
-    };
-    auto it=buttons.find(key);
-    return it==buttons.end()?0:it->second;
-}
-void sample_menu_key(uint64_t now) {
-    if (now-rt->lastKeySample<4) return;
-    rt->lastKeySample=now;
+void sample_focus(uint64_t now) {
+    if (now-rt->lastFocusSample<4) return;
+    rt->lastFocusSample=now;
     DWORD owner=0;
     if (auto window=GetForegroundWindow()) GetWindowThreadProcessId(window,&owner);
     rt->transitions.focus(owner==GetCurrentProcessId());
-    if (owner!=GetCurrentProcessId()) {rt->slash={};return;}
-    rt->slash.sample((GetAsyncKeyState(VK_OEM_2)&0x8000)!=0);
 }
 static void present_scripts() {
     auto hwnd=GetForegroundWindow();
@@ -80,43 +42,13 @@ static void present_scripts() {
         f.dpi=float(GetDpiForWindow(hwnd));
     }
     f.width=rt->windowW; f.height=rt->windowH;
-    std::array<signed char,256> sampled{};
-    if (!focused) rt->slash={};
-    else rt->slash.sample((GetAsyncKeyState(VK_OEM_2)&0x8000)!=0);
-    const bool menuEdge=rt->slash.pending;
-    sampled[VK_OEM_2]=rt->slash.consume()?1:-1;
-    std::optional<WORD> gamepad;
-    auto pressed=[&](int k) {
-        if (!focused || k<=0 || k>255) return false;
-        if (!sampled[k]) sampled[k]=(GetAsyncKeyState(k)&0x8000)?1:-1;
-        return sampled[k]>0;
-    };
-    f.pressed=[&](std::string_view chord) {
-        while(!chord.empty()) {
-            auto end=chord.find_first_of(" \t");
-            auto name=chord.substr(0,end);
-            if (name.starts_with("xb_")) {
-                if (!focused) return false;
-                if (!gamepad) gamepad=gamepad_buttons();
-                if (!(*gamepad&gamepad_mask(name))) return false;
-            } else if (name=="no_modifiers") {
-                if (pressed(VK_SHIFT) || pressed(VK_CONTROL) || pressed(VK_MENU)) return false;
-            } else if (!name.empty()) {
-                bool inverse=name.starts_with("no_");
-                if (inverse) name.remove_prefix(3);
-                auto key=virtual_key(name);
-                if (!key || pressed(key)==inverse) return false;
-            }
-            if (end==chord.npos) break;
-            chord.remove_prefix(end+1);
-        }
-        return true;
-    };
-    const bool reload=pressed(VK_F10);
-    if (rt->hunting.enabled()) {
-        const bool control=focused && pressed(VK_CONTROL);
-        rt->hunting.advance(rt->frame-1,rt->log,focused,control && pressed(VK_F8),control && pressed(VK_F9));
-    }
+    // Every chord this frame reads the same latched inputs.
+    auto &keys=sample_keys(hwnd,focused,rt->log);
+    const bool menuEdge=keys.fresh[VK_OEM_2];
+    f.pressed=[&keys](std::string_view chord) {return keys.chord(chord);};
+    const bool reload=keys.chord("f10");
+    if (rt->hunting.enabled())
+        rt->hunting.advance(rt->frame-1,rt->log,focused,keys.chord("ctrl f8"),keys.chord("ctrl f9"));
     reload_scripts(reload);
     uid::sample_hud(f);
     rt->mods.sample(f,rt->log);

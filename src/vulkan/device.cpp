@@ -7,6 +7,7 @@
 #include "game/crash_upload.h"
 #include "frame/streamline.h"
 #include "frame/hdr_output.h"
+#include "frame/key_input.h"
 #include "draw/hdr_twin.h"
 
 namespace ef::vk {
@@ -38,7 +39,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     rt->clock={};rt->transitions={};rt->frameTimes={};rt->frame=rt->lastFrame=1;
     rt->metrics.samples.clear();rt->metrics.sampleStart=0;
     rt->metrics.currentPipelines={};rt->metrics.slowestPipelines={};
-    rt->slash={};rt->traceMenu=0;
+    reset_keys();rt->traceMenu=0;
     rt->maxSets=p.limits.maxBoundDescriptorSets;
     rt->uniformRefAlignment=p.limits.minUniformBufferOffsetAlignment;
     rt->storageRefAlignment=p.limits.minStorageBufferOffsetAlignment;

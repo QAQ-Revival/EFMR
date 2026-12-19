@@ -47,7 +47,7 @@ template<class Submit> void note_submission(VkQueue queue,u32 n,const Submit *su
         }
     }
     const auto now=GetTickCount64();
-    sample_menu_key(now);
+    sample_focus(now);
     if (lastScript) rt->transitions.submit(signals);
     rt->clock.submission(GetCurrentThreadId(),draws,now,lastScript!=0,signals,reinterpret_cast<uintptr_t>(queue),lastScript);
 }
@@ -98,7 +98,7 @@ VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *inf
         }
         if (auto device=active.load()) {
             const auto ms=GetTickCount64();
-            sample_menu_key(ms);
+            sample_focus(ms);
             if (rt->budget.due(ms)) {
                 sample=rt->budget;
                 measure=device;

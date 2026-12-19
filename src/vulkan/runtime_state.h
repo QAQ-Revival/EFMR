@@ -110,8 +110,7 @@ struct Runtime {
     ef::FrameClock clock;
     ef::FrameTrace transitions;
     ef::FrameTimes frameTimes;
-    ef::MenuKey slash;
-    uint64_t lastKeySample{};
+    uint64_t lastFocusSample{};
     u32 traceMenu{};
     bool reloadKey{}, paintedOnce{},replayedOnce{};
     Metrics metrics;
