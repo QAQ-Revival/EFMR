@@ -56,6 +56,7 @@ void reload_scripts(bool pressed,bool requested) {
     rt->activity.configure(rt->scripts);
     rt->uiProbe.configure(rt->base,rt->log);
     rt->hunting.configure(rt->base,rt->log);
+    rt->shortcuts.configure(rt->scripts,rt->hunting.enabled(),rt->log);
     if (rt->hunting.watches_streamline()) watch_streamline();
     hdr_configure();
     configure_scene();

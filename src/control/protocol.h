@@ -101,6 +101,7 @@ struct Snapshot {
 struct RuntimeKeys {
     bool hud,mods,outline;
     const camera::Settings &camera;
+    bool hunting{},capture{},skip{};
 };
 struct Hotkey {
     std::string_view scope,section,type;
@@ -124,7 +125,7 @@ struct Shortcut {
     std::string_view row; // a higher-priority runtime shortcut
 };
 struct Hotkeys {
-    bool menuOnly{},menu{},outline{};
+    bool menuOnly{},menu{},outline{},hunting{};
     struct Camera {bool present{},enabled{},padToggle{},dof{},path{};} camera;
     std::vector<std::string_view> files;
     std::vector<Hotkey> keys;

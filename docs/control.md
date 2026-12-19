@@ -116,7 +116,7 @@ The reply carries `generation`, `hidden`, `menuOnly`, `menu` and `outline` from 
 | `files` | Deduplicated UTF-8 paths relative to the runtime folder, with backslashes. Only files declaring a loaded key or menu appear. The path identifies the actual source of the section header, including a selected `.vkini`, `.efvk` or joined `.efpart`. |
 | `keys` | Script keys in the same order and format as the full `list`, with `file` in place of `variables`. |
 | `menus` | Each menu's `index`, `file`, `scope`, `section`, `active`, `open`, current `page` and `bindings` in runtime order. |
-| `shortcuts` | The HUD, mods and squad outline shortcuts and, when the camera settings are present, its keyboard bindings. |
+| `shortcuts` | Framework shortcuts and, when the camera settings are present, its keyboard bindings. |
 
 `file` is a zero-based index into `files`, or `null` if the source cannot be reported safely. Group by file even when several packages use the same namespace. An absolute or parent-relative scope becomes an empty string.
 
@@ -124,7 +124,9 @@ Each binding has `event`, `chords` and `enabled`. The events are `toggle`, `open
 
 `active` reports the menu input state at its last update, including focus and viewport checks. `enabled` applies the binding's active, character or open condition and the global hide switch. A press can still require a fresh edge, menu focus or a hit on a particular control. A closed or inactive menu can reserve a key for the entire generation.
 
-Each shortcut gives its `id`, selected `key` (`"off"` when unbound) and `disabledBy`. The three framework ids are `framework:hud_key`, `framework:mods_key` and `framework:outline_key`. Camera ids use `camera:` followed by the action name from `efmr-camera.ini`. A non-null `disabledBy` means configuration cleared that binding after a conflict. For example, these rows show a script, a menu and a framework shortcut taking priority.
+Each shortcut gives its `id`, selected `key` (`"off"` when unbound) and `disabledBy`. The original framework ids are `framework:hud_key`, `framework:mods_key` and `framework:outline_key`. From 1.1.0.260, `framework:reload`, `framework:capture` and `framework:skip` report the [selected keyboard shortcuts](visibility.md#keyboard-shortcuts). The top-level boolean `hunting` reports whether capture is enabled, even for temporary captures. Both hunting rows remain present while disabled. Skip also requires a specific draw filter.
+
+Camera ids use `camera:` followed by the action name from `efmr-camera.ini`. A non-null `disabledBy` means configuration cleared that binding after a conflict. For example, these rows show a script, a menu and a framework shortcut taking priority.
 
 ```json
 [

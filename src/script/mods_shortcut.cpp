@@ -9,8 +9,7 @@ void ModsShortcut::configure(const Scripts &scripts,std::ostream &log) {
     const auto &options=scripts.options();
     key=options.modsKey;
     if (!enabled()) return;
-    // A single-key script binding and the HUD shortcut take precedence.
-    if (scripts.uses_single_key(key) || options.hudKey==key) {
+    if (options.reloadKey==key || scripts.uses_single_key(key) || options.hudKey==key) {
         log<<"Mods shortcut conflict key="<<key<<'\n';
         key.clear();
     } else log<<"Mods shortcut toggle key="<<key<<'\n';

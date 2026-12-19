@@ -4,7 +4,7 @@ Run `python tools/draw_report.py efmr.log --all --ib fa04a7b6` to filter the exi
 
 ## Optional capture
 
-The runtime reads `efmr-hunting.ini` beside the active native DLL at launch and on F10. There is no capture by default. A minimal file looks like this.
+The runtime reads `efmr-hunting.ini` beside the active native DLL at launch and on reload. There is no capture by default. The instructions below use the default keys. From 1.1.0.260, [keyboard shortcuts](visibility.md#keyboard-shortcuts) in `efmr-options.ini` select the reload, capture and skip keys. A minimal hunting file looks like this.
 
 ```ini
 [hunting]

@@ -33,23 +33,43 @@ Version 1.1.0.238 extends `watermark=hide` to the panels named `WaterMarkGridPan
 
 ## Native feature settings
 
-Version 0.1.0.206 reads the optional `efmr-options.ini` file at startup and F10. The same byte limit applies. These are its defaults. Keys can be omitted. An invalid file retains the previous selection.
+The runtime reads the optional `efmr-options.ini` file at startup and reload. The same byte limit applies. Omitted options use their defaults. An invalid file retains the entire previous selection.
 
 ```ini
 [native]
+reload_key=f10
+capture_key=ctrl f8
+skip_key=ctrl f9
 hud_key=off
 mods_key=f11
+outline_key=off
 menu=on
 glow=on
 rain=on
 translucency=on
 ```
 
-Choose `f6`, `f7`, `f8` or `f9` for the shortcut. A conflicting script or enabled menu takes precedence. Since version 1.1.0.238 a press hides the game interface and the next press restores it. Holding the key does not repeat, and a press with Shift, Ctrl or Alt is ignored. Escape and reloading restore the interface. Focus loss keeps the selection. After focus returns, release the key before using it again.
+### Keyboard shortcuts
+
+From 1.1.0.260, the six shortcuts above accept the following lower-case key names.
+
+* Letters `a` through `z`, digits `0` through `9` and function keys `f1` through `f24`. Only `reload_key` can use `f10`.
+* `left`, `right`, `up`, `down`, `home`, `end`, `insert`, `delete`, `prior` (Page Up) and `next` (Page Down).
+* `numpad0` through `numpad9`, `add`, `subtract`, `multiply`, `divide`, `decimal` and `numpad_enter`.
+
+Use one key per binding, with no leading zeros or `vk_` prefix. All except `reload_key` also accept `off`. Only `capture_key` and `skip_key` accept a `ctrl ` prefix with one space, for example `ctrl end`. Those two shortcuts require [hunting](draw-analysis.md#optional-capture) to be enabled. Skip also needs an exact draw filter.
+
+Use the current reload key to apply a new one. References to F10 in this guide and the existing reload log lines refer to that operation. The default F10 works with or without modifiers. Other single keys require Shift, Ctrl and Alt to be up. After loading or returning to the game, release any held shortcut before using it. Hold the skip chord to keep skipping draws.
+
+Reload always works, even if a script shares the key. For other single keys the first claimant wins in this order: script or enabled menu, HUD, mods, outline, capture, skip. A Ctrl chord can share its main key with a single-key binding. If both hunting chords are identical, capture wins. Check the [hotkeys reply](control.md#hotkeys) for the actual conflicts. A mod's own chord can still respond alongside a Ctrl chord.
+
+### HUD and mod visibility
+
+`hud_key` hides the game interface on one press and restores it on the next. Holding the key does not repeat. Escape and reloading restore the interface. Focus loss keeps the selection.
 
 The runtime adds its own entry, `EFMR.HideHUD`, with an empty mask to the game's list of UI camera culling masks (`CameraManager.AddUICamCullingMaskConfig`) and removes it to restore the interface. The UI camera uses the mask of the most recent entry. An entry that the game adds later therefore takes precedence until the game removes it, and the game's own fades continue unchanged underneath. Menus opened while the interface is hidden are also invisible. Input is unchanged. While hidden, the runtime adds the entry again every 0.5 seconds, because a new game session starts with an empty list. The runtime omits its own overlay while the entry is applied. `HUD camera` in the runtime report shows `hidden`, `restored`, `pending` after a failed call, or `unavailable` before the game has created its camera manager.
 
-From version 1.1.0.246, `mods_key` hides every mod for a comparison with the unmodified game. Choose `f6`, `f7`, `f8`, `f9`, `f11` or `off`. A conflicting script, enabled menu or the HUD shortcut takes precedence, and the free camera gives up the same key. A press shows the game's original draws and the next press restores the mods. Holding, modifiers and focus behave as for the HUD shortcut. While hidden, no draw reaches the scripts, so replacements, skips, shader overrides, follow scaling and private passes all stop, and the native menus are neither painted nor given input. Mod scripts keep running each frame and saving their state, but their keys and menus see no keys pressed, so a selection cannot change out of sight. A held key is released as on focus loss. HDR output, the free camera, UID and HUD hiding, LOD0 lock and the radial blur switch are unaffected. F10 shows the mods again. The log records `Mods hidden`, `Mods shown` and `Mods shown after reload`.
+From version 1.1.0.246, `mods_key` hides every mod for a comparison with the unmodified game. A conflicting script, enabled menu or the HUD shortcut takes precedence, and the free camera gives up the same toggle or hold key. A press shows the game's original draws and the next press restores the mods. Holding, modifiers and focus behave as for the HUD shortcut. While hidden, no draw reaches the scripts, so replacements, skips, shader overrides, follow scaling and private passes all stop, and the native menus are neither painted nor given input. Mod scripts keep running each frame and saving their state, but their keys and menus see no keys pressed, so a selection cannot change out of sight. A held key is released as on focus loss. HDR output, the free camera, UID and HUD hiding, LOD0 lock and the radial blur switch are unaffected. F10 shows the mods again. The log records `Mods hidden`, `Mods shown` and `Mods shown after reload`.
 
 From version 1.1.0.248, `menu_only` accepts `off` (default) or `on`. On, the keys of script `[Key…]` sections no longer respond, so only native menus and the [control pipe](control.md) change a mod's state. This also silences legacy script menus that are built from `[Key…]` sections. The runtime's own keys keep working: F10, `mods_key`, `hud_key`, the free camera and the keys that native menus declare, including their toggles and shortcuts. A script binding then no longer takes precedence over `mods_key`, `hud_key` or a free camera key. Presets that draws trigger are unaffected. The setting takes effect after F10.
 

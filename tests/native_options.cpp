@@ -1,5 +1,6 @@
 #include "script/scripts.h"
 #include "script/mods_shortcut.h"
+#include "script/key_latch.h"
 #include "game/squad_shortcut.h"
 #include <fstream>
 #include <iostream>
@@ -101,6 +102,40 @@ material=textures
     load("[native]\ntexture_max_size=off\n");
     CHECK(vm.options().valid && !vm.options().textureMaxSize);
     CHECK(vm.options().modsKey=="f11" && read_options(root/"missing",vm.options()).modsKey=="f11");
+    {
+        FrameworkKeys keys;
+        std::ostringstream log;
+        keys.configure(vm,true,log);
+        CHECK(keys.reload.code==input_code("f10") && keys.capture.code==input_code("f8") && keys.capture.ctrl &&
+              keys.skip.code==input_code("f9") && keys.skip.ctrl);
+        load("[native]\nreload_key=f24\ncapture_key=ctrl numpad_enter\nskip_key=prior\n"
+             "hud_key=a\nmods_key=0\noutline=on\noutline_key=numpad9\n");
+        CHECK(vm.options().valid);
+        keys.configure(vm,true,log);
+        CHECK(keys.reload.code==input_code("f24") && keys.capture.code==input::NumpadEnter && keys.capture.ctrl);
+        CHECK(keys.skip.code==input_code("prior") && !keys.skip.ctrl);
+        CHECK(keys.toggles[0]=='A' && keys.toggles[1]=='0' && keys.toggles[2]==input_code("numpad9"));
+        for (const auto *bad:{"reload_key=off","reload_key=ctrl f8","reload_key=f25","reload_key=f01",
+                             "capture_key=f10","skip_key=ctrl f10","capture_key=ctrl  f9","capture_key=ctrl shift f8",
+                             "hud_key=escape","hud_key=ctrl","mods_key=vk_z","mods_key=shift","mods_key=tab",
+                             "outline_key=return","capture_key=ps_cross","skip_key=numpad10","skip_key=F3",
+                             "reload_key=home\nreload_key=end","skip_key=ctrl off","reload_key=lbutton"}) {
+            load(std::string("[native]\n")+bad+"\n");
+            CHECK(!vm.options().valid && vm.options().reloadKey=="f24" && vm.options().captureKey=="ctrl numpad_enter" &&
+                  vm.options().skipKey=="prior" && vm.options().modsKey=="0");
+        }
+        load("[native]\nreload_key=home\ncapture_key=off\nskip_key=off\nhud_key=add\nmods_key=home\noutline_key=right\n");
+        keys.configure(vm,true,log);
+        ModsShortcut mods;
+        mods.configure(vm,log);
+        CHECK(vm.options().valid && !keys.capture.code && !keys.skip.code && !mods.enabled());
+        load("[native]\nreload_key=x\ncapture_key=f8\nskip_key=ctrl f8\n");
+        keys.configure(vm,true,log);
+        CHECK(!keys.capture.code && keys.skip.code==input_code("f8") && keys.skip.ctrl);
+        CHECK(log.str().find("Capture shortcut conflict key=f8")!=std::string::npos);
+        keys.configure(vm,false,log);
+        CHECK(!keys.capture.code && !keys.skip.code);
+    }
     load("[native]\nmods_key=off\n");
     CHECK(vm.options().valid && vm.options().modsKey.empty() && vm.options().glow);
     {

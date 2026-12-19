@@ -41,7 +41,7 @@ void HudShortcut::configure(const Scripts &scripts,std::ostream &log) {
     if (!options.valid) log<<"Native options unrecognised, keeping previous selection\n";
     key=options.hudKey;
     if (!enabled()) return;
-    if (scripts.uses_single_key(key)) {
+    if (options.reloadKey==key || scripts.uses_single_key(key)) {
         log<<"HUD shortcut conflict key="<<key<<'\n';
         key.clear();
     } else log<<"HUD shortcut toggle key="<<key<<'\n';

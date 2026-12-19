@@ -5,6 +5,7 @@
 
 namespace ef {
 struct NativeOptions {
+    std::string reloadKey="f10",captureKey="ctrl f8",skipKey="ctrl f9";
     std::string hudKey;
     // Shortcut that hides every mod and native menu until pressed again.
     std::string modsKey="f11";

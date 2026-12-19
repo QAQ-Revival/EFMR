@@ -17,6 +17,70 @@ bool frame(ef::KeyLatch &key,bool *fresh=nullptr) {
 int main() {
     using namespace ef;
     {
+        FrameworkKeys hot;
+        hot.reload={VK_F10};
+        hot.capture={VK_F8,true};
+        hot.skip={VK_F9,true};
+        KeyLatches latches;
+        KeyFrame keys;
+        keys.focused=true;
+        auto sample=[&](int key,bool down,uint8_t mods=0) {
+            hot.watch(keys);
+            latches.watch(keys,1);
+            latches.next();
+            latches.sample(VK_CONTROL,mods&ModControl,mods);
+            latches.sample(key,down,mods);
+            latches.consume(keys);
+        };
+        // Held on startup, then released. F10 still ignores modifiers.
+        sample(VK_F10,true);
+        CHECK(!hot.reload.down(keys));
+        sample(VK_F10,false);
+        CHECK(!hot.reload.down(keys));
+        sample(VK_F10,true,ModControl);
+        CHECK(hot.reload.down(keys));
+        // A different key is already down at the instant the reload settles.
+        hot.reload={'K'};
+        hot.capture={'K',true};
+        sample('K',true);
+        CHECK(!hot.reload.down(keys) && !hot.capture.down(keys));
+        sample('K',false);
+        CHECK(!hot.reload.down(keys) && !hot.capture.down(keys));
+        sample('K',true,ModControl);
+        CHECK(!hot.reload.down(keys) && hot.capture.down(keys));
+        sample('K',true);
+        CHECK(!hot.reload.down(keys) && !hot.capture.down(keys));
+        sample('K',false);
+        CHECK(!hot.reload.down(keys));
+        sample('K',true);
+        CHECK(hot.reload.down(keys));
+        // The polling thread can observe focus loss between two frames.
+        latches.release();
+        sample('K',true);
+        CHECK(keys.interrupted && !hot.reload.down(keys));
+        sample('K',true);
+        CHECK(!keys.interrupted && !hot.reload.down(keys));
+        sample('K',false);
+        CHECK(!hot.reload.down(keys));
+        sample('K',true);
+        CHECK(hot.reload.down(keys));
+        // Skip is a hold. An unfocused frame cancels it until release.
+        sample(VK_F9,false);
+        CHECK(!hot.skip.down(keys));
+        sample(VK_F9,true,ModControl);
+        CHECK(hot.skip.down(keys));
+        sample(VK_F9,true,ModControl);
+        CHECK(hot.skip.down(keys));
+        keys.focused=false;
+        CHECK(!hot.skip.down(keys));
+        keys.focused=true;
+        CHECK(!hot.skip.down(keys));
+        sample(VK_F9,false);
+        CHECK(!hot.skip.down(keys));
+        sample(VK_F9,true,ModControl);
+        CHECK(hot.skip.down(keys));
+    }
+    {
         // A tap between two frames is reported for exactly one frame.
         KeyLatch key;
         bool fresh=false;

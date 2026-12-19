@@ -128,6 +128,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         rt->log << "Rule loading failed. Leaving draws unchanged." << std::endl;
         rt->scripts=ef::Scripts{};
     }
+    rt->shortcuts.configure(rt->scripts,rt->hunting.enabled(),rt->log);
     control_loaded();
     rt->started=rt->last = std::chrono::steady_clock::now();
     track_meshes.store(true);

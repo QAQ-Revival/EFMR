@@ -15,7 +15,7 @@ outline_width=0.06
 ```
 
 * `outline`: `on` outlines every member of the squad. With `off`, the runtime loads nothing, creates nothing and does not look at the squad.
-* `outline_key`: `f6`, `f7`, `f8` or `f9` hides the outline, and the next press shows it again. `off` (default) binds no key. A press with Shift, Ctrl or Alt is ignored, and holding the key does not repeat. A script that uses the key alone, `hud_key` and `mods_key` take precedence; the log then shows `Outline shortcut conflict key=f8`, otherwise `Outline shortcut toggle key=f8`. While the outline is on, the free camera gives up a key that `outline_key` uses. F10 shows the outline again.
+* Set `outline_key` to a [single key](visibility.md#keyboard-shortcuts) to hide the outline on one press and show it on the next. `off` (default) binds no key. A press with Shift, Ctrl or Alt is ignored, and holding the key does not repeat. Reload, scripts, enabled menus, `hud_key` and `mods_key` take precedence. The log then shows `Outline shortcut conflict key=f8`, otherwise `Outline shortcut toggle key=f8`. While the outline is on, the free camera gives up the same toggle or hold key. Reloading shows the outline again.
 * `outline_color`: six hexadecimal digits, red, green and blue. The effect keeps its own opacity.
 * `outline_width`: the effect's `_OutlineWidth`, above 0 and up to 1. 0.06 is the game's own width.
 

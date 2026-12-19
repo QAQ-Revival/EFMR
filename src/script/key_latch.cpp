@@ -1,6 +1,8 @@
 #include "key_latch.h"
+#include "scripts.h"
 #include <algorithm>
 #include <iterator>
+#include <ostream>
 #include <windows.h>
 
 namespace ef {
@@ -56,6 +58,50 @@ bool KeyFrame::chord(std::string_view chord) {
     });
 }
 
+void FrameworkKeys::configure(const Scripts &scripts,bool hunting,std::ostream &log) {
+    const auto &o=scripts.options();
+    reload={input_code(o.reloadKey)};
+    toggles={input_code(o.hudKey),input_code(o.modsKey),o.outline?input_code(o.outlineKey):0};
+    if (o.reloadKey!="f10") log<<"Reload shortcut key="<<o.reloadKey<<'\n';
+    if (scripts.uses_single_key(o.reloadKey)) log<<"Reload shortcut shared with script key="<<o.reloadKey<<'\n';
+    auto bind=[&](std::string_view key,const char *label,bool taken) -> Binding {
+        if (!hunting || key.empty()) return {};
+        const bool ctrl=key.starts_with("ctrl ");
+        if (taken || (!ctrl && (key==o.reloadKey || scripts.uses_single_key(key) || key==o.hudKey ||
+                                key==o.modsKey || (o.outline && key==o.outlineKey)))) {
+            log<<label<<" shortcut conflict key="<<key<<'\n';
+            return {};
+        }
+        log<<label<<" shortcut key="<<key<<'\n';
+        return {input_code(ctrl?key.substr(5):key),ctrl};
+    };
+    capture=bind(o.captureKey,"Capture",false);
+    skip=bind(o.skipKey,"Skip",capture.code && o.captureKey==o.skipKey);
+}
+
+void FrameworkKeys::watch(KeyFrame &frame) const {
+    for (int code:{reload.code,capture.code,skip.code,toggles[0],toggles[1],toggles[2]})
+        if (code) frame.request(code);
+    if (toggles[0]) frame.request(VK_ESCAPE);
+    for (int code:{VK_SHIFT,VK_CONTROL,VK_MENU}) frame.request(code);
+}
+
+bool FrameworkKeys::Binding::down(const KeyFrame &frame) {
+    if (!code) return false;
+    if (!frame.focused || frame.interrupted) blocked=true;
+    if (!frame.focused) return false;
+    if (!frame.down[code]) {blocked=false;return false;}
+    if (blocked) return false;
+    // Preserve F10 with any modifiers and the existing Ctrl chords. A
+    // custom bare key must not fire when Ctrl is released before the key.
+    if (code==VK_F10) return true;
+    const auto mods=frame.fresh[code]?frame.mods[code]:
+        (frame.down[VK_CONTROL]?ModControl:0)|(frame.down[VK_MENU]?ModAlt:0)|(frame.down[VK_SHIFT]?ModShift:0);
+    if (ctrl) return (mods&ModControl)!=0;
+    if (mods) blocked=true;
+    return !blocked;
+}
+
 bool KeyLatches::watch(KeyFrame &frame,uint64_t now) {
     bool changed=false;
     for (int code:frame.requested) {
@@ -80,6 +126,8 @@ bool KeyLatches::watch(KeyFrame &frame,uint64_t now) {
 }
 
 void KeyLatches::consume(KeyFrame &frame) {
+    frame.interrupted=interrupted;
+    interrupted=false;
     frame.down.reset();
     frame.fresh.reset();
     for (int code:codes) {

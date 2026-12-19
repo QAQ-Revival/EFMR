@@ -45,18 +45,28 @@ static void present_scripts() {
     }
     f.width=rt->windowW; f.height=rt->windowH;
     // Every chord this frame reads the same latched inputs.
-    auto &keys=sample_keys(hwnd,focused,rt->log);
+    auto &shortcuts=rt->shortcuts;
+    auto &keys=sample_keys(hwnd,focused,shortcuts,rt->log);
     const bool menuEdge=keys.fresh[VK_OEM_2];
     f.pressed=[&keys](std::string_view chord) {return keys.chord(chord);};
-    const bool reload=keys.chord("f10");
+    const bool reload=shortcuts.reload.down(keys);
     if (rt->hunting.enabled())
-        rt->hunting.advance(rt->frame-1,rt->log,focused,keys.chord("ctrl f8"),keys.chord("ctrl f9"));
+        rt->hunting.advance(rt->frame-1,rt->log,focused,shortcuts.capture.down(keys),shortcuts.skip.down(keys));
     // Control requests run here, between frames, on the thread that owns the scripts.
     const bool requested=rt->control.server.waiting() && take_control();
+    const auto generation=rt->control.generation;
     reload_scripts(reload,requested);
-    uid::sample_hud(f);
-    rt->mods.sample(f,rt->log);
-    squad::sample(f,rt->log);
+    // This frame sampled the old bindings. The new ones start held until
+    // the first real release. Focus can also change between two frames.
+    auto toggles=[](const Frame &input) {
+        uid::sample_hud(input);
+        rt->mods.sample(input,rt->log);
+        squad::sample(input,rt->log);
+    };
+    if (generation==rt->control.generation) {
+        if (keys.interrupted && focused) toggles({});
+        toggles(f);
+    }
     // Hidden mods keep running and saving, but their keys and menus see no
     // input, so nothing changes out of sight. Held keys release as on focus loss.
     const bool hidden=rt->mods.hidden();

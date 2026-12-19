@@ -1101,12 +1101,13 @@ State connect(Cam &s) {
     return s.ticking && s.turn?State::Ready:State::Unavailable;
 }
 
-// A single-key script binding, the HUD, mods or outline shortcut takes
+// Reload, a single-key script binding, the HUD, mods or outline shortcut takes
 // precedence over a camera key.
 void claim(Settings &s,Key key,const std::string &name,const Scripts &scripts,std::ostream &log,const char *label) {
     if (!s.keys[key]) return;
     const auto &options=scripts.options();
-    if (scripts.uses_single_key(name) || options.hudKey==name || options.modsKey==name || (options.outline && options.outlineKey==name)) {
+    if (options.reloadKey==name || scripts.uses_single_key(name) || options.hudKey==name ||
+        options.modsKey==name || (options.outline && options.outlineKey==name)) {
         log<<"Free camera "<<label<<" conflict key="<<name<<'\n';
         s.keys[key]=0;
     } else log<<"Free camera "<<label<<" key="<<name<<'\n';

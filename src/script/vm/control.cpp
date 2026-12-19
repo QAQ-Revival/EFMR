@@ -73,6 +73,7 @@ void Scripts::hotkeys(control::Hotkeys &out,const control::RuntimeKeys &runtime)
     out.menuOnly=o.menuOnly;
     out.menu=o.menu;
     out.outline=o.outline;
+    out.hunting=runtime.hunting;
     std::unordered_map<std::string_view,u32> files;
     auto file=[&](script::SectionSource site) -> std::optional<u32> {
         const auto &source=p.sources.at(site.file);
@@ -103,16 +104,21 @@ void Scripts::hotkeys(control::Hotkeys &out,const control::RuntimeKeys &runtime)
         s.id=std::move(id);
         s.key=key.empty()?"off":key;
         if (key.empty() || !lost) return;
-        if (const auto owner=vm.single_key_owner(key)) {
+        if (key==o.reloadKey) s.row="framework:reload";
+        else if (const auto owner=vm.single_key_owner(key)) {
             s.index=owner->index;
             s.binding=owner->binding;
         } else if (key==o.hudKey) s.row="framework:hud_key";
         else if (key==o.modsKey) s.row="framework:mods_key";
         else if (o.outline && key==o.outlineKey) s.row="framework:outline_key";
+        else if (key==o.captureKey) s.row="framework:capture";
     };
     shortcut("framework:hud_key",o.hudKey,!runtime.hud);
     shortcut("framework:mods_key",o.modsKey,!runtime.mods);
     shortcut("framework:outline_key",o.outlineKey,o.outline && !runtime.outline);
+    shortcut("framework:reload",o.reloadKey,false);
+    shortcut("framework:capture",o.captureKey,runtime.hunting && !runtime.capture);
+    shortcut("framework:skip",o.skipKey,runtime.hunting && !runtime.skip);
     const auto &c=runtime.camera;
     if (!c.present) return;
     out.camera={true,c.enabled,c.padToggle,c.dof,c.path};

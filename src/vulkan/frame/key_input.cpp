@@ -312,9 +312,10 @@ void start(State &s,std::ostream &log) {
 }
 } // namespace
 
-KeyFrame &sample_keys(HWND window,bool focused,std::ostream &log) {
+KeyFrame &sample_keys(HWND window,bool focused,const FrameworkKeys &shortcuts,std::ostream &log) {
     auto &s=state();
     auto &frame=s.frame;
+    shortcuts.watch(frame);
     bool any=false;
     {
         std::lock_guard lock(s.lock);

@@ -1,6 +1,8 @@
 #include "options.h"
 #include "efmi/rules.h"
 #include "syntax.h"
+#include "vulkan/slot.h"
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <fstream>
@@ -8,6 +10,23 @@
 #include <windows.h>
 
 namespace ef {
+namespace {
+// Canonical names only. The options, script claims and the control pipe
+// compare names, so aliases for a physical key would defeat arbitration.
+bool shortcut_key(std::string_view name,bool reload,bool hunting) {
+    if (hunting && name.starts_with("ctrl ")) name.remove_prefix(5);
+    if (name.size()==1) return (name[0]>='a' && name[0]<='z') || (name[0]>='0' && name[0]<='9');
+    if (name.starts_with("f") && name[1]!='0') {
+        const int f=vk::slot_of(name,"f");
+        return f>=1 && f<=24 && (reload || f!=10);
+    }
+    if (name.size()==7 && name.starts_with("numpad") && name.back()>='0' && name.back()<='9') return true;
+    constexpr std::string_view other[]={"left","right","up","down","home","end","insert","delete","prior","next",
+                                        "add","subtract","multiply","divide","decimal","numpad_enter"};
+    return std::find(std::begin(other),std::end(other),name)!=std::end(other);
+}
+}
+
 NativeOptions read_options(const std::filesystem::path &base,const NativeOptions &previous) {
     const auto file=base/"efmr-options.ini";
     std::error_code ec;
@@ -38,22 +57,13 @@ NativeOptions read_options(const std::filesystem::path &base,const NativeOptions
         if (!section || eq==line.npos) return invalid();
         const auto key=script::trim(line.substr(0,eq)),value=script::trim(line.substr(eq+1));
         if (!seen.insert(key).second) return invalid();
-        if (key=="hud_key") {
-            if (value=="off") continue;
-            if (value!="f6" && value!="f7" && value!="f8" && value!="f9") return invalid();
-            selected.hudKey=value;
-            continue;
-        }
-        if (key=="mods_key") {
-            if (value=="off") selected.modsKey.clear();
-            else if (value=="f6" || value=="f7" || value=="f8" || value=="f9" || value=="f11") selected.modsKey=value;
+        auto *binding=key=="reload_key"?&selected.reloadKey:key=="capture_key"?&selected.captureKey:
+                      key=="skip_key"?&selected.skipKey:key=="hud_key"?&selected.hudKey:
+                      key=="mods_key"?&selected.modsKey:key=="outline_key"?&selected.outlineKey:nullptr;
+        if (binding) {
+            if (value=="off" && key!="reload_key") binding->clear();
+            else if (shortcut_key(value,key=="reload_key",key=="capture_key" || key=="skip_key")) *binding=value;
             else return invalid();
-            continue;
-        }
-        if (key=="outline_key") {
-            if (value=="off") continue;
-            if (value!="f6" && value!="f7" && value!="f8" && value!="f9") return invalid();
-            selected.outlineKey=value;
             continue;
         }
         if (key=="outline_color") {

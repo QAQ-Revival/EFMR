@@ -2,6 +2,7 @@
 #include "game/camera_settings.h"
 #include "game/squad_shortcut.h"
 #include "menu/controller.h"
+#include "script/key_latch.h"
 #include "script/mods_shortcut.h"
 #include <cmath>
 #include <fstream>
@@ -311,12 +312,35 @@ panel=*,0,0,10,10,none
     CHECK(has(R"("id":"framework:hud_key","key":"f6","disabledBy":{"key":0})"));
     CHECK(has(R"("id":"framework:mods_key","key":"f7","disabledBy":{"menu":0,"binding":0})"));
     CHECK(has(R"("id":"framework:outline_key","key":"f9","disabledBy":null)"));
+    CHECK(has(R"("hunting":false)") && has(R"("id":"framework:reload","key":"f10","disabledBy":null)"));
+    CHECK(has(R"("id":"framework:capture","key":"ctrl f8","disabledBy":null)"));
+    CHECK(has(R"("id":"framework:skip","key":"ctrl f9","disabledBy":null)"));
     CHECK(has(R"("id":"camera:toggle","key":"f9","disabledBy":{"row":"framework:outline_key"})"));
     CHECK(has(R"("id":"camera:hold","key":"f8","disabledBy":{"menu":0,"binding":1})"));
     CHECK(!has("private\\") && !has("$private") && !has("skip.ini") && !has("unused.ini") && !has("keyreplaced"));
     CHECK(!has("controls") && !has("variables") && !has("writes") && !has("Users"));
     CHECK(hotkeys_reply("h",7,true,h).find(R"("page":2,"enabled":false)")!=std::string::npos);
     CHECK(!vm.stats().keyActivations && !vm.stats().errors);
+    std::ofstream(root/"efmr-options.ini")<<"[native]\nreload_key=f6\nhud_key=f6\ncapture_key=f8\nskip_key=f11\n";
+    vm.load(mods);
+    FrameworkKeys keys;
+    auto snapshot=[&] {
+        keys.configure(vm,true,log);
+        modsKey.configure(vm,log);
+        vm.hotkeys(h,{false,modsKey.enabled(),false,cam,true,keys.capture.code!=0,keys.skip.code!=0});
+        return hotkeys_reply("h",8,false,h);
+    };
+    const auto changed=snapshot();
+    CHECK(changed.find(R"("hunting":true)")!=changed.npos);
+    CHECK(changed.find(R"("id":"framework:reload","key":"f6","disabledBy":null)")!=changed.npos);
+    CHECK(changed.find(R"("id":"framework:hud_key","key":"f6","disabledBy":{"row":"framework:reload"})")!=changed.npos);
+    CHECK(changed.find(R"("id":"framework:capture","key":"f8","disabledBy":{"menu":0,"binding":1})")!=changed.npos);
+    CHECK(changed.find(R"("id":"framework:skip","key":"f11","disabledBy":{"row":"framework:mods_key"})")!=changed.npos);
+    std::ofstream(root/"efmr-options.ini")<<"[native]\ncapture_key=ctrl k\nskip_key=ctrl k\n";
+    vm.load(mods);
+    const auto same=snapshot();
+    CHECK(same.find(R"("id":"framework:skip","key":"ctrl k","disabledBy":{"row":"framework:capture"})")!=same.npos);
+    CHECK(keys.capture.code=='K' && !keys.skip.code);
     return 0;
 }
 
@@ -480,7 +504,7 @@ set=$flag,1
     Hotkeys h;
     camera::Settings camera;
     vm.hotkeys(h,{false,shortcut.enabled(),false,camera});
-    CHECK(h.shortcuts.size()==3 && h.shortcuts[1].index==0 && !h.shortcuts[1].binding);
+    CHECK(h.shortcuts.size()==6 && h.shortcuts[1].index==0 && !h.shortcuts[1].binding);
     std::ofstream(root/"efmr-options.ini")<<"[native]\nmods_key=f8\nmenu_only=on\n";
     vm.load(mods);
     shortcut.configure(vm,log);

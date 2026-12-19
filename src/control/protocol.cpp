@@ -327,7 +327,8 @@ std::string hotkeys_reply(std::string_view id,uint32_t generation,bool hidden,co
     auto w=head(id,true);
     const auto &cam=s.camera;
     w.field("generation",generation).field("hidden",hidden).field("menuOnly",s.menuOnly).field("menu",s.menu)
-     .field("outline",s.outline).key("camera").open('{').field("present",cam.present).field("enabled",cam.enabled)
+     .field("outline",s.outline).field("hunting",s.hunting)
+     .key("camera").open('{').field("present",cam.present).field("enabled",cam.enabled)
      .field("padToggle",cam.padToggle).field("dof",cam.dof).field("path",cam.path).close('}').key("files").open('[');
     for (auto path:s.files) {
         w.text(path);

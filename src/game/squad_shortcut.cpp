@@ -9,8 +9,7 @@ void Shortcut::configure(const Scripts &scripts,std::ostream &log) {
     const auto &options=scripts.options();
     key=options.outline?options.outlineKey:"";
     if (!enabled()) return;
-    // A single-key script binding, the HUD and the mods shortcut take precedence.
-    if (scripts.uses_single_key(key) || options.hudKey==key || options.modsKey==key) {
+    if (options.reloadKey==key || scripts.uses_single_key(key) || options.hudKey==key || options.modsKey==key) {
         log<<"Outline shortcut conflict key="<<key<<'\n';
         key.clear();
     } else log<<"Outline shortcut toggle key="<<key<<'\n';
