@@ -12,8 +12,9 @@ std::string_view trim(std::string_view s) {
     return start==s.npos?std::string_view{}:s.substr(start,s.find_last_not_of(" \t\r")-start+1);
 }
 constexpr std::string_view names[KeyCount]={"forward","back","left","right","up","down","roll_left","roll_right",
-    "fast","reset","hold","toggle"};
-constexpr const char *defaults[KeyCount]={"w","s","a","d","space","control","q","e","shift","home","f6",""};
+    "fast","reset","hold","toggle","focus_closer","focus_farther","blur_less","blur_more"};
+constexpr const char *defaults[KeyCount]={"w","s","a","d","space","control","q","e","shift","home","f6","",
+    "prior","next","subtract","add"};
 
 struct Range {std::string_view name;float low,high;float Speeds::*field;};
 constexpr Range ranges[]={
@@ -34,10 +35,19 @@ bool flag(std::string_view value,bool &out) {
     out=value=="on";
     return true;
 }
+// A blur amount, 0 included.
+bool blur(std::string_view value,float &out) {
+    if (value!="0") return number(value,0,maxBlur,out);
+    out=0;
+    return true;
+}
 }
 
 Settings::Settings() {
-    for (unsigned k=0;k<KeyCount;++k) keys[k]=virtual_key(defaults[k]);
+    for (unsigned k=0;k<KeyCount;++k) {
+        keys[k]=virtual_key(defaults[k]);
+        names[k]=defaults[k];
+    }
     hold=defaults[Hold];
 }
 
@@ -51,9 +61,12 @@ Settings parse_settings(std::string_view text) {
     Settings s;
     s.present=true;
     bool section=false;
-    // One bit per key, then enabled, pad_toggle, the speeds, follow and fov.
+    // One bit per key, then enabled, pad_toggle, the speeds, follow, fov and
+    // the depth of field.
     constexpr unsigned enabledBit=1u<<KeyCount,padBit=enabledBit<<1,speedBit=padBit<<1;
-    constexpr unsigned followBit=speedBit<<std::size(ranges),fovBit=followBit<<1;
+    constexpr unsigned followBit=speedBit<<std::size(ranges),fovBit=followBit<<1,dofBit=fovBit<<1;
+    constexpr unsigned focusBit=dofBit<<1,nearBit=focusBit<<1,farBit=nearBit<<1,bandBit=farBit<<1;
+    static_assert(bandBit);
     unsigned seen{};
     while (!text.empty()) {
         const auto end=text.find('\n');
@@ -74,6 +87,15 @@ Settings parse_settings(std::string_view text) {
             if (value=="off") s.fov=0;
             else ok=number(value,minGlobalFov,maxFov,s.fov);
         }
+        else if (key=="dof") {bit=dofBit;ok=flag(value,s.dof);}
+        else if (key=="dof_focus") {
+            bit=focusBit;
+            if (value=="auto") s.dofFocus=0;
+            else ok=number(value,0,maxFocus,s.dofFocus) && s.dofFocus>=minFocus;
+        }
+        else if (key=="dof_near") {bit=nearBit;ok=blur(value,s.dofNear);}
+        else if (key=="dof_far") {bit=farBit;ok=blur(value,s.dofFar);}
+        else if (key=="dof_band") {bit=bandBit;ok=number(value,0,1,s.dofBand);}
         else if (const auto r=std::find_if(std::begin(ranges),std::end(ranges),[&](const Range &x) {return x.name==key;});
                  r!=std::end(ranges)) {
             bit=speedBit<<(r-ranges);
@@ -90,13 +112,20 @@ Settings parse_settings(std::string_view text) {
                 s.keys[k]=code;
             }
             const auto name=value.starts_with("vk_")?value.substr(3):value;
-            if (k==Toggle) s.toggle=s.keys[k]?name:"";
-            if (k==Hold) s.hold=s.keys[k]?name:"";
+            s.names[k]=s.keys[k]?name:"";
+            if (k==Toggle) s.toggle=s.names[k];
+            if (k==Hold) s.hold=s.names[k];
         }
         if (!ok || (seen&bit)) return invalid;
         seen|=bit;
     }
     if (!section) return invalid;
+    // Without the depth of field its keys stay free for other actions.
+    if (!s.dof)
+        for (const auto k:dofKeys) {
+            s.keys[k]=0;
+            s.names[k].clear();
+        }
     for (unsigned a=0;a<KeyCount;++a)
         for (unsigned b=a+1;b<KeyCount;++b) if (s.keys[a] && s.keys[a]==s.keys[b]) return invalid;
     return s;

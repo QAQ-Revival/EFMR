@@ -189,6 +189,61 @@ int follow() {
     return 0;
 }
 
+int focus() {
+    if (!approx(distance({1,2,3},{4,6,3}),5)) return 100;
+    // Automatic: the main character's distance, kept while there is none,
+    // and never closer than the minimum.
+    Focus f;
+    f.start(0);
+    if (!approx(f.step(0,0,0.016f,5),5) || !approx(f.step(0,0,0.016f,0),5) || f.step(0,0,0.016f,0.01f)!=minFocus) return 101;
+    // A focus key continues from the automatic distance and then holds it.
+    f.step(0,0,0,8);
+    if (!approx(f.step(1,0,0.1f,8),8*std::pow(dofRate,0.1f)) || !approx(f.step(0,0,0.016f,2),8*std::pow(dofRate,0.1f))) return 102;
+    // One frame never covers more than 0.1 s; the distance stays within its range.
+    if (!approx(f.step(-1,0,1,2),8)) return 103;
+    for (int i=0;i<200;++i) f.step(-1,0,0.1f,0);
+    if (f.step(0,0,0,0)!=minFocus) return 104;
+    // A fixed distance ignores the character.
+    f.start(3);
+    if (f.step(0,0,0.016f,20)!=3 || f.scale!=1) return 105;
+    // The blur keys scale the configured amounts, within their range.
+    f.step(0,1,0.1f,0);
+    if (!approx(f.blur(4),4*std::pow(dofRate,0.1f)) || f.blur(0)!=0) return 106;
+    for (int i=0;i<400;++i) f.step(0,1,0.1f,0);
+    if (f.scale!=maxBlurScale || f.blur(4)!=maxBlur) return 107;
+    for (int i=0;i<800;++i) f.step(0,-1,0.1f,0);
+    if (f.scale!=minBlurScale || !approx(f.blur(4),0.25f)) return 108;
+    // Starting again restores the configured values.
+    f.start(0);
+    if (f.manual!=0 || f.scale!=1) return 109;
+    return 0;
+}
+
+int dof_settings() {
+    const Settings d;
+    if (d.dof || d.dofFocus!=0 || d.dofNear!=0 || d.dofFar!=4 || d.dofBand!=0.25f) return 110;
+    // Off, the depth of field keys are free.
+    auto s=parse_settings("[camera]\nup=prior\ndown=next\n");
+    if (!s.valid || s.keys[FocusCloser] || s.keys[BlurMore] || !s.names[FocusFarther].empty() || s.keys[Up]!=VK_PRIOR) return 111;
+    s=parse_settings("[camera]\ndof=on\n");
+    if (!s.valid || !s.dof || s.keys[FocusCloser]!=VK_PRIOR || s.keys[FocusFarther]!=VK_NEXT || s.keys[BlurLess]!=VK_SUBTRACT ||
+        s.keys[BlurMore]!=VK_ADD || s.names[FocusCloser]!="prior" || s.names[BlurMore]!="add") return 112;
+    s=parse_settings("[camera]\ndof=on\ndof_focus=2.5\ndof_near=0\ndof_far=10\ndof_band=1\nfocus_closer=vk_numpad1\nblur_more=off\n"
+                     "up=prior\n");
+    if (!s.valid || s.dofFocus!=2.5f || s.dofNear!=0 || s.dofFar!=10 || s.dofBand!=1 || s.keys[FocusCloser]!=VK_NUMPAD1 ||
+        s.names[FocusCloser]!="numpad1" || s.keys[BlurMore] || !s.names[BlurMore].empty()) return 113;
+    s=parse_settings("[camera]\ndof=on\ndof_focus=auto\ndof_near=1.5\n");
+    if (!s.valid || s.dofFocus!=0 || s.dofNear!=1.5f) return 114;
+    for (const char *bad:{"[camera]\ndof=yes\n","[camera]\ndof=on\ndof=off\n","[camera]\ndof_focus=0\n","[camera]\ndof_focus=0.05\n",
+                          "[camera]\ndof_focus=1001\n","[camera]\ndof_focus=near\n","[camera]\ndof_near=-1\n",
+                          "[camera]\ndof_far=10.5\n","[camera]\ndof_far=4\ndof_far=5\n","[camera]\ndof_band=0\n",
+                          "[camera]\ndof_band=1.5\n","[camera]\nfocus_closer=f10\n",
+                          // A default depth of field key taken by another action.
+                          "[camera]\ndof=on\nup=prior\n","[camera]\ndof=on\nblur_less=add\n"})
+        if (parse_settings(bad).valid) return 115;
+    return 0;
+}
+
 int settings() {
     const Settings d;
     if (d.present || !d.enabled || !d.padToggle || d.keys[Toggle] || d.keys[Forward]!='W' || d.keys[Left]!='A' ||
@@ -242,5 +297,7 @@ int main() {
     if (const int r=overlay()) return r;
     if (const int r=lens()) return r;
     if (const int r=follow()) return r;
+    if (const int r=focus()) return r;
+    if (const int r=dof_settings()) return r;
     return settings();
 }

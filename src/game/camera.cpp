@@ -4,6 +4,8 @@
 #include "script/scripts.h"
 #include <MinHook.h>
 #include <windows.h>
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstring>
 #include <mutex>
@@ -60,6 +62,20 @@ using GetInt=int32_t (*)(const void *);
 using SetDither=void (*)(Object,float,int32_t,const void *);
 // ScriptableRenderContext is one pointer, passed by value in a register.
 using Render=void (*)(Object,uint64_t,Object,const void *);
+using CalcDof=Object (*)(float,float,float,float,const void *);
+using TryCamera=Object (*)(Object,int32_t,const void *);
+
+// HGDepthOfFieldFocusMode.ManualRanges.
+constexpr int32_t manualRanges=1;
+// Fields of HGDepthOfFieldData that HGDepthOfField also has, in this order.
+constexpr const char *dofRangeNames[]={"nearFocusStart","nearFocusEnd","nearRadius","farFocusStart","farFocusEnd","farRadius"};
+// What the free camera writes into the game's HGDepthOfField.
+struct DofFields {
+    bool enable{};
+    int32_t mode{};
+    std::array<float,std::size(dofRangeNames)> ranges{};
+    bool operator==(const DofFields &) const=default;
+};
 
 struct Cam {
     uid::UnityApi api;
@@ -79,6 +95,7 @@ struct Cam {
         Object getNear{},setNear{},getPhysical{},setPhysical{},frameCount{},render{};
         Object instance{},loading{},loadingCg{},fmv{},timeline{},before{},after{};
         Object mainChar{},entityPos{},setDither{};
+        Object dofCalc{},dofActive{},dofManual{},hgCamera{},dofGate{};
     } m;
     GetObject transform{},mainCamera{};
     GetPose getPose{};
@@ -113,6 +130,18 @@ struct Cam {
     GetStatic mainChar{};
     GetVec entityPos{};
     SetDither setDither{};
+    // HGDepthOfField.CalcDataByDistance, set only with every field below.
+    // IsActive, get_manualEnable, HGCamera.TryGet and get_enableDepthOfField
+    // are read for the report.
+    CalcDof dofCalc{};
+    GetBool dofActive{},dofManual{},dofGate{};
+    TryCamera hgCamera{};
+    // CinemachineBrain.m_OutputDOF, the written fields of HGDepthOfField
+    // (enable, focusMode, then the ranges) and the ranges of
+    // HGDepthOfFieldData.
+    size_t outputDof=SIZE_MAX;
+    std::array<size_t,2+std::size(dofRangeNames)> dofFields;
+    std::array<size_t,std::size(dofRangeNames)> dofData;
     // Originals, each stored before its hook is enabled.
     Tick tick{};
     Push push{};
@@ -146,6 +175,16 @@ struct Cam {
     Override<float> clip;
     Override<bool> physical;
     Follow follow;
+    // Depth of field: focus and blur keys, the distance for this frame, the
+    // inputs and ranges of the last calculation, and the component written.
+    Focus focus;
+    float focusNow{};
+    std::array<float,4> dofInput{};
+    std::array<float,std::size(dofRangeNames)> dofRanges{};
+    bool dofComputed{};
+    Override<DofFields> dof;
+    Weak dofComp{};
+    Object dofSeen{};
     Weak camera{},blockedBy{};
     Object cameraSeen{},blockedSeen{};
     // The camera dither evaluator whose fades were cleared this session.
@@ -161,6 +200,13 @@ struct Cam {
     std::atomic<int> yielded{};
     std::atomic<uint64_t> overlays{},failures{},mouse{},wheel{},zooms{},reblocks{},clears{},yields{};
     std::atomic<uint64_t> untickedFrames{},fovPushes{};
+    // Depth of field frames, frames that found the game's values in place of
+    // the last written ones, and readings after the latest write: 1, 0, or
+    // -1 when not read.
+    std::atomic<uint64_t> dofFrames{},dofRewrites{};
+    std::atomic<int> dofIsActive{-1},dofIsManual{-1},dofQuality{-1};
+    // Focus distance, then the written ranges.
+    std::array<std::atomic<float>,1+std::size(dofRangeNames)> dofShown{};
     // Calls of each hook.
     struct {
         il2cpp::Probe tick{"CameraManager.TailLateTick"},push{"CinemachineBrain.PushStateToUnityCamera"};
@@ -176,6 +222,8 @@ struct Cam {
         bool on{},held{},blocked{};
         int yielded{};
         uint64_t failures{},mouse{},wheel{},zooms{},reblocks{},clears{},yields{};
+        uint64_t dofRewrites{};
+        int dofIsActive{},dofIsManual{},dofQuality{};
         bool operator==(const Snapshot &) const=default;
     } reported;
     unsigned attempts{};
@@ -404,6 +452,73 @@ void follow(Cam &s) {
     s.free.position=s.free.position+s.follow.step(character,at);
 }
 
+// Distance from the free camera to the main character, 0 without one.
+float character_distance(const Cam &s) {
+    if (!s.mainChar || !s.entityPos) return 0;
+    const auto character=s.mainChar(s.m.mainChar);
+    return character?distance(s.free.position,s.entityPos(character,s.m.entityPos)):0;
+}
+
+DofFields read_dof(const Cam &s,Object component) {
+    const auto at=static_cast<const char *>(component);
+    DofFields f;
+    std::memcpy(&f.enable,at+s.dofFields[0],sizeof(f.enable));
+    std::memcpy(&f.mode,at+s.dofFields[1],sizeof(f.mode));
+    for (size_t i=0;i<f.ranges.size();++i) std::memcpy(&f.ranges[i],at+s.dofFields[2+i],sizeof(float));
+    return f;
+}
+void write_dof(const Cam &s,Object component,const DofFields &f) {
+    const auto at=static_cast<char *>(component);
+    std::memcpy(at+s.dofFields[0],&f.enable,sizeof(f.enable));
+    std::memcpy(at+s.dofFields[1],&f.mode,sizeof(f.mode));
+    for (size_t i=0;i<f.ranges.size();++i) std::memcpy(at+s.dofFields[2+i],&f.ranges[i],sizeof(float));
+}
+// Hands the game's depth of field back once, where it still holds what was
+// written, as the pose.
+void dof_release(Cam &s) {
+    if (!s.dof.valid) return;
+    const auto component=s.dofComp?s.api.gchandle_get_target(s.dofComp):nullptr;
+    DofFields target;
+    if (alive(s,component) && s.dof.restore(read_dof(s,component),target)) write_dof(s,component,target);
+    s.dof.valid=false;
+}
+// After the brain's push: the brain's HGDepthOfField takes manual ranges
+// around the focus distance.
+void depth_of_field(Cam &s,Object brain,Object camera) {
+    Object component{};
+    std::memcpy(&component,static_cast<char *>(brain)+s.outputDof,sizeof(component));
+    if (!alive(s,component)) return;
+    if (component!=s.dofSeen) {
+        dof_release(s);
+        if (s.dofComp) s.api.gchandle_free(s.dofComp);
+        s.dofComp=s.api.gchandle_new_weakref(component,false);
+        s.dofSeen=component;
+    }
+    const std::array<float,4> input{s.focusNow,s.focus.blur(s.active.dofNear),s.focus.blur(s.active.dofFar),s.active.dofBand};
+    if (!s.dofComputed || input!=s.dofInput) {
+        const auto data=s.dofCalc(input[0],input[1],input[2],input[3],s.m.dofCalc);
+        if (!data) return;
+        for (size_t i=0;i<s.dofRanges.size();++i)
+            std::memcpy(&s.dofRanges[i],static_cast<char *>(data)+s.dofData[i],sizeof(float));
+        s.dofInput=input;
+        s.dofComputed=true;
+    }
+    const DofFields want{true,manualRanges,s.dofRanges};
+    const auto current=read_dof(s,component);
+    if (s.dof.valid && current!=s.dof.written) s.dofRewrites.fetch_add(1,std::memory_order_relaxed);
+    s.dof.game(current);
+    if (s.dof.want(current,want)) write_dof(s,component,want);
+    s.dofFrames.fetch_add(1,std::memory_order_relaxed);
+    if (s.dofActive) s.dofIsActive.store(s.dofActive(component,s.m.dofActive),std::memory_order_relaxed);
+    if (s.dofManual) s.dofIsManual.store(s.dofManual(component,s.m.dofManual),std::memory_order_relaxed);
+    if (s.hgCamera && s.dofGate) {
+        const auto hg=s.hgCamera(camera,0,s.m.hgCamera);
+        s.dofQuality.store(hg?s.dofGate(hg,s.m.dofGate):-1,std::memory_order_relaxed);
+    }
+    s.dofShown[0].store(s.focusNow,std::memory_order_relaxed);
+    for (size_t i=0;i<s.dofRanges.size();++i) s.dofShown[1+i].store(s.dofRanges[i],std::memory_order_relaxed);
+}
+
 float elapsed(Cam &s) {
     LARGE_INTEGER now{};
     QueryPerformanceCounter(&now);
@@ -418,6 +533,7 @@ void frame(Cam &s,Object manager) {
         std::lock_guard lock(s.guard);
         s.active=s.published;
         s.applied=revision;
+        s.focus.start(s.active.dofFocus);
     }
     const bool wanted=s.wanted.load(std::memory_order_relaxed);
     const bool fov=s.active.global_fov()>0;
@@ -472,6 +588,7 @@ void frame(Cam &s,Object manager) {
         Pose current;
         if (transform) read(s,camera,transform,current);
         s.free.start(current);
+        s.focus.start(s.active.dofFocus);
         forget(s);
     }
     const bool reset=((pressed&1u<<Reset) || (pad.r3 && !pad.l3));
@@ -501,6 +618,15 @@ void frame(Cam &s,Object manager) {
             s.failures.fetch_add(1,std::memory_order_relaxed);
         }
     } else s.follow.reset();
+    // The push hook writes the depth of field at this focus distance.
+    if (s.mode.on && s.active.dof && s.dofCalc) {
+        float target{};
+        try {target=character_distance(s);} catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
+        auto axis=[&](Key plus,Key minus) {
+            return driving?float(bool(pressed&1u<<plus))-float(bool(pressed&1u<<minus)):0.f;
+        };
+        s.focusNow=s.focus.step(axis(FocusFarther,FocusCloser),axis(BlurMore,BlurLess),dt,target);
+    } else dof_release(s);
     if (s.mode.on && camera) overlay(s,camera);
     s.on.store(s.mode.on,std::memory_order_relaxed);
     s.held.store(s.mode.held,std::memory_order_relaxed);
@@ -543,7 +669,10 @@ void push_state(Object self,void *state,const void *method) {
     s.push(self,state,method);
     if (!camera || !s.mode.on) return;
     s.busy=true;
-    try {overlay(s,camera);} catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
+    try {
+        overlay(s,camera);
+        if (s.active.dof && s.dofCalc) depth_of_field(s,self,camera);
+    } catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
     s.busy=false;
 }
 // Unity renders each frame, also while Time.timeScale is 0 and the game's
@@ -730,6 +859,32 @@ bool discover(Cam &s,Object domain) {
         m.push=nullptr;
         add(s.note,brain?"no brain hook ("+signatures(api,brain,"PushStateToUnityCamera")+")":"no CinemachineBrain");
     }
+    // Depth of field, written after the brain's push.
+    const auto dof=type("HG.Rendering.Runtime","HGDepthOfField");
+    const auto dofData=type("HG.Rendering.Runtime","HGDepthOfFieldData");
+    const auto hgCamera=type("HG.Rendering.Runtime","HGCamera");
+    auto offset=[&](Object klass,const char *name) {
+        const auto field=klass?s.fields.class_get_field_from_name(klass,name):nullptr;
+        return field?s.fields.field_get_offset(field):SIZE_MAX;
+    };
+    s.outputDof=offset(brain,"m_OutputDOF");
+    s.dofFields[0]=offset(dof,"enable");
+    s.dofFields[1]=offset(dof,"focusMode");
+    for (size_t i=0;i<std::size(dofRangeNames);++i) {
+        s.dofFields[2+i]=offset(dof,dofRangeNames[i]);
+        s.dofData[i]=offset(dofData,dofRangeNames[i]);
+    }
+    m.dofCalc=get(dof,"CalcDataByDistance",Class,{{Float},{Float},{Float},{Float}},true);
+    if (!m.push || !m.dofCalc || s.outputDof==SIZE_MAX || std::ranges::count(s.dofFields,SIZE_MAX) ||
+        std::ranges::count(s.dofData,SIZE_MAX)) {
+        m.dofCalc=nullptr;
+        add(s.note,"no depth of field");
+    } else {
+        want(m.dofActive,dof,"HGDepthOfField","IsActive",Boolean,{});
+        want(m.dofManual,dof,"HGDepthOfField","get_manualEnable",Boolean,{});
+        want(m.hgCamera,hgCamera,"HGCamera","TryGet",Class,{{Class},integer},true);
+        want(m.dofGate,hgCamera,"HGCamera","get_enableDepthOfField",Boolean,{});
+    }
     want(m.getNear,camera,"Camera","get_nearClipPlane",Float,{});
     want(m.setNear,camera,"Camera","set_nearClipPlane",Void,{{Float}});
     if (!m.getNear || !m.setNear) m.getNear=m.setNear=nullptr;
@@ -824,6 +979,11 @@ bool link(Cam &s,HMODULE game) {
     bind(m.mainChar,s.mainChar,"GetMainCharacter",false);
     bind(m.entityPos,s.entityPos,"get_position",false);
     bind(m.setDither,s.setDither,"SetEntityDither",false);
+    bind(m.dofCalc,s.dofCalc,"CalcDataByDistance",false);
+    bind(m.dofActive,s.dofActive,"IsActive",false);
+    bind(m.dofManual,s.dofManual,"get_manualEnable",false);
+    bind(m.hgCamera,s.hgCamera,"TryGet",false);
+    bind(m.dofGate,s.dofGate,"get_enableDepthOfField",false);
     return s.missing.empty();
 }
 
@@ -907,6 +1067,8 @@ void configure(const std::filesystem::path &base,const Scripts &scripts,std::ost
     if (next.present) {
         claim(next,Toggle,next.toggle,scripts,log,"toggle");
         claim(next,Hold,next.hold,scripts,log,"hold");
+        constexpr const char *dofLabels[]={"focus_closer","focus_farther","blur_less","blur_more"};
+        for (size_t i=0;i<std::size(dofKeys);++i) claim(next,dofKeys[i],next.names[dofKeys[i]],scripts,log,dofLabels[i]);
     }
     {
         std::lock_guard lock(s.guard);
@@ -967,7 +1129,8 @@ void report(std::ostream &log) {
     il2cpp::report_quiet(log,"Free camera",p.push,p.tick.count()+p.evaluate.count(),
                          "calls of CameraManager.TailLateTick and CameraMono.EvaluateAllTouchedEntities");
     const Cam::Snapshot now{s.state.load(),s.hooks.load(),s.on.load(),s.held.load(),s.blockActive.load(),s.yielded.load(),
-        s.failures.load(),s.mouse.load(),s.wheel.load(),s.zooms.load(),s.reblocks.load(),s.clears.load(),s.yields.load()};
+        s.failures.load(),s.mouse.load(),s.wheel.load(),s.zooms.load(),s.reblocks.load(),s.clears.load(),s.yields.load(),
+        s.dofRewrites.load(),s.dofIsActive.load(),s.dofIsManual.load(),s.dofQuality.load()};
     if (now==s.reported) return;
     s.reported=now;
     log<<"Free camera "<<labels[unsigned(now.state)]<<(s.wanted.load()?"":" (switched off)")<<" hooks="<<now.hooks
@@ -975,6 +1138,13 @@ void report(std::ostream &log) {
        <<" mouseFrames="<<now.mouse<<" wheelFrames="<<now.wheel<<" zooms="<<now.zooms<<" fadeClears="<<now.clears
        <<" yields="<<now.yields<<" lastYield="<<scenes[now.yielded]<<" untickedFrames="<<s.untickedFrames.load()
        <<" fovPushes="<<s.fovPushes.load()<<" overlays="<<s.overlays.load()<<" failures="<<now.failures;
+    if (s.chosen.dof) {
+        auto reading=[](int v) {return v<0?"unread":v?"1":"0";};
+        auto shown=[&](size_t i) {return s.dofShown[i].load(std::memory_order_relaxed);};
+        log<<" dofFrames="<<s.dofFrames.load()<<" dofRewrites="<<now.dofRewrites<<" dofActive="<<reading(now.dofIsActive)
+           <<" dofManual="<<reading(now.dofIsManual)<<" dofQuality="<<reading(now.dofQuality)<<" dofFocus="<<shown(0)
+           <<" dofNear="<<shown(1)<<".."<<shown(2)<<'@'<<shown(3)<<" dofFar="<<shown(4)<<".."<<shown(5)<<'@'<<shown(6);
+    }
     // Written by the connecting thread before it publishes the state.
     if (now.state==State::Unavailable && !s.missing.empty()) log<<" missing="<<s.missing;
     if ((now.state==State::Ready || now.state==State::Unavailable) && !s.note.empty()) log<<" ("<<s.note<<')';

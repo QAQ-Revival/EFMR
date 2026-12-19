@@ -231,6 +231,38 @@ template<class T> struct Override {
     }
 };
 
+inline float distance(Vec3 a,Vec3 b) {const auto d=a-b;return std::sqrt(dot(d,d));}
+
+// Depth of field of the free camera: focus distance in metres, blur in the
+// game's units (HGDepthOfField allows radii up to 10).
+inline constexpr float minFocus=0.1f,maxFocus=1000,maxBlur=10;
+// Range of the blur keys' factor on the configured blur.
+inline constexpr float minBlurScale=1.f/16,maxBlurScale=16;
+// A held focus or blur key doubles or halves its value each second.
+inline constexpr float dofRate=2;
+
+// Main thread only in the runtime.
+struct Focus {
+    // Metres; 0 follows the main character.
+    float manual{};
+    float scale=1;
+    // The distance used last, kept while no character is found.
+    float last=10;
+    void start(float configured) {manual=configured;scale=1;}
+    // focus: +1 farther, -1 closer. blur: +1 more, -1 less. target: the
+    // distance to the main character, 0 without one. dt is capped at 0.1 s.
+    // A focus key in automatic mode continues from the current distance.
+    float step(float focus,float blur,float dt,float target) {
+        const float t=std::clamp(dt,0.f,0.1f);
+        if (!manual && target>0) last=std::clamp(target,minFocus,maxFocus);
+        if (focus) manual=std::clamp((manual?manual:last)*std::pow(dofRate,focus*t),minFocus,maxFocus);
+        scale=std::clamp(scale*std::pow(dofRate,blur*t),minBlurScale,maxBlurScale);
+        if (manual) last=manual;
+        return last;
+    }
+    float blur(float configured) const {return std::clamp(configured*scale,0.f,maxBlur);}
+};
+
 // The target's movement since the previous frame. Nothing on the first frame
 // or when the target changes, so a new target does not move the camera.
 struct Follow {

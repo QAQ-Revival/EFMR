@@ -2,7 +2,7 @@
 
 Version 0.1.0.225 added a free camera. From version 0.1.0.228 it uses the game's ordinary controls. Version 0.1.0.231 keeps nearby characters visible. Version 1.1.0.235 reads the mouse from Unity. When the free camera is on, the keyboard, mouse, wheel and gamepad fly the game's own main camera instead of moving the character. The game then culls and renders from the new view, and computes the previous-frame matrices and DLSS motion vectors itself.
 
-From version 1.1.0.241 the free camera gives way to loading screens, cutscenes and videos, lowers the near plane for close views, keeps moving while the game is paused, and can follow the main character. The same file can also set the field of view of the game camera.
+From version 1.1.0.241 the free camera gives way to loading screens, cutscenes and videos, lowers the near plane for close views, keeps moving while the game is paused, and can follow the main character. The same file can also set the field of view of the game camera. From version 1.1.0.254 the free camera can blur the scene in front of and behind a focus distance, see [Depth of field](#depth-of-field).
 
 The runtime reads the optional `efmr-camera.ini` file beside the runtime DLL at startup and on F10. Leave the file absent to keep the feature off. The runtime then neither connects to the game code nor installs hooks. Use UTF-8 and at most 4096 bytes, including any BOM. An invalid file retains the previous selection.
 
@@ -86,6 +86,35 @@ While the free camera is on, the near plane is at most 0.04 metres, so a close v
 
 A frame never advances by more than 0.1 seconds.
 
+## Depth of field
+
+Off by default. With `dof=off` or without the key, the runtime neither reads nor writes the game's depth of field, and the four keys below are unbound and free for other actions. These are the defaults once `dof=on`:
+
+```ini
+[camera]
+dof=on
+dof_focus=auto
+dof_near=0
+dof_far=4
+dof_band=0.25
+focus_closer=prior
+focus_farther=next
+blur_less=subtract
+blur_more=add
+```
+
+* `dof_focus`: `auto` focuses on the main character at its current distance from the camera. A number fixes the focus distance in metres, from 0.1 to 1000.
+* `dof_near`, `dof_far`: blur in front of and behind the focus, from 0 (none) to 10, the largest the game allows.
+* `dof_band`: the share of the focus distance that stays sharp, above 0 and up to 1.
+* `focus_closer`, `focus_farther`: while held, halve or double the focus distance each second. In `auto` mode a press fixes the focus at the current distance and moves it from there.
+* `blur_less`, `blur_more`: while held, halve or double both blur amounts each second, from a sixteenth to sixteen times the configured values, at most 10.
+
+The focus and blur keys respond only while the free camera flies, not while it is held. They follow the key rules of the free camera: each takes one key, two actions cannot share a key, and a script, the HUD shortcut or the mods shortcut that uses the key alone takes precedence, which the log reports as, for example, `Free camera focus_closer conflict key=prior`. A key already used by another action, for example `up=prior`, has to be moved first, otherwise the file is invalid. Switching the free camera on, and F10, start again from `dof_focus` and the configured blur.
+
+The depth of field applies only while the free camera is on, held included. It gives way with the free camera to loading screens, cutscenes, videos and the game's photo mode, so these keep the game's own depth of field. Each frame, after Cinemachine has pushed the game's camera state, the runtime asks the game's `HGDepthOfField.CalcDataByDistance` for the near and far ranges at the focus distance and writes them, with `enable` on and the manual focus mode, into the main camera's depth of field component. A new calculation runs only when the focus distance, a blur amount or the band changes. Switching off, `dof=off` with F10, or a new component writes back once the game's values wherever the component still holds the runtime's own; anything the game changed since stays. The free camera has the camera's physical lens off, so the physical focus mode cannot apply.
+
+The depth of field needs the brain hook (`PushStateToUnityCamera`). Without it, or if a field or `CalcDataByDistance` is missing after a game update, the report notes `no depth of field` and the setting has no effect.
+
 ## Report
 
 The runtime log contains a `Free camera` line when the state or a counter changes, at most once per statistics interval.
@@ -101,6 +130,11 @@ The runtime log contains a `Free camera` line when the state or a counter change
 * `fovPushes` counts the frames in which `fov` replaced the game's field of view.
 * `overlays` counts the frames in which the runtime changed the camera.
 * `failures` counts errors from the game code that the runtime caught.
+* With `dof=on` the line goes on with the depth of field:
+  * `dofFrames` counts the frames in which the runtime wrote it.
+  * `dofRewrites` counts the frames in which the component no longer held what the runtime wrote the frame before, so the game or its camera state set it in between. Close to `dofFrames`, the game sets it on every frame and the runtime's write after the push decides; a few now and then come from the game's own depth of field changes.
+  * `dofActive` is the component's own `IsActive()` after the write, `dofManual` its `manualEnable`, and `dofQuality` the main camera's `HGCamera.enableDepthOfField`, which the graphics settings can turn off. Each reads `1`, `0`, or `unread` before the first write or when the method is missing. With `dofActive=0` or `dofQuality=0` the game does not draw the blur whatever the runtime writes.
+  * `dofFocus` is the focus distance in metres. `dofNear` and `dofFar` show the written range as start..end@radius.
 * An `unavailable` line lists the missing game methods. Notes in parentheses list optional inputs that are not available.
 * A note such as `TailLateTick entry shared with Foo` means that another method of the same game class starts at the same code, so the hook also receives its calls.
 

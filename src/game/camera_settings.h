@@ -7,7 +7,10 @@
 
 namespace ef::camera {
 // Keyboard bindings, read with GetAsyncKeyState.
-enum Key : unsigned {Forward,Back,Left,Right,Up,Down,RollLeft,RollRight,Fast,Reset,Hold,Toggle,KeyCount};
+enum Key : unsigned {Forward,Back,Left,Right,Up,Down,RollLeft,RollRight,Fast,Reset,Hold,Toggle,
+    FocusCloser,FocusFarther,BlurLess,BlurMore,KeyCount};
+// The depth of field keys, bound only with dof=on.
+inline constexpr Key dofKeys[]={FocusCloser,FocusFarther,BlurLess,BlurMore};
 
 struct Settings {
     // The file exists. Without it the module stays disconnected.
@@ -19,12 +22,18 @@ struct Settings {
     std::array<int,KeyCount> keys{};
     // As written, for the single-key conflict check with scripts.
     std::string toggle,hold;
+    std::array<std::string,KeyCount> names;
     Speeds speeds;
     // The free camera moves with the main character.
     bool follow{};
     // Vertical field of view of the game camera in degrees, 0 to leave it
     // to the game.
     float fov{};
+    // Depth of field while the free camera is on. Focus in metres, 0 for
+    // the main character; blur amounts and the in-focus band as the game's
+    // HGDepthOfField.CalcDataByDistance takes them.
+    bool dof{};
+    float dofFocus{},dofNear{},dofFar=4,dofBand=0.25f;
     bool valid=true;
     Settings();
     bool free_camera() const {return present && enabled && (keys[Toggle] || padToggle);}
