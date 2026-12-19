@@ -120,8 +120,15 @@ void Scripts::hotkeys(control::Hotkeys &out,const control::RuntimeKeys &runtime)
     shortcut("framework:capture",o.captureKey,runtime.hunting && !runtime.capture);
     shortcut("framework:skip",o.skipKey,runtime.hunting && !runtime.skip);
     const auto &c=runtime.camera;
+    if (c.present) out.camera={true,c.enabled,c.padToggle,c.dof,c.path};
+    namespace pad=camera::pad;
+    auto &bindings=out.camera.pad;
+    bindings.reserve(3+pad::Count);
+    bindings.emplace_back("pad_chord",std::string(pad::names[c.pad.chord[0]])+"+"+std::string(pad::names[c.pad.chord[1]]));
+    bindings.emplace_back("pad_move",pad::sticks[size_t(c.pad.move)]);
+    bindings.emplace_back("pad_turn",pad::sticks[size_t(c.pad.turn)]);
+    for (unsigned i=0;i<pad::Count;++i) bindings.emplace_back(pad::fields[i],pad::names[c.pad.buttons[i]]);
     if (!c.present) return;
-    out.camera={true,c.enabled,c.padToggle,c.dof,c.path};
     for (unsigned i=0;i<camera::KeyCount;++i)
         shortcut("camera:"+std::string(camera::actionNames[i]),c.names[i],!c.keys[i]);
 }

@@ -126,7 +126,10 @@ struct Shortcut {
 };
 struct Hotkeys {
     bool menuOnly{},menu{},outline{},hunting{};
-    struct Camera {bool present{},enabled{},padToggle{},dof{},path{};} camera;
+    struct Camera {
+        bool present{},enabled{},padToggle{},dof{},path{};
+        std::vector<std::pair<std::string_view,std::string>> pad;
+    } camera;
     std::vector<std::string_view> files;
     std::vector<Hotkey> keys;
     std::vector<HotMenu> menus;

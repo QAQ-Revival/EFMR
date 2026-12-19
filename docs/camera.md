@@ -39,7 +39,7 @@ Key names are the same as in script key bindings: `a` to `z`, `0` to `9`, other 
 
 ## Switching
 
-* Press `toggle`, or press both sticks of a gamepad together, to switch the free camera on or off. Set `pad_toggle=off` to disable the gamepad switch.
+* Press `toggle` or the [gamepad chord](#gamepad-bindings) to switch the free camera on or off. The default chord is both stick clicks together. Set `pad_toggle=off` to disable the gamepad switch.
 * The camera starts where the game camera is and stays there until moved. It no longer follows the character.
 * Press `hold` to leave the camera in place and give the controls back to the character. This lets you play from a fixed viewpoint. Press `hold` again to fly the camera again.
 * Switching off returns the view to the game camera. Only what the free camera last set is returned: anything the game camera has changed since stays as the game set it.
@@ -52,7 +52,7 @@ Key names are the same as in script key bindings: `a` to `z`, `0` to `9`, other 
 
 While the free camera flies, the character ignores movement, jumps, skills and attacks, and the game camera ignores turns and zoom. Menus and other interface shortcuts still work.
 
-| | Keyboard and mouse | Gamepad |
+| | Keyboard and mouse | Gamepad defaults |
 |---|---|---|
 | Move forward, back, left, right | `forward`, `back`, `left`, `right` | Left stick |
 | Up, down | `up`, `down` | Right trigger, left trigger |
@@ -66,11 +66,33 @@ Movement follows the camera's own view. Up and down follow the world vertical. T
 
 The runtime reads gamepads through the game, so every gamepad the game supports works. The runtime reads the keyboard keys above directly, whatever the game's key bindings are. Keys only respond while the game window has focus.
 
-The mouse turns the camera while the game hides the cursor. Each frame the runtime reads Unity's `Mouse X` and `Mouse Y` axes, which report the movement of the mouse itself. It never reads or moves the cursor, which the game holds in place while hidden. Moving right turns right and moving up looks up. While the game shows the cursor, for example in a menu, the mouse does not turn the camera. The right stick adds its own turn.
+The mouse turns the camera while the game hides the cursor. Each frame the runtime reads Unity's `Mouse X` and `Mouse Y` axes, which report the movement of the mouse itself. It never reads or moves the cursor, which the game holds in place while hidden. Moving right turns right and moving up looks up. While the game shows the cursor, for example in a menu, the mouse does not turn the camera. The selected turn stick adds its own turn.
 
 The game fades characters, weapons and NPCs that come close to the camera or stand between the camera and its target, and fades the main character when the camera looks steeply up or down. While the free camera is on, including while it is held, the runtime pauses these fades and restores anything already faded. Switching off resumes the game's behaviour.
 
 While the free camera is on, the near plane is at most 0.04 metres, so a close view does not cut into faces, and the camera's physical lens mode is off, so the field of view is the one the free camera sets. Switching off returns both.
+
+## Gamepad bindings
+
+From 1.1.0.261 the following entries are optional under `[camera]`. Omit them to keep the defaults shown here. Earlier runtimes reject unknown entries.
+
+```ini
+pad_chord=l3+r3
+pad_move=left
+pad_turn=right
+pad_rise=rt
+pad_sink=lt
+pad_roll_left=lb
+pad_roll_right=rb
+pad_zoom_in=up
+pad_zoom_out=down
+pad_fast=l3
+pad_reset=r3
+```
+
+* `pad_move` and `pad_turn` each take `left`, `right` or `off`. To exchange the sticks, change both lines together. Two actions cannot share an enabled stick.
+* The eight single actions from `pad_rise` through `pad_reset` accept `off` or one button by Xbox position. The names are `a`, `b`, `x`, `y`, `lb`, `rb`, `lt`, `rt`, `l3`, `r3`, `up`, `down`, `left` and `right`. Here `left` and `right` mean the D-pad. Each button may serve one single action. Triggers keep their analogue travel for rise and sink. As buttons they engage at half travel.
+* `pad_chord` takes two distinct buttons joined by `+` without spaces. The pair may share buttons with single actions. Pressing both toggles once and suppresses those actions until release. A button held during reload or on returning to the game must first be released. Set `pad_toggle=off` to use the single actions alone.
 
 ## Field of view
 

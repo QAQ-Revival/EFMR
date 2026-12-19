@@ -56,7 +56,7 @@ add_library(efrules STATIC
   src/uid/settings.cpp src/uid/settings.h
   src/uid/visibility.cpp src/uid/visibility.h
   src/uid/legacy.cpp src/uid/legacy.h
-  src/game/camera_math.h
+  src/game/camera_math.h src/game/camera_pad.h
   src/game/camera_settings.cpp src/game/camera_settings.h
   src/game/squad_shortcut.cpp src/game/squad_shortcut.h src/game/squad_slots.h
   src/game/world_tick.h

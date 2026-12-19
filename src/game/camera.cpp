@@ -24,8 +24,6 @@ enum class State { Idle, Pending, Connecting, Unavailable, Ready };
 constexpr const char *labels[]={"off","waiting for Unity","starting","unavailable","active"};
 // PlayerActionBlockSource of this module. The game uses 0 to 7.
 constexpr int32_t blockSource=0x5143;
-// Beyond.Input.GamepadKeyCode.
-enum Pad : int32_t {LeftStickBtn=3,RightStickBtn=6,ArrowUp=7,ArrowDown=8,LB=15,RB=17};
 // Beyond.Gameplay.View.DitherSource.CameraPitch.
 constexpr int32_t ditherPitch=2;
 // Il2CppTypeEnum of a generic instance such as List<Camera>.
@@ -170,6 +168,7 @@ struct Cam {
     unsigned applied{};
     Settings active;
     Mode mode;
+    pad::State padState;
     Free free;
     Overlay overlay;
     // Near plane and physical lens of the camera.
@@ -387,9 +386,9 @@ unsigned keys(const Cam &s) {
 constexpr float axisScale=0.1f;
 
 struct Device {
-    bool l3{},r3{},lb{},rb{},up{},down{};
-    Vec2 left{},right{},scroll{},mouse{};
-    float lt{},rt{};
+    pad::Sample gamepad;
+    bool ready{};
+    Vec2 scroll{},mouse{};
 };
 // Reads through Unity and the game's InputManager, so every pad the game
 // supports works. A missing method leaves its input at rest.
@@ -405,19 +404,18 @@ Device device(Cam &s) {
     Object input{};
     if (s.inputInstance) s.fields.field_static_get_value(s.inputInstance,&input);
     if (!input) return d;
-    if (s.padKey) {
-        auto key=[&](int32_t k) {return s.padKey(input,k,s.m.padKey);};
-        d.l3=key(LeftStickBtn);d.r3=key(RightStickBtn);d.lb=key(LB);d.rb=key(RB);d.up=key(ArrowUp);d.down=key(ArrowDown);
-    }
+    d.ready=true;
+    auto &p=d.gamepad;
+    p.sample(s.active.pad,s.active.padToggle,[&](pad::Button button) -> float {
+        if (button==pad::LT || button==pad::RT)
+            return s.trigger?s.trigger(input,button==pad::LT,s.m.trigger):0.f;
+        return s.padKey && s.padKey(input,button,s.m.padKey)?1.f:0.f;
+    });
     if (s.stick) {
-        d.left=s.stick(input,true,true,s.m.stick);
-        d.right=s.stick(input,false,true,s.m.stick);
+        d.gamepad.left=s.stick(input,true,true,s.m.stick);
+        d.gamepad.right=s.stick(input,false,true,s.m.stick);
         // With a pad in use the game reports the right stick as the wheel.
-        if (d.scroll.x==d.right.x && d.scroll.y==d.right.y) d.scroll={};
-    }
-    if (s.trigger) {
-        d.lt=s.trigger(input,true,s.m.trigger);
-        d.rt=s.trigger(input,false,s.m.trigger);
+        if (d.scroll.x==p.right.x && d.scroll.y==p.right.y) d.scroll={};
     }
     return d;
 }
@@ -545,6 +543,7 @@ void frame(Cam &s,Object manager) {
         std::lock_guard lock(s.guard);
         s.active=s.published;
         s.applied=revision;
+        s.padState={};
         s.focus.start(s.active.dofFocus);
     }
     const bool wanted=s.wanted.load(std::memory_order_relaxed);
@@ -561,20 +560,23 @@ void frame(Cam &s,Object manager) {
     const float dt=elapsed(s);
     const bool focus=wanted && focused();
     const unsigned pressed=focus?keys(s):0;
-    Device pad;
+    Device input;
     bool snapshot{};
     // Optional reads must not keep the mode from switching off.
     try {
-        if (focus) pad=device(s);
+        if (focus) input=device(s);
         snapshot=in_snapshot(s);
     } catch (...) {
-        pad={};
+        input={};
         s.failures.fetch_add(1,std::memory_order_relaxed);
     }
+    pad::Controls controls;
+    if (input.ready) controls=s.padState.update(s.active.pad,s.active.padToggle,input.gamepad);
+    else s.padState={};
     unsigned switches{};
     if (pressed&1u<<Toggle) switches|=ToggleKey;
     if (pressed&1u<<Hold) switches|=HoldKey;
-    if (s.active.padToggle && pad.l3 && pad.r3) switches|=PadToggle;
+    if (controls.toggle) switches|=PadToggle;
     // Read when it can matter: the camera is on, a switch is held, or the
     // field of view must leave the game's cutscenes alone.
     Scene shown=Scene::None;
@@ -603,7 +605,7 @@ void frame(Cam &s,Object manager) {
         s.focus.start(s.active.dofFocus);
         forget(s);
     }
-    const bool reset=((pressed&1u<<Reset) || (pad.r3 && !pad.l3));
+    const bool reset=(pressed&1u<<Reset) || controls.reset;
     const bool resetEdge=reset && !s.resetHeld;
     s.resetHeld=reset;
     // Keyframe keys act once per press, while flying.
@@ -632,14 +634,14 @@ void frame(Cam &s,Object manager) {
     if (driving && !s.path.playing) {
         auto axis=[&](Key plus,Key minus) {return float(bool(pressed&1u<<plus))-float(bool(pressed&1u<<minus));};
         Input in;
-        in.move={axis(Right,Left)+pad.left.x,axis(Forward,Back)+pad.left.y};
-        in.lift=axis(Up,Down)+pad.rt-pad.lt;
-        in.roll=axis(RollLeft,RollRight)+float(pad.lb)-float(pad.rb);
-        in.mouse=pad.mouse;
-        in.stick=pad.right;
-        in.wheel=pad.scroll.y;
-        in.zoom=float(pad.up)-float(pad.down);
-        in.fast=(pressed&1u<<Fast) || (pad.l3 && !pad.r3);
+        in.move={axis(Right,Left)+controls.move.x,axis(Forward,Back)+controls.move.y};
+        in.lift=axis(Up,Down)+controls.lift;
+        in.roll=axis(RollLeft,RollRight)+controls.roll;
+        in.mouse=input.mouse;
+        in.stick=controls.turn;
+        in.wheel=input.scroll.y;
+        in.zoom=controls.zoom;
+        in.fast=(pressed&1u<<Fast) || controls.fast;
         s.free.step(in,dt,s.active.speeds);
         if (in.mouse.x || in.mouse.y) s.mouse.fetch_add(1,std::memory_order_relaxed);
         if (in.wheel) s.wheel.fetch_add(1,std::memory_order_relaxed);

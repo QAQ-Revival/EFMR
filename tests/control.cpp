@@ -317,11 +317,16 @@ panel=*,0,0,10,10,none
     CHECK(has(R"("id":"framework:skip","key":"ctrl f9","disabledBy":null)"));
     CHECK(has(R"("id":"camera:toggle","key":"f9","disabledBy":{"row":"framework:outline_key"})"));
     CHECK(has(R"("id":"camera:hold","key":"f8","disabledBy":{"menu":0,"binding":1})"));
+    CHECK(has(R"("pad":{"pad_chord":"l3+r3","pad_move":"left","pad_turn":"right","pad_rise":"rt","pad_sink":"lt",)"
+              R"("pad_roll_left":"lb","pad_roll_right":"rb","pad_zoom_in":"up","pad_zoom_out":"down","pad_fast":"l3","pad_reset":"r3"})"));
     CHECK(!has("private\\") && !has("$private") && !has("skip.ini") && !has("unused.ini") && !has("keyreplaced"));
     CHECK(!has("controls") && !has("variables") && !has("writes") && !has("Users"));
     CHECK(hotkeys_reply("h",7,true,h).find(R"("page":2,"enabled":false)")!=std::string::npos);
     CHECK(!vm.stats().keyActivations && !vm.stats().errors);
     std::ofstream(root/"efmr-options.ini")<<"[native]\nreload_key=f6\nhud_key=f6\ncapture_key=f8\nskip_key=f11\n";
+    cam=camera::parse_settings("[camera]\npad_toggle=off\npad_chord=y+a\npad_move=right\npad_turn=left\n"
+        "pad_rise=lt\npad_sink=rt\npad_fast=off\npad_reset=a\n");
+    CHECK(cam.valid);
     vm.load(mods);
     FrameworkKeys keys;
     auto snapshot=[&] {
@@ -332,6 +337,9 @@ panel=*,0,0,10,10,none
     };
     const auto changed=snapshot();
     CHECK(changed.find(R"("hunting":true)")!=changed.npos);
+    CHECK(changed.find(R"("padToggle":false)")!=changed.npos);
+    CHECK(changed.find(R"("pad":{"pad_chord":"y+a","pad_move":"right","pad_turn":"left","pad_rise":"lt","pad_sink":"rt",)"
+                       R"("pad_roll_left":"lb","pad_roll_right":"rb","pad_zoom_in":"up","pad_zoom_out":"down","pad_fast":"off","pad_reset":"a"})")!=changed.npos);
     CHECK(changed.find(R"("id":"framework:reload","key":"f6","disabledBy":null)")!=changed.npos);
     CHECK(changed.find(R"("id":"framework:hud_key","key":"f6","disabledBy":{"row":"framework:reload"})")!=changed.npos);
     CHECK(changed.find(R"("id":"framework:capture","key":"f8","disabledBy":{"menu":0,"binding":1})")!=changed.npos);

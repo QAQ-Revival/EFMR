@@ -34,6 +34,21 @@ bool flag(std::string_view value,bool &out) {
     out=value=="on";
     return true;
 }
+template<class T,size_t N>
+bool choice(std::string_view text,const std::string_view (&names)[N],T &out) {
+    if (text.empty()) return false;
+    for (size_t i=0;i<N;++i) if (text==names[i]) {
+        out=static_cast<T>(i);
+        return true;
+    }
+    return false;
+}
+bool chord(std::string_view value,pad::Bindings &bindings) {
+    const auto plus=value.find('+');
+    auto &keys=bindings.chord;
+    return plus!=value.npos && choice(value.substr(0,plus),pad::names,keys[0]) &&
+        choice(value.substr(plus+1),pad::names,keys[1]) && keys[0] && keys[1] && keys[0]!=keys[1];
+}
 // A blur amount, 0 included.
 bool blur(std::string_view value,float &out) {
     if (value!="0") return number(value,0,maxBlur,out);
@@ -66,7 +81,8 @@ Settings parse_settings(std::string_view text) {
     constexpr uint64_t followBit=speedBit<<std::size(ranges),fovBit=followBit<<1,dofBit=fovBit<<1;
     constexpr uint64_t focusBit=dofBit<<1,nearBit=focusBit<<1,farBit=nearBit<<1,bandBit=farBit<<1;
     constexpr uint64_t pathBit=bandBit<<1,segmentBit=pathBit<<1,loopBit=segmentBit<<1,easeBit=loopBit<<1;
-    static_assert(easeBit);
+    constexpr uint64_t chordBit=easeBit<<1,moveBit=chordBit<<1,turnBit=moveBit<<1,actionBit=turnBit<<1;
+    static_assert(actionBit<<(pad::Count-1));
     uint64_t seen{};
     while (!text.empty()) {
         const auto end=text.find('\n');
@@ -81,6 +97,15 @@ Settings parse_settings(std::string_view text) {
         bool ok=true;
         if (key=="enabled") {bit=enabledBit;ok=flag(value,s.enabled);}
         else if (key=="pad_toggle") {bit=padBit;ok=flag(value,s.padToggle);}
+        else if (key=="pad_chord") {bit=chordBit;ok=chord(value,s.pad);}
+        else if (key=="pad_move") {bit=moveBit;ok=choice(value,pad::sticks,s.pad.move);}
+        else if (key=="pad_turn") {bit=turnBit;ok=choice(value,pad::sticks,s.pad.turn);}
+        else if (key.starts_with("pad_")) {
+            const auto i=std::find(std::begin(pad::fields),std::end(pad::fields),key)-pad::fields;
+            if (i==pad::Count) return invalid;
+            bit=actionBit<<i;
+            ok=choice(value,pad::names,s.pad.buttons[i]);
+        }
         else if (key=="follow") {bit=followBit;ok=flag(value,s.follow);}
         else if (key=="fov") {
             bit=fovBit;
@@ -127,6 +152,12 @@ Settings parse_settings(std::string_view text) {
         seen|=bit;
     }
     if (!section) return invalid;
+    if (s.pad.move!=pad::Stick::Off && s.pad.move==s.pad.turn) return invalid;
+    uint32_t assigned{};
+    for (auto button:s.pad.buttons) if (button!=pad::Off) {
+        if (assigned&(1u<<button)) return invalid;
+        assigned|=1u<<button;
+    }
     // Without the depth of field or the keyframes their keys stay free for
     // other actions.
     auto unbind=[&](const auto &keys) {

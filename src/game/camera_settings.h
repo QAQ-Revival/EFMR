@@ -1,5 +1,6 @@
 #pragma once
 #include "camera_math.h"
+#include "camera_pad.h"
 #include <array>
 #include <filesystem>
 #include <string>
@@ -20,8 +21,9 @@ struct Settings {
     // The file exists. Without it the module stays disconnected.
     bool present{};
     bool enabled=true;
-    // Pressing both sticks toggles the camera.
+    // The chord can be disabled independently of the other pad controls.
     bool padToggle=true;
+    pad::Bindings pad;
     // Virtual-key code per Key, 0 when unbound.
     std::array<int,KeyCount> keys{};
     // As written, for the single-key conflict check with scripts.

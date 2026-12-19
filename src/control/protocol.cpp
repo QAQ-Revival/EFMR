@@ -329,7 +329,9 @@ std::string hotkeys_reply(std::string_view id,uint32_t generation,bool hidden,co
     w.field("generation",generation).field("hidden",hidden).field("menuOnly",s.menuOnly).field("menu",s.menu)
      .field("outline",s.outline).field("hunting",s.hunting)
      .key("camera").open('{').field("present",cam.present).field("enabled",cam.enabled)
-     .field("padToggle",cam.padToggle).field("dof",cam.dof).field("path",cam.path).close('}').key("files").open('[');
+     .field("padToggle",cam.padToggle).field("dof",cam.dof).field("path",cam.path).key("pad").open('{');
+    for (const auto &[name,value]:cam.pad) w.field(name,std::string_view(value));
+    w.close('}').close('}').key("files").open('[');
     for (auto path:s.files) {
         w.text(path);
         if (w.size()>MaxReply) return error_reply(id,Error::TooLarge);

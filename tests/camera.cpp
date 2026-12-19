@@ -314,6 +314,74 @@ int path_settings() {
     return 0;
 }
 
+int gamepad() {
+    // The default layout needs six digital reads and two analogue reads.
+    // The two stick clicks are also in the chord and must not be read twice.
+    const auto defaults=parse_settings("[camera]\n");
+    pad::Sample raw;
+    unsigned calls{};
+    raw.sample(defaults.pad,true,[&](pad::Button key) {
+        ++calls;
+        return key==pad::RT?0.72f:key==pad::LT?0.18f:key==pad::LB || key==pad::Up?1.f:0.f;
+    });
+    if (calls!=8) return 150;
+    raw.left={0.6f,-0.2f};raw.right={-0.4f,0.8f};
+    pad::State state;
+    state.update(defaults.pad,true,{});
+    auto result=state.update(defaults.pad,true,raw);
+    if (result.move.x!=raw.left.x || result.turn.y!=raw.right.y || !approx(result.lift,0.54f) ||
+        result.roll!=1 || result.zoom!=1 || result.fast || result.reset || result.toggle) return 151;
+    raw.values[pad::L3]=raw.values[pad::R3]=1;
+    result=state.update(defaults.pad,true,raw);
+    if (!result.toggle || result.fast || result.reset || result.roll!=1 || result.zoom!=1) return 152;
+    if (state.update(defaults.pad,true,raw).toggle) return 153;
+    raw.values[pad::L3]=0;
+    if (state.update(defaults.pad,true,raw).reset) return 154;
+    state.update(defaults.pad,true,{});
+    if (!state.update(defaults.pad,true,raw).reset) return 155;
+
+    const auto swapped=parse_settings("[camera]\npad_chord=lt+a\npad_move=right\npad_turn=left\n"
+        "pad_rise=lt\npad_sink=rt\npad_roll_left=x\npad_roll_right=y\npad_zoom_in=left\npad_zoom_out=right\n"
+        "pad_fast=b\npad_reset=a\n");
+    if (!swapped.valid || swapped.pad.chord[0]!=pad::LT || swapped.pad.chord[1]!=pad::A) return 156;
+    auto read=[&]{return state.update(swapped.pad,swapped.padToggle,raw);};
+    raw.values={};
+    raw.values[pad::LT]=0.8f;
+    raw.values[pad::A]=1;
+    state={}; // Reload while holding the new toggle.
+    result=read();
+    if (result.toggle || result.reset || result.lift) return 157;
+    raw.values={};
+    read();
+    raw.values[pad::X]=raw.values[pad::Right]=raw.values[pad::B]=1;
+    raw.values[pad::LT]=0.375f;
+    result=read();
+    if (result.move.y!=raw.right.y || result.turn.x!=raw.left.x || result.lift!=0.375f ||
+        !result.fast || result.reset || result.roll!=1 || result.zoom!=-1) return 158;
+    raw.values[pad::A]=1;
+    if (read().toggle) return 159;
+    raw.values[pad::LT]=0.5f;
+    result=read();
+    if (!result.toggle || result.reset || result.lift || !result.fast) return 160;
+    raw.values[pad::A]=0;
+    raw.values[pad::LT]=0.3f;
+    if (read().lift) return 161;
+    raw.values={};
+    read();
+    raw.values[pad::A]=raw.values[pad::LT]=1;
+    result=state.update(swapped.pad,false,raw);
+    if (result.toggle || !result.reset || result.lift!=1) return 162;
+    const auto disabled=parse_settings("[camera]\npad_move=off\npad_turn=off\npad_reset=off\npad_sink=off\npad_rise=off\n");
+    result=state.update(disabled.pad,false,raw);
+    if (!disabled.valid || result.turn.x || result.move.y || result.lift || result.reset) return 163;
+    for (auto invalid:{"pad_chord=a+a","pad_chord=off+a","pad_chord=a+","pad_chord=+b","pad_chord=a+b+y",
+                       "pad_chord=lt + rt","pad_chord=ps_cross+lb","pad_chord=left","pad_move=right",
+                       "pad_move=left\npad_move=off","pad_turn=a","pad_rise=lt","pad_fast=x\npad_reset=x",
+                       "pad_rise=","pad_reset=Left","pad_foo=off","pad_toggle=off\npad_chord=off"})
+        if (parse_settings(std::string("[camera]\n")+invalid+"\n").valid) return 164;
+    return 0;
+}
+
 int settings() {
     const Settings d;
     if (d.present || !d.enabled || !d.padToggle || d.keys[Toggle] || d.keys[Forward]!='W' || d.keys[Left]!='A' ||
@@ -371,5 +439,6 @@ int main() {
     if (const int r=dof_settings()) return r;
     if (const int r=path()) return r;
     if (const int r=path_settings()) return r;
+    if (const int r=gamepad()) return r;
     return settings();
 }
