@@ -1,5 +1,6 @@
 // Stands in for the game. The first argument names the report file, which
 // lists the pid, the parent image, whether the probe arrived and all arguments.
+// With --window among the arguments it shows a window before it reports.
 #include <windows.h>
 #include <tlhelp32.h>
 #include <filesystem>
@@ -42,6 +43,12 @@ int wmain(int argc, wchar_t **argv) {
     const auto parent = parent_image();
     bool probe = false;
     for (int i = 0; i < 1000 && !(probe = GetModuleHandleW(L"loader_probe.dll") != nullptr); ++i) Sleep(10);
+    for (int i = 2; i < argc; ++i)
+        if (!wcscmp(argv[i], L"--window")) {
+            CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", nullptr, WS_POPUP | WS_VISIBLE, 0, 0, 1, 1,
+                            nullptr, nullptr, nullptr, nullptr);
+            break;
+        }
     const std::filesystem::path report = argv[1];
     auto temporary = report;
     temporary += L".partial";
@@ -51,6 +58,8 @@ int wmain(int argc, wchar_t **argv) {
         for (int i = 1; i < argc; ++i) out << "arg=" << utf8(argv[i]) << "\n";
     }
     MoveFileExW(temporary.c_str(), report.c_str(), MOVEFILE_REPLACE_EXISTING);
-    Sleep(INFINITE);
+    // Without a window this waits like Sleep(INFINITE).
+    MSG message;
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) DispatchMessageW(&message);
     return 0;
 }

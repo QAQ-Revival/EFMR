@@ -91,16 +91,8 @@ DWORD finish(PROCESS_INFORMATION info) {
     return code;
 }
 
-void stop(PROCESS_INFORMATION &info) {
-    if (!info.hProcess) return;
-    TerminateProcess(info.hProcess, 1);
-    WaitForSingleObject(info.hProcess, 5000);
-    CloseHandle(info.hThread);
-    CloseHandle(info.hProcess);
-    info = {};
-}
-
-void stop_all(const fs::path &image) {
+// Visits every process of the image that has not ended.
+void each(const fs::path &image, const std::function<void(HANDLE)> &visit) {
     const auto wanted = identity(image);
     const auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     PROCESSENTRY32W entry{};
@@ -114,10 +106,20 @@ void stop_all(const fs::path &image) {
         wchar_t name[32768];
         DWORD size = static_cast<DWORD>(std::size(name));
         if (QueryFullProcessImageNameW(process, 0, name, &size) && identity(name) == wanted &&
-            TerminateProcess(process, 1)) WaitForSingleObject(process, 5000);
+            WaitForSingleObject(process, 0) == WAIT_TIMEOUT) visit(process);
         CloseHandle(process);
     } while (Process32NextW(snapshot, &entry));
     CloseHandle(snapshot);
+}
+
+void stop_all(const fs::path &image) {
+    each(image, [](HANDLE process) { if (TerminateProcess(process, 1)) WaitForSingleObject(process, 5000); });
+}
+
+bool running(const fs::path &image) {
+    bool found = false;
+    each(image, [&](HANDLE) { found = true; });
+    return found;
 }
 
 struct Status {
@@ -183,8 +185,27 @@ void launched(const fs::path &root) {
     CHECK(field(text, "probe") == "1");
     const auto seen = field(text, "parent");
     CHECK(!seen.empty() && identity(wide(seen)) == identity(parent));
-    // The loader would hold the parent for 15 seconds after the game starts.
-    stop(info);
+    // A game without a window has not looked at its parent yet.
+    CHECK(WaitForSingleObject(info.hProcess, 2000) == WAIT_TIMEOUT);
+    CHECK(running(parent));
+    stop_all(game);
+    CHECK(finish(info) == 0);
+    CHECK(wait_for([] { return !running(parent); }, 5000));
+    stop_all(parent);
+}
+
+// The parent outlives the game's window by 30 seconds, then the loader ends it.
+void released(const fs::path &root) {
+    const auto dir = workspace(root, "window");
+    const auto report = dir / "game.txt";
+    const auto info = start({L"--game", game.wstring(), L"--dll", (dir / probe.filename()).wstring(), L"--request", L"cafe",
+                             L"--launch", parent.wstring(), L"--arg", report.wstring(), L"--arg", L"--window"});
+    CHECK(wait_for([&] { return fs::exists(report); }, 30000));
+    CHECK(WaitForSingleObject(info.hProcess, 10000) == WAIT_TIMEOUT);
+    CHECK(running(parent));
+    CHECK(finish(info) == 0);
+    CHECK(wait_for([] { return !running(parent); }, 5000));
+    CHECK(running(game));
     stop_all(game);
     stop_all(parent);
 }
@@ -225,6 +246,7 @@ int wmain(int argc, wchar_t **argv) {
     try {
         direct(root);
         launched(root);
+        released(root);
         rejected(root);
         missing(root);
     } catch (const std::exception &error) {

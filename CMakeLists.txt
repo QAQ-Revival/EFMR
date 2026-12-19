@@ -507,7 +507,7 @@ add_executable(loader_tests tests/loader/loader.cpp)
 add_dependencies(loader_tests efmr_loader loader_game_stub loader_parent_stub loader_probe)
 add_test(NAME loader COMMAND loader_tests $<TARGET_FILE:efmr_loader> $<TARGET_FILE:loader_game_stub>
   $<TARGET_FILE:loader_parent_stub> $<TARGET_FILE:loader_probe>)
-set_tests_properties(loader PROPERTIES TIMEOUT 60)
+set_tests_properties(loader PROPERTIES TIMEOUT 120)
 add_executable(dispatch_cache_tests tests/dispatch_cache.cpp)
 target_link_libraries(dispatch_cache_tests PRIVATE efruntime)
 add_test(NAME dispatch_cache COMMAND dispatch_cache_tests)

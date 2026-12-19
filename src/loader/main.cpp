@@ -117,8 +117,25 @@ DWORD inject(HANDLE process, DWORD pid, const fs::path &dll) {
     return module_base(pid, dll, false) ? ERROR_SUCCESS : ERROR_DLL_INIT_FAILED;
 }
 
-// The GRYPHLINK build only starts with its launcher's Games.exe as parent.
-// As in the XXMI Launcher, a suspended, hidden Games.exe stands in for it.
+// A top-level window of the process that is shown and not minimised.
+bool has_window(DWORD pid) {
+    struct Search {
+        DWORD pid;
+        bool found;
+    } search{pid, false};
+    EnumWindows([](HWND window, LPARAM data) -> BOOL {
+        auto &wanted = *reinterpret_cast<Search *>(data);
+        DWORD owner = 0;
+        GetWindowThreadProcessId(window, &owner);
+        wanted.found = owner == wanted.pid && IsWindowVisible(window) && !IsIconic(window);
+        return !wanted.found;
+    }, reinterpret_cast<LPARAM>(&search));
+    return search.found;
+}
+
+// A game installed by the official launcher only starts with that launcher's
+// Games.exe as parent. As in the XXMI Launcher, a suspended, hidden Games.exe
+// stands in for it.
 void stop_running(const fs::path &executable) {
     Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
     PROCESSENTRY32W entry{};
@@ -230,14 +247,15 @@ int run(const Options &options) {
     PROCESS_INFORMATION game{};
     if (const auto error = start_game(options.game, line, options.launcher.empty() ? nullptr : &parent, game))
         return fail(0, error);
-    const auto started = GetTickCount64();
     Handle process(game.hProcess), thread(game.hThread);
     if (const auto error = inject(process.value, game.dwProcessId, options.dll)) return fail(game.dwProcessId, error);
     write_status(root, options.request, "loaded", game.dwProcessId, 0);
-    // The game checks its parent while it starts.
+    // The game looks up its parent about a second after its window appears,
+    // some 20 seconds into the start. The stand-in stays well past that.
     if (parent.info.hProcess) {
-        const auto elapsed = GetTickCount64() - started;
-        if (elapsed < 15000) Sleep(static_cast<DWORD>(15000 - elapsed));
+        while (!has_window(game.dwProcessId))
+            if (WaitForSingleObject(process.value, 100) == WAIT_OBJECT_0) return 0;
+        WaitForSingleObject(process.value, 30000);
     }
     return 0;
 }

@@ -26,7 +26,7 @@ EFMRLoader.exe --game <Endfield.exe> --dll <efmr.dll> --request <token> [--launc
 
 All paths are absolute. The token has 1 to 64 characters from `0-9a-f-`. Each `--arg` is appended to the game's command line in order. Invalid arguments return `ERROR_INVALID_PARAMETER` (87) without writing a status file.
 
-The loader starts the game in its own folder. As soon as `kernel32.dll` is mapped in the new process, a remote thread calls `LoadLibraryW` on the DLL. The GRYPHLINK build starts only with its launcher as parent. With `--launch`, the loader first ends a running `Games.exe` with that path. It then starts a suspended, hidden one and creates the game as its child. It ends that `Games.exe` 15 seconds after the game starts.
+The loader starts the game in its own folder. As soon as `kernel32.dll` is mapped in the new process, a remote thread calls `LoadLibraryW` on the DLL. A game installed by the official launcher starts only with that launcher's `Games.exe` as parent. It looks the parent up about a second after its window appears, some 20 seconds into the start. With `--launch`, the loader first ends a running `Games.exe` with that path. It then starts a suspended, hidden one and creates the game as its child. It ends that `Games.exe` 30 seconds after the game shows a window, or when the game exits, and stays running until then.
 
 Progress is written to `loader-status.json` beside the DLL. Each write replaces the file.
 
