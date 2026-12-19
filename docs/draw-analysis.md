@@ -314,7 +314,7 @@ For deterministic single-output computations, `hostReplays` counts hits verified
 
 `--frames` prints a `Frame` line with its digest for every steady or motion frame, not only the warm-up frames and the last one, so two runs (for example before and after editing a pack) can be compared frame by frame.
 
-`--vertices` gives each selected index range its own stable 4096-vertex VB0 with a game-view identity, as each native mesh has its own buffer in the game. The stride is 16 bytes. Use `--vertices=40` for the 40-byte layout of CPU-posed parts such as brows. Without it scripts see no VB0, so caches keyed by `@vb0` and the copies behind them never run. Compare `hostReplays` and `GPU` on the steady line, and the final `Dispatch` lines, to find work that a script repeats every frame.
+`--vertices` gives each selected index range its own stable 4096-vertex VB0 with a game-view identity, as each native mesh has its own buffer in the game. The stride is 16 bytes. Use `--vertices=40` for the 40-byte layout of CPU-posed parts such as brows, or `--vertices=24` to exercise a script's 24-byte branch. Without it scripts see no VB0, so caches keyed by `@vb0` and the copies behind them never run. Compare `hostReplays` and `GPU` on the steady line, and the final `Dispatch` lines, to find work that a script repeats every frame.
 
 `--indirect` replays the same synthetic scene with decoded indirect arguments. Compare the frame summaries with the ordinary run to detect scripts that deliberately or accidentally exclude indirect calls. This mode does not fabricate arguments for unreadable game buffers.
 
@@ -324,9 +324,19 @@ The report counts callers left visible, suppressed calls with no packets, emitte
 
 The text probe compares the recognised EFMI text layout with the installed HLSL program using the same font atlas. It checks line offsets, counts and coordinates for all alignments, short and long text, line breaks, wrapping and DPI changes. The CPU path uses advances from the immutable uploaded atlas. Unknown programs, unsupported formats, rewritten images or layouts that cannot be represented use the compute shader.
 
-Some small compute programs run on the CPU without a queue round trip. The runtime recognises each one from its source code after includes, ignoring whitespace and line comments, so any edit falls back to Vulkan. The list is the text layout, weighted bones, position and sparse position deltas, the face and owner records, hiding, height scaling, the selected head morph when it has no effect, the grid head-field morphs (16 and 40 bytes, low and high parameter rows) and Mimino's `Brow16.hlsl` and `Brow40.hlsl`. The CPU path handles at most 4096 vertices. `Brow40.hlsl` moves positions only and runs on the CPU for every case. `Brow16.hlsl` runs on the CPU only with a zero head weight. With any other weight it also re-encodes the packed normal frame, and those 10-bit codes can differ from Vulkan's at sign and fold boundaries, so it stays on Vulkan. `Brow.hlsl` also stays on Vulkan. Its 24-byte `{float3,float3}` record is 32 bytes in the Vulkan layout, and the runtime does not repack padding inside a record. The interval line counts these programs under `cpuHead` and `gpuHead`.
+Some small compute programs run on the CPU without a queue round trip. The runtime recognises each one from its source code after includes, ignoring whitespace and line comments, so any edit falls back to Vulkan. The list is the text layout, weighted bones, position and sparse position deltas, the face and owner records, hiding, height scaling, the selected head morph when it has no effect, the grid head-field morphs (16 and 40 bytes, low and high parameter rows) and Mimino's `Brow16.hlsl` and `Brow40.hlsl`. The CPU path handles at most 4096 vertices. `Brow40.hlsl` moves positions only and runs on the CPU for every case. `Brow16.hlsl` runs on the CPU only with a zero head weight. With any other weight it also re-encodes the packed normal frame, and those 10-bit codes can differ from Vulkan's at sign and fold boundaries, so it stays on Vulkan. `Brow.hlsl` also stays on Vulkan. Its 24-byte `{float3,float3}` record is 32 bytes in the Vulkan layout. See [Structured buffer records](#structured-buffer-records). The interval line counts these programs under `cpuHead` and `gpuHead`.
 
 `ef_audit.exe <folder> --brow-probe` compares the CPU brow programs with the HLSL in that folder on Vulkan. Each shader is copied with one added declaration, so its fingerprint no longer selects the CPU path. The inputs cover zero, positive and negative head weights, skinned and posed vertices, two palette scales and a missing head pose. It checks that positions are within 1e-6 and that untouched words are identical.
+
+## Structured buffer records
+
+A compute shader's structured buffer uses the Vulkan layout, where a `float3` is aligned to 16 bytes. Script data is tightly packed at its own stride. If the only difference is padding at the end of each record, for example `{float3}` (16 bytes) or `{float3; uint rest[7]}` (48 bytes), the runtime expands each record before the dispatch and packs it again afterwards. It does not repack a record with padding between fields, such as `{float3; float3}`, which takes 32 bytes with the second field at 16. When such a binding receives data whose stride differs from the shader's, the dispatch still runs on the shifted bytes. The log names it once per shader and slot, and again after F10:
+
+```
+Compute record layout mismatch Brow.hlsl binding=197 dataStride=24 shaderStride=32 unpadded=24
+```
+
+`binding` uses the runtime numbering, with u0 at 192. To keep the result correct, use `float4` fields or pad the script data to the shader's stride. `ef_audit.exe <Mods> --layout-probe` compiles every compute shader that the loaded scripts dispatch and lists each binding with padding between fields. Graphics passes bind structured buffers without repacking.
 
 ## Unprovided variables
 

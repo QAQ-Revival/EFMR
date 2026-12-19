@@ -70,7 +70,7 @@ struct SceneInput {
 
 struct SceneGroup {
     std::vector<Selector> draws;
-    // --vertices[=16|40]: a separate, stable game VB0 window for each selector,
+    // --vertices[=16|24|40]: a separate, stable game VB0 window for each selector,
     // as each native mesh has its own buffer in the game. 40 bytes is the
     // layout of CPU-posed parts such as brows.
     std::vector<View> vertices;

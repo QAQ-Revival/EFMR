@@ -22,6 +22,24 @@ u32 packed_stride(const SpvReflectBlockVariable &element) {
     return end;
 }
 
+// The bytes of a record without any padding, for a record whose fields
+// leave gaps inside it. A matrix or an unsized field gives 0.
+u32 tight_size(const SpvReflectBlockVariable &element) {
+    u32 count=1;
+    for (u32 i=0;i<element.array.dims_count;++i) count*=element.array.dims[i];
+    if (!element.member_count) {
+        if (element.numeric.matrix.column_count || !element.numeric.scalar.width) return 0;
+        return count*element.numeric.scalar.width/8*std::max(1u,element.numeric.vector.component_count);
+    }
+    u32 total=0;
+    for (u32 i=0;i<element.member_count;++i) {
+        const auto size=tight_size(element.members[i]);
+        if (!size) return 0;
+        total+=size;
+    }
+    return count*total;
+}
+
 // EFMI uses two sizes for one uniform binding. A resource copy needs the
 // whole block. A shader test counts float4 registers up to the last access,
 // including only the used prefix of the final dynamically indexed record.
@@ -210,6 +228,16 @@ Interface reflect(std::span<const u32> words) {
                 r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && r.stride && !member.offset) {
                 const auto packed=packed_stride(member);
                 if (packed<r.stride) r.packedStride=packed;
+                // The top-level record itself, not the runtime array around it.
+                if (!packed) {
+                    u32 tight=0;
+                    for (u32 i=0;i<member.member_count;++i) {
+                        const auto size=tight_size(member.members[i]);
+                        if (!size) {tight=0;break;}
+                        tight+=size;
+                    }
+                    if (tight && tight<r.stride) r.gappedStride=tight;
+                }
             }
         }
         if (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) access.describe(*b,r);

@@ -1,4 +1,5 @@
 #include "efmi/rules.h"
+#include "shader/shader.h"
 #include "script/scripts.h"
 #include "material_report.h"
 #include "shader_report.h"
@@ -68,6 +69,28 @@ int wmain(int argc, wchar_t **argv) {
         return 2;
     }
     if (mode==L"--shader-probe") return ef::audit::shader_report(std::filesystem::absolute(argv[1]));
+    if (mode==L"--layout-probe") {
+        // Compute records with padding between fields, which the runtime
+        // cannot repack from tightly packed script data.
+        ef::Scripts scripts;
+        scripts.load(argv[1]);
+        size_t files=0,gapped=0;
+        for (const auto &path:scripts.compute_files()) {
+            std::string source,error;
+            if (!ef::include_file(path,source)) continue;
+            const auto words=ef::compile_hlsl(source,VK_SHADER_STAGE_COMPUTE_BIT,error);
+            if (words.empty()) continue;
+            ++files;
+            for (const auto &r:ef::reflect(words).bindings) if (r.gappedStride) {
+                ++gapped;
+                const auto name=path.lexically_relative(std::filesystem::absolute(argv[1])).u8string();
+                std::cout<<"Gapped "<<reinterpret_cast<const char *>(name.c_str())
+                         <<" binding="<<r.binding<<" stride="<<r.stride<<" packed="<<r.gappedStride<<'\n';
+            }
+        }
+        std::cout<<"Layout probe shaders="<<files<<" gapped="<<gapped<<'\n';
+        return 0;
+    }
 #ifdef EF_GPU_TEST
     if (mode==L"--reload-probe" || mode==L"--text-probe" || mode==L"--brow-probe" || scene) {
         Probe probe;

@@ -17,6 +17,8 @@ struct Register {
     u32 used{};
     bool indexed{};
     u32 packedStride{};
+    // A compute record with padding between its fields: its size without padding.
+    u32 gappedStride{};
     u32 descriptors=1,id{};
     bool readOnly{};
     bool sintImage{};

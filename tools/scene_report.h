@@ -131,8 +131,8 @@ inline int scene_report(const std::filesystem::path &mods,Kernels &kernels,std::
     u32 vertices=0;
     while (!paths.empty()) {
         const std::wstring_view option=paths.front();
-        if ((option==L"--vertices" || option==L"--vertices=16" || option==L"--vertices=40") && !vertices) {
-            vertices=option.ends_with(L"40")?40:16;
+        if ((option==L"--vertices" || option==L"--vertices=16" || option==L"--vertices=24" || option==L"--vertices=40") && !vertices) {
+            vertices=option.ends_with(L"40")?40:option.ends_with(L"24")?24:16;
             paths=paths.subspan(1);
             continue;
         }

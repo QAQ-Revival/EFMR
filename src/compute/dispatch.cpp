@@ -92,6 +92,12 @@ bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
             stats.trimmedBytes+=data.size()-r.size;
             data=data.first(r.size);
         }
+        // Records with padding between their fields are not repacked. Name
+        // the shader and slot instead of computing from shifted bytes.
+        if (r.gappedStride && v.data && v.data->stride && v.data->stride!=r.stride &&
+            reported.emplace(path,r.binding).second)
+            *log<<"Compute record layout mismatch "<<path.filename().string()<<" binding="<<r.binding
+                <<" dataStride="<<v.data->stride<<" shaderStride="<<r.stride<<" unpadded="<<r.gappedStride<<std::endl;
         size_t length=std::max<size_t>(data.size(),r.size);
         u32 packed=0;
         if (r.packedStride && v.data && v.data->stride==r.packedStride && data.size()>=r.packedStride) {
