@@ -7,6 +7,24 @@ namespace ef::squad {
 // The squad bar has four slots.
 inline constexpr size_t slotCount=4;
 
+// Strengths of the wet, rain and snow effects that this module sets on the
+// squad members. A negative strength leaves that effect to the game.
+enum Kind : unsigned {Wet,Rain,Snow,KindCount};
+struct Wetness {
+    std::array<float,KindCount> value{-1,-1,-1};
+    bool any() const {return value[Wet]>=0 || value[Rain]>=0 || value[Snow]>=0;}
+    // set(kind,strength) for each effect this module sets.
+    template<class F> void push(F set) const {
+        for (unsigned k=0;k<KindCount;++k) if (value[k]>=0) set(Kind(k),value[k]);
+    }
+    // Hands the same effects back as zero, so no strength of this module
+    // stays on a member it leaves.
+    template<class F> void hand_back(F set) const {
+        for (unsigned k=0;k<KindCount;++k) if (value[k]>=0) set(Kind(k),0.f);
+    }
+    bool operator==(const Wetness &) const=default;
+};
+
 // One effect material added to the renderers of a squad member. Engine-free:
 // Ops attaches and detaches. Main thread only in the runtime.
 struct Slot {

@@ -70,6 +70,15 @@ NativeOptions read_options(const std::filesystem::path &base,const NativeOptions
             selected.outlineWidth=width;
             continue;
         }
+        if (key=="squad_wet" || key=="squad_rain" || key=="squad_snow") {
+            float strength=-1;
+            if (value!="off") {
+                const auto [end,ec]=std::from_chars(value.data(),value.data()+value.size(),strength);
+                if (ec!=std::errc{} || end!=value.data()+value.size() || !(strength>=0 && strength<=1)) return invalid();
+            }
+            (key=="squad_wet"?selected.squadWet:key=="squad_rain"?selected.squadRain:selected.squadSnow)=strength;
+            continue;
+        }
         if (key=="texture_max_size") {
             if (value=="off") selected.textureMaxSize=0;
             else if (value=="1024" || value=="2048" || value=="4096") selected.textureMaxSize=unsigned(std::stoul(std::string(value)));

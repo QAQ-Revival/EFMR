@@ -23,6 +23,62 @@ struct Fake {
         freed.push_back(slot.material);
     }
 };
+
+// A member's last strength per effect as the game would hold it, -1 if this
+// module never set it.
+struct Member {std::array<float,KindCount> value{-1,-1,-1};};
+// Wetness as the runtime runs it: a slot watches its member, every scan
+// pushes the strengths, a member that leaves gets zero for the same effects.
+struct Wet {
+    const Wetness *settings{};
+    int returns{};
+    static void set(Member *m,Kind k,float v) {m->value[k]=v;}
+    bool attach(size_t,const void *,Slot &) {return true;}
+    void detach(Slot &slot) {
+        auto *m=static_cast<Member *>(const_cast<void *>(slot.controller));
+        settings->hand_back([&](Kind k,float v) {set(m,k,v);});
+        ++returns;
+    }
+};
+
+int wetness() {
+    if (Wetness{}.any() || !Wetness{{0,-1,-1}}.any() || !Wetness{{-1,-1,1}}.any()) return 20;
+    Wetness settings{{0.8f,-1,0.5f}};
+    Wet ops{&settings};
+    Roster<Wet> r;
+    Member a,b;
+    using Wanted=std::array<const void *,slotCount>;
+    auto scan=[&](const Wanted &wanted) {
+        r.sync(wanted,ops);
+        if (!settings.any()) return;
+        for (const auto &slot:r.slots)
+            if (slot.controller)
+                settings.push([&](Kind k,float v) {Wet::set(static_cast<Member *>(const_cast<void *>(slot.controller)),k,v);});
+    };
+    using V=std::array<float,KindCount>;
+    // Only the effects that are set; rain stays with the game.
+    scan(Wanted{&a,nullptr,nullptr,nullptr});
+    if (a.value!=V{0.8f,-1,0.5f}) return 21;
+    // A member that leaves is handed back as zero; the newcomer gets the strengths.
+    scan(Wanted{&b,nullptr,nullptr,nullptr});
+    if (a.value!=V{0,-1,0} || b.value!=V{0.8f,-1,0.5f} || ops.returns!=1) return 22;
+    // New settings: hand back with the old ones first, then push the new ones.
+    r.clear(ops);
+    settings=Wetness{{-1,1,-1}};
+    scan(Wanted{&b,nullptr,nullptr,nullptr});
+    if (b.value!=V{0,1,0} || ops.returns!=2) return 23;
+    // Switched off: the last effect set is handed back and nothing is pushed.
+    r.clear(ops);
+    settings=Wetness{};
+    r.clear(ops);
+    if (b.value!=V{0,0,0} || ops.returns!=3 || !r.empty()) return 24;
+    // A squad that loads or a world that goes: every member is handed back.
+    settings=Wetness{{1,1,1}};
+    scan(Wanted{&a,&b,nullptr,nullptr});
+    r.clear(ops);
+    if (a.value!=V{0,0,0} || b.value!=V{0,0,0} || ops.returns!=5) return 25;
+    return 0;
+}
 }
 
 int main() {
@@ -60,5 +116,5 @@ int main() {
     // After a clear, the same members attach again.
     r.sync(Wanted{&c,nullptr,nullptr,nullptr},ops);
     if (r.slots[0].handle!=4) return 9;
-    return 0;
+    return wetness();
 }

@@ -65,11 +65,16 @@ using SetColor=void (*)(Object,Object,Color,const void *);
 using Add=int32_t (*)(Object,Object,int32_t,AddConfig,const void *);
 using Remove=void (*)(Object,int32_t,const void *);
 using Destroy=void (*)(Object,const void *);
+using SetPerDraw=void (*)(Object,int32_t,float,int32_t,const void *);
+
+// Names of EntityRenderHelperCustomPerDrawType for Wet, Rain and Snow.
+constexpr const char *kindNames[]={"WetEffectIntensity","RainEffectIntensity","SnowEffectIntensity"};
 
 struct Settings {
     bool outline{};
     uint32_t color=0xffffff;
     float width=0.06f;
+    Wetness wetness;
 };
 
 enum class Asset { None, Loading, Ready, Failed };
@@ -83,6 +88,14 @@ struct Ops {
     bool attach(size_t index,const void *controller,Slot &slot);
     void detach(Slot &slot);
 };
+// Wetness: a slot only watches its member's EntityRenderHelper; the
+// strengths are pushed on every scan and handed back on detach.
+struct WetOps {
+    Fx &s;
+    const std::array<Object,slotCount> *helpers{};
+    bool attach(size_t index,const void *helper,Slot &slot);
+    void detach(Slot &slot);
+};
 
 struct Fx {
     uid::UnityApi api;
@@ -93,14 +106,18 @@ struct Fx {
     Object (*type_get_object)(Object){};
     Object (*object_get_class)(Object){};
     Object (*class_from_type)(Object){};
+    Object (*object_get_virtual_method)(Object,Object){};
+    HMODULE game{};
     std::atomic<State> state{State::Idle};
-    std::atomic<bool> wanted{};
+    // Either effect is switched on; each one on its own.
+    std::atomic<bool> wanted{},outlineWanted{},wetWanted{};
     std::atomic<DWORD> mainThread{};
     // Method infos, passed back to the methods they describe.
     struct {
         Object tick{},player{},loading{},count{},member{},model{},helper{};
         Object initialized{},initing{},hash{},load{},get{},done{},error{},dispose{};
         Object copy{},setFloat{},getColor{},setColor{},add{},remove{},destroy{};
+        Object setPerDraw{};
     } m;
     GetStatic player{};
     GetBool loading{};
@@ -129,8 +146,16 @@ struct Fx {
     size_t squad=SIZE_MAX,controller=SIZE_MAX,data=SIZE_MAX,material=SIZE_MAX,mask=SIZE_MAX,cachedPtr=SIZE_MAX;
     // RootCategory.Main.
     uint8_t mainCategory{};
-    // Written by the connecting thread before it publishes the state.
-    std::string missing;
+    // EntityRenderHelperCustomPerDrawType of each Kind, EntityVFXRendererMask.All,
+    // and for the report EntityRenderHelperMaterialController.m_customPerDrawDataController
+    // and its m_characterEnvironmentEffectPackedValue.
+    std::array<int32_t,KindCount> kinds{};
+    int32_t allRenderers{};
+    size_t perDraw=SIZE_MAX,packed=SIZE_MAX;
+    // Written by the connecting thread before it publishes the state: what
+    // the squad scan lacks, and what each effect lacks on its own.
+    std::string missing,outlineMissing,wetMissing,wetNote;
+    bool outlineReady{},wetReady{};
     // Published by the render thread under guard.
     std::mutex guard;
     Settings published;
@@ -147,11 +172,20 @@ struct Fx {
     Weak source{};
     int32_t rendererMask{};
     Roster<Ops> roster;
+    Roster<WetOps> wet;
+    // The member's packed environment value read after the last push.
+    std::array<uint32_t,slotCount> pushedPacked{};
+    std::array<bool,slotCount> pushedSeen{};
     // Report.
     std::atomic<int> assetState{};
     std::atomic<const char *> failure{};
     std::array<std::atomic<int32_t>,slotCount> handles{};
     std::atomic<uint64_t> loads{},attaches{},removals{},refusals{},failures{};
+    // Wetness: pushes, members whose packed value the game changed since the
+    // last push, members handed back, and per slot the packed value after
+    // the last push (-1 for none).
+    std::atomic<uint64_t> pushes{},rewrites{},returns{};
+    std::array<std::atomic<int64_t>,slotCount> packedShown{};
     // Render thread only.
     struct Snapshot {
         State state=State::Idle;
@@ -162,9 +196,19 @@ struct Fx {
         bool hidden{};
         bool operator==(const Snapshot &) const=default;
     } reported;
+    struct WetSnapshot {
+        State state=State::Idle;
+        std::array<int64_t,slotCount> packed{-1,-1,-1,-1};
+        uint64_t pushes{},rewrites{},returns{},failures{};
+        bool operator==(const WetSnapshot &) const=default;
+    } wetReported;
+    bool outlineReported{},wetReportedOnce{};
     unsigned attempts{};
     uint64_t nextAttempt{};
-    Fx() {for (auto &h:handles) h.store(-1);}
+    Fx() {
+        for (auto &h:handles) h.store(-1);
+        for (auto &p:packedShown) p.store(-1);
+    }
 };
 // The loader pins the runtime for the process lifetime: never destroyed.
 Fx &fx() {static auto *s=new Fx;return *s;}
@@ -243,6 +287,73 @@ void clear(Fx &s) {
     Ops ops{s};
     s.roster.clear(ops);
     for (auto &h:s.handles) h.store(-1,std::memory_order_relaxed);
+}
+
+// The game's SetFloatToCustomPerDraw of the helper's own class, which may
+// override the base method.
+void set_per_draw(Fx &s,Object helper,Kind kind,float value) {
+    const auto method=s.object_get_virtual_method(helper,s.m.setPerDraw);
+    const auto set=reinterpret_cast<SetPerDraw>(entry(method,s.game));
+    if (!set) {
+        s.failures.fetch_add(1,std::memory_order_relaxed);
+        return;
+    }
+    set(helper,s.kinds[kind],value,s.allRenderers,method);
+}
+// The member's packed environment value, as the game's controller holds it.
+bool read_packed(const Fx &s,Object helper,uint32_t &bits) {
+    if (s.perDraw==SIZE_MAX) return false;
+    const auto perDraw=field(field(helper,s.controller),s.perDraw);
+    if (!perDraw) return false;
+    std::memcpy(&bits,static_cast<char *>(perDraw)+s.packed,sizeof(bits));
+    return true;
+}
+
+bool WetOps::attach(size_t index,const void *,Slot &slot) {
+    slot.helper=s.api.gchandle_new_weakref((*helpers)[index],false);
+    return true;
+}
+// A member that leaves gets zero for every effect this module set, unless
+// its renderers are gone already.
+void WetOps::detach(Slot &slot) {
+    const auto helper=s.api.gchandle_get_target(slot.helper);
+    if (alive(s,helper)) {
+        try {
+            s.active.wetness.hand_back([&](Kind k,float v) {set_per_draw(s,helper,k,v);});
+            s.returns.fetch_add(1,std::memory_order_relaxed);
+        } catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
+    }
+    s.api.gchandle_free(slot.helper);
+}
+
+void clear_wet(Fx &s) {
+    if (s.wet.empty()) return;
+    WetOps ops{s};
+    s.wet.clear(ops);
+    s.pushedSeen={};
+    for (auto &p:s.packedShown) p.store(-1,std::memory_order_relaxed);
+}
+
+// Pushes the strengths to every watched member. The packed value read
+// before the push tells whether the game changed it since the last one.
+void push_wet(Fx &s) {
+    for (size_t i=0;i<slotCount;++i) {
+        const auto &slot=s.wet.slots[i];
+        if (!slot.controller) continue;
+        const auto helper=const_cast<void *>(slot.controller);
+        try {
+            uint32_t bits{};
+            if (read_packed(s,helper,bits) && s.pushedSeen[i] && bits!=s.pushedPacked[i])
+                s.rewrites.fetch_add(1,std::memory_order_relaxed);
+            s.active.wetness.push([&](Kind k,float v) {set_per_draw(s,helper,k,v);});
+            s.pushes.fetch_add(1,std::memory_order_relaxed);
+            if (read_packed(s,helper,bits)) {
+                s.pushedPacked[i]=bits;
+                s.pushedSeen[i]=true;
+                s.packedShown[i].store(bits,std::memory_order_relaxed);
+            }
+        } catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
+    }
 }
 
 void release_asset(Fx &s,Asset next) {
@@ -332,22 +443,43 @@ bool members(Fx &s,std::array<const void *,slotCount> &out,std::array<Object,slo
 }
 
 void scan(Fx &s,uint64_t now) {
-    if (!s.active.outline || s.shortcut.hidden()) {
+    const bool outline=s.active.outline && s.outlineReady && !s.shortcut.hidden();
+    const bool wet=s.active.wetness.any() && s.wetReady;
+    if (!outline) {
         clear(s);
         if (!s.active.outline) release_asset(s,s.asset==Asset::Failed?Asset::Failed:Asset::None);
-        return;
     }
+    if (!wet) clear_wet(s);
+    if (!outline && !wet) return;
     std::array<const void *,slotCount> wanted;
     std::array<Object,slotCount> helpers;
     // Loading a squad or a map, or no world: nothing stays attached.
-    if (!members(s,wanted,helpers) || !effect(s,now)) {
+    if (!members(s,wanted,helpers)) {
         clear(s);
+        clear_wet(s);
         return;
     }
-    for (size_t i=0;i<slotCount;++i)
-        if (s.roster.slots[i].controller!=wanted[i]) s.handles[i].store(-1,std::memory_order_relaxed);
-    Ops ops{s,&helpers};
-    s.roster.sync(wanted,ops);
+    if (outline) {
+        if (effect(s,now)) {
+            for (size_t i=0;i<slotCount;++i)
+                if (s.roster.slots[i].controller!=wanted[i]) s.handles[i].store(-1,std::memory_order_relaxed);
+            Ops ops{s,&helpers};
+            s.roster.sync(wanted,ops);
+        } else clear(s);
+    }
+    if (wet) {
+        std::array<const void *,slotCount> keys;
+        for (size_t i=0;i<slotCount;++i) {
+            keys[i]=helpers[i];
+            if (s.wet.slots[i].controller!=keys[i]) {
+                s.pushedSeen[i]=false;
+                s.packedShown[i].store(-1,std::memory_order_relaxed);
+            }
+        }
+        WetOps ops{s,&helpers};
+        s.wet.sync(keys,ops);
+        push_wet(s);
+    }
 }
 
 // Runs after the game's TailLateTick and the free camera.
@@ -357,17 +489,21 @@ void tick(void *,float) {
     const bool wanted=s.wanted.load(std::memory_order_relaxed);
     const auto revision=s.revision.load(std::memory_order_acquire);
     // Off and nothing held: a few comparisons per frame.
-    if (!wanted && revision==s.applied && s.roster.empty() && s.asset!=Asset::Loading && s.asset!=Asset::Ready) return;
+    if (!wanted && revision==s.applied && s.roster.empty() && s.wet.empty() && s.asset!=Asset::Loading &&
+        s.asset!=Asset::Ready) return;
     try {
         if (revision!=s.applied) {
+            // Detach with the settings that attached: a member gets zero
+            // for the effects this module set until now. New colour, width
+            // or strengths attach again; a failed load is tried again.
+            clear(s);
+            clear_wet(s);
+            release_asset(s,Asset::None);
             {
                 std::lock_guard lock(s.guard);
                 s.active=s.published;
             }
             s.applied=revision;
-            // New colour or width: attach again. A failed load is tried again.
-            clear(s);
-            release_asset(s,Asset::None);
             s.failure.store(nullptr,std::memory_order_relaxed);
             s.nextScan=0;
         }
@@ -378,8 +514,9 @@ void tick(void *,float) {
     } catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
 }
 
-// Every class, method, field and enum value the outline uses. Any one
-// missing leaves the whole module unavailable.
+// Every class, method, field and enum value the module uses. Anything the
+// squad scan lacks leaves the module unavailable; anything one effect lacks
+// leaves that effect unavailable.
 bool discover(Fx &s,Object domain) {
     auto &api=s.api;
     size_t count{};
@@ -392,7 +529,11 @@ bool discover(Fx &s,Object domain) {
         return nullptr;
     };
     s.missing.clear();
-    auto add=[&](const std::string &item) {s.missing+=(s.missing.empty()?"":",")+item;};
+    s.outlineMissing.clear();
+    s.wetMissing.clear();
+    s.wetNote.clear();
+    std::string *list=&s.missing;
+    auto add=[&](const std::string &item) {*list+=(list->empty()?"":",")+item;};
     auto need=[&](Object &slot,Object klass,const char *label,const char *name,int result,
                   std::initializer_list<Param> params,bool isStatic=false) {
         slot=klass?find(api,klass,name,result,params,isStatic):nullptr;
@@ -418,11 +559,10 @@ bool discover(Fx &s,Object domain) {
     const auto category=type("Beyond.Resource","RootCategory");
     const auto effectData=type("Beyond.Rendering","EntityVFXAddictiveMaterialData");
     const auto object=type("UnityEngine","Object");
-    s.effectClass=type("Beyond.Rendering","EntityVFXAddictiveMaterialAsset");
-    s.materialClass=type("UnityEngine","Material");
-    if (!s.effectClass) add("EntityVFXAddictiveMaterialAsset");
-    if (!s.materialClass) add("Material");
+    const auto perDrawType=type("Beyond.Rendering","EntityRenderHelperCustomPerDrawType");
+    const auto rendererMask=type("Beyond.Rendering","EntityVFXRendererMask");
     auto &m=s.m;
+    // The squad scan.
     need(m.tick,manager,"CameraManager","TailLateTick",Void,{{Float}});
     need(m.player,game,"GameInstance","get_player",Class,{},true);
     need(m.loading,squad,"SquadManager","get_isSquadLoading",Boolean,{});
@@ -430,6 +570,27 @@ bool discover(Fx &s,Object domain) {
     need(m.member,squad,"SquadManager","GetMemberBySlot",Class,{integer});
     need(m.model,entity,"Entity","get_modelCom",Class,{});
     need(m.helper,model,"BaseModelComponent","get_entityRenderHelper",Class,{});
+    offset(s.squad,player,"GamePlayer","squadManager");
+    offset(s.controller,helper,"EntityRenderHelper","m_rendererAndMaterialController");
+    offset(s.cachedPtr,object,"Object","m_CachedPtr");
+    // Enum members are static literal fields of the enum type, read into a
+    // zeroed 64-bit buffer.
+    auto member=[&](Object klass,const char *label,const char *name,int64_t &out) {
+        Object iter{};
+        while (auto f=klass?s.fields.class_get_fields(klass,&iter):nullptr)
+            if (const auto n=s.fields.field_get_name(f);n && !std::strcmp(n,name)) {
+                s.fields.field_static_get_value(f,&out);
+                return true;
+            }
+        add(std::string(label)+'.'+name);
+        return false;
+    };
+    // The outline.
+    list=&s.outlineMissing;
+    s.effectClass=type("Beyond.Rendering","EntityVFXAddictiveMaterialAsset");
+    s.materialClass=type("UnityEngine","Material");
+    if (!s.effectClass) add("EntityVFXAddictiveMaterialAsset");
+    if (!s.materialClass) add("Material");
     need(m.initialized,resources,"ResourceManager","IsInitialized",Boolean,{},true);
     need(m.initing,resources,"ResourceManager","IsAsyncIniting",Boolean,{},true);
     need(m.hash,pathHash,"StringPathHash","CreateStringPathHash",ValueType,{{String}},true);
@@ -453,36 +614,38 @@ bool discover(Fx &s,Object domain) {
                 s.class_from_type(api.method_get_param(method,0))==s.materialClass) m.copy=method;
     }
     if (!m.copy) add("Material.ctor(Material)");
-    offset(s.squad,player,"GamePlayer","squadManager");
-    offset(s.controller,helper,"EntityRenderHelper","m_rendererAndMaterialController");
     offset(s.data,s.effectClass,"EntityVFXAddictiveMaterialAsset","data");
     offset(s.material,effectData,"EntityVFXAddictiveMaterialData","material");
     offset(s.mask,effectData,"EntityVFXAddictiveMaterialData","rendererMask");
-    offset(s.cachedPtr,object,"Object","m_CachedPtr");
-    // RootCategory is an enum of bytes: its members are static literal fields.
-    bool main=false;
-    if (category) {
-        Object iter{};
-        while (auto f=s.fields.class_get_fields(category,&iter))
-            if (const auto name=s.fields.field_get_name(f);name && !std::strcmp(name,"Main")) {
-                uint64_t value{};
-                s.fields.field_static_get_value(f,&value);
-                s.mainCategory=uint8_t(value);
-                main=value<256;
-            }
-    }
-    if (!main) add("RootCategory.Main");
+    // RootCategory is an enum of bytes.
+    if (int64_t main{};member(category,"RootCategory","Main",main)) s.mainCategory=uint8_t(main);
     s.effectType=s.effectClass?s.type_get_object(s.class_get_type(s.effectClass)):nullptr;
     if (s.effectClass && !s.effectType) add("EntityVFXAddictiveMaterialAsset type object");
     else if (s.effectType && !s.typeHandle) s.typeHandle=s.gchandle_new(s.effectType,false);
+    // Wetness: the helper's own setter, the effect types and every renderer.
+    list=&s.wetMissing;
+    need(m.setPerDraw,helper,"EntityRenderHelper","SetFloatToCustomPerDraw",Void,{integer,{Float},integer});
+    for (unsigned k=0;k<KindCount;++k)
+        if (int64_t value{};member(perDrawType,"EntityRenderHelperCustomPerDrawType",kindNames[k],value)) s.kinds[k]=int32_t(value);
+    if (int64_t all{};member(rendererMask,"EntityVFXRendererMask","All",all)) s.allRenderers=int32_t(all);
+    // Only for the report: the packed value the game's controller holds.
+    list=&s.wetNote;
+    size_t perDraw=SIZE_MAX;
+    const auto perDrawField=controller?s.fields.class_get_field_from_name(controller,"m_customPerDrawDataController"):nullptr;
+    if (perDrawField) perDraw=s.fields.field_get_offset(perDrawField);
+    const auto perDrawClass=perDrawField?s.class_from_type(s.fields.field_get_type(perDrawField)):nullptr;
+    offset(s.packed,perDrawClass,"CustomPerDrawDataController","m_characterEnvironmentEffectPackedValue");
+    if (perDraw==SIZE_MAX) add("EntityRenderHelperMaterialController.m_customPerDrawDataController");
+    s.perDraw=s.packed==SIZE_MAX?SIZE_MAX:perDraw;
     return s.missing.empty();
 }
 
 bool link(Fx &s,HMODULE game) {
     auto &m=s.m;
+    std::string *list=&s.missing;
     auto bind=[&](Object method,auto &fn,const char *name) {
         fn=reinterpret_cast<std::remove_reference_t<decltype(fn)>>(entry(method,game));
-        if (!fn) s.missing+=std::string(s.missing.empty()?"":",")+name+" entry";
+        if (!fn) *list+=std::string(list->empty()?"":",")+name+" entry";
     };
     bind(m.player,s.player,"get_player");
     bind(m.loading,s.loading,"get_isSquadLoading");
@@ -490,6 +653,11 @@ bool link(Fx &s,HMODULE game) {
     bind(m.member,s.member,"GetMemberBySlot");
     bind(m.model,s.model,"get_modelCom");
     bind(m.helper,s.helper,"get_entityRenderHelper");
+    if (!s.missing.empty()) return false;
+    // A missing entry leaves only the outline unavailable. Wetness calls
+    // the override of each member's class through its own entry.
+    list=&s.outlineMissing;
+    if (!s.outlineMissing.empty()) return true;
     bind(m.initialized,s.initialized,"IsInitialized");
     bind(m.initing,s.initing,"IsAsyncIniting");
     bind(m.hash,s.hash,"CreateStringPathHash");
@@ -505,7 +673,7 @@ bool link(Fx &s,HMODULE game) {
     bind(m.add,s.add,"AddMaterialToAllRenderer");
     bind(m.remove,s.remove,"RemoveMaterialFromAllRenderer");
     bind(m.destroy,s.destroy,"Destroy");
-    return s.missing.empty();
+    return true;
 }
 
 State connect(Fx &s) {
@@ -518,7 +686,8 @@ State connect(Fx &s) {
     if (!s.api.bind(game) || !s.fields.bind(game) || !resolve(s.object_new,"il2cpp_object_new") ||
         !resolve(s.gchandle_new,"il2cpp_gchandle_new") || !resolve(s.class_get_type,"il2cpp_class_get_type") ||
         !resolve(s.type_get_object,"il2cpp_type_get_object") || !resolve(s.object_get_class,"il2cpp_object_get_class") ||
-        !resolve(s.class_from_type,"il2cpp_class_from_type")) {
+        !resolve(s.class_from_type,"il2cpp_class_from_type") ||
+        !resolve(s.object_get_virtual_method,"il2cpp_object_get_virtual_method")) {
         s.missing="il2cpp exports";
         return State::Unavailable;
     }
@@ -529,6 +698,9 @@ State connect(Fx &s) {
     const bool found=discover(s,domain);
     s.api.thread_detach(thread);
     if (!found || !link(s,game)) return State::Unavailable;
+    s.game=game;
+    s.outlineReady=s.outlineMissing.empty();
+    s.wetReady=s.wetMissing.empty();
     const auto main=game_thread();
     if (!main) return State::Pending;
     s.mainThread.store(main);
@@ -546,11 +718,15 @@ void configure(const Scripts &scripts,std::ostream &log) {
     s.shortcut.configure(scripts,log);
     {
         std::lock_guard lock(s.guard);
-        s.published={options.outline,options.outlineColor,options.outlineWidth};
+        s.published={options.outline,options.outlineColor,options.outlineWidth,
+                     Wetness{{options.squadWet,options.squadRain,options.squadSnow}}};
     }
     s.revision.fetch_add(1,std::memory_order_release);
-    const bool wanted=options.outline;
-    if (s.wanted.exchange(wanted)!=wanted) log<<"Squad outline "<<(wanted?"requested":"released")<<'\n';
+    const bool outline=options.outline,wet=options.squadWet>=0 || options.squadRain>=0 || options.squadSnow>=0;
+    if (s.outlineWanted.exchange(outline)!=outline) log<<"Squad outline "<<(outline?"requested":"released")<<'\n';
+    if (s.wetWanted.exchange(wet)!=wet) log<<"Squad wetness "<<(wet?"requested":"released")<<'\n';
+    const bool wanted=outline || wet;
+    s.wanted.store(wanted);
     const auto state=s.state.load();
     if (wanted && (state==State::Idle || state==State::Unavailable)) {
         s.attempts=0;
@@ -582,24 +758,47 @@ void on_frame() {
 
 void report(std::ostream &log) {
     auto &s=fx();
-    Fx::Snapshot now{s.state.load(),s.assetState.load(),s.failure.load(),{},s.loads.load(),s.attaches.load(),
+    const auto state=s.state.load();
+    // Written by the connecting thread before it publishes the state.
+    const bool written=state==State::Ready || state==State::Unavailable;
+    Fx::Snapshot now{state,s.assetState.load(),s.failure.load(),{},s.loads.load(),s.attaches.load(),
         s.removals.load(),s.refusals.load(),s.failures.load(),s.shortcut.hidden()};
     for (size_t i=0;i<slotCount;++i) now.handles[i]=s.handles[i].load();
-    if (now==s.reported) return;
-    s.reported=now;
-    log<<"Squad outline "<<labels[unsigned(now.state)]<<(s.wanted.load()?"":" (switched off)")
-       <<" asset="<<assetLabels[now.asset];
-    if (now.failure) log<<" ("<<now.failure<<')';
-    log<<" slots=";
-    for (size_t i=0;i<slotCount;++i) {
-        if (i) log<<',';
-        if (now.handles[i]<0) log<<'-';
-        else log<<now.handles[i];
+    // Each line once its effect was requested.
+    s.outlineReported|=s.outlineWanted.load();
+    if (s.outlineReported && !(now==s.reported)) {
+        s.reported=now;
+        log<<"Squad outline "<<labels[unsigned(now.state)]<<(s.outlineWanted.load()?"":" (switched off)")
+           <<" asset="<<assetLabels[now.asset];
+        if (now.failure) log<<" ("<<now.failure<<')';
+        log<<" slots=";
+        for (size_t i=0;i<slotCount;++i) {
+            if (i) log<<',';
+            if (now.handles[i]<0) log<<'-';
+            else log<<now.handles[i];
+        }
+        log<<" hidden="<<now.hidden<<" loads="<<now.loads<<" attaches="<<now.attaches<<" removals="<<now.removals
+           <<" refusals="<<now.refusals<<" failures="<<now.failures;
+        if (now.state==State::Unavailable && !s.missing.empty()) log<<" missing="<<s.missing;
+        else if (written && !s.outlineMissing.empty()) log<<" missing="<<s.outlineMissing;
+        log<<std::endl;
     }
-    log<<" hidden="<<now.hidden<<" loads="<<now.loads<<" attaches="<<now.attaches<<" removals="<<now.removals
-       <<" refusals="<<now.refusals<<" failures="<<now.failures;
-    // Written by the connecting thread before it publishes the state.
-    if (now.state==State::Unavailable && !s.missing.empty()) log<<" missing="<<s.missing;
-    log<<std::endl;
+    Fx::WetSnapshot wet{state,{},s.pushes.load(),s.rewrites.load(),s.returns.load(),s.failures.load()};
+    for (size_t i=0;i<slotCount;++i) wet.packed[i]=s.packedShown[i].load();
+    s.wetReportedOnce|=s.wetWanted.load();
+    if (s.wetReportedOnce && !(wet==s.wetReported)) {
+        s.wetReported=wet;
+        log<<"Squad wetness "<<labels[unsigned(wet.state)]<<(s.wetWanted.load()?"":" (switched off)")<<" packed=";
+        for (size_t i=0;i<slotCount;++i) {
+            if (i) log<<',';
+            if (wet.packed[i]<0) log<<'-';
+            else log<<std::hex<<wet.packed[i]<<std::dec;
+        }
+        log<<" pushes="<<wet.pushes<<" rewrites="<<wet.rewrites<<" returns="<<wet.returns<<" failures="<<wet.failures;
+        if (wet.state==State::Unavailable && !s.missing.empty()) log<<" missing="<<s.missing;
+        else if (written && !s.wetMissing.empty()) log<<" missing="<<s.wetMissing;
+        if (written && !s.wetNote.empty()) log<<" (no readback: "<<s.wetNote<<')';
+        log<<std::endl;
+    }
 }
 }

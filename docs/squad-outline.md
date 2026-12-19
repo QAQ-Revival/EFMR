@@ -30,7 +30,7 @@ The runtime needs the game world. Once `outline=on` it connects to the game code
 * When a member leaves a slot, the squad is loading, the world is gone (a map load, the title screen), the outline is hidden or switched off, or F10 changes the settings, it removes exactly its own handles with `RemoveMaterialFromAllRenderer` and destroys its copies. Other effects of the game on the same characters, including the photo-mode outline itself, keep their handles. If a character's renderers are already gone, there is nothing to remove and the copy is destroyed. If a removal fails, the copy is left to the game, not destroyed.
 * Switching the outline off also releases the effect. If the game unloads the effect between maps, it is loaded once more.
 
-A missing game class, method, field or enum value after a game update leaves the outline unavailable as a whole; the report lists what is missing. A failed load of the effect is reported once with the step that failed and not retried until F10.
+A missing game class, method, field or enum value after a game update leaves the outline unavailable as a whole; the report lists what is missing. From version 1.1.0.257, what only the outline needs leaves the [squad wetness](squad-wetness.md) working, and the outline line then shows `active` with `missing=` and attaches nothing. A failed load of the effect is reported once with the step that failed and not retried until F10.
 
 The runtime is never unloaded while the game runs; closing the game ends everything.
 
@@ -38,7 +38,7 @@ The runtime is never unloaded while the game runs; closing the game ends everyth
 
 The runtime log contains a `Squad outline` line when the state or a counter changes, at most once per statistics interval.
 
-* `active`, `waiting for Unity`, `starting`, `unavailable` or `off`; `(switched off)` when `outline=off`. With `unavailable`, `missing=` lists what the game lacks.
+* `active`, `waiting for Unity`, `starting`, `unavailable` or `off`; `(switched off)` when `outline=off`. `missing=` lists what the game lacks.
 * `asset` is `none`, `loading`, `ready` or `failed`. A failure names its step in parentheses: `load error` (the game's loader reported an error), `load timeout` (not loaded after 30 seconds), `load call` or `load state` (the loader threw), `no asset`, `asset type`, `no effect data` or `no material`.
 * `slots` lists the game's handle for each of the four slots, `-` for none. A number means the outline is attached to that slot.
 * `hidden` is 1 while `outline_key` hides the outline.

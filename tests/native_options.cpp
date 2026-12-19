@@ -146,6 +146,13 @@ material=textures
           vm.options().outlineColor==0x40c8ff && vm.options().outlineWidth==0.1f && vm.options().glow);
     load("[native]\noutline=off\noutline_key=off\noutline_width=1\n");
     CHECK(vm.options().valid && !vm.options().outline && vm.options().outlineKey.empty() && vm.options().outlineWidth==1);
+    // Squad wetness: off by default, each strength on its own, apart from the rain maps.
+    CHECK(vm.options().squadWet<0 && vm.options().squadRain<0 && vm.options().squadSnow<0);
+    load("[native]\nsquad_wet=1\nsquad_snow=0\nrain=off\n");
+    CHECK(vm.options().valid && vm.options().squadWet==1 && vm.options().squadRain<0 && vm.options().squadSnow==0 &&
+          !vm.options().rain);
+    load("[native]\nsquad_rain=0.35\nsquad_wet=off\n");
+    CHECK(vm.options().valid && vm.options().squadRain==0.35f && vm.options().squadWet<0 && vm.options().rain);
     {
         std::ostringstream log;
         squad::Shortcut outline;
@@ -180,7 +187,9 @@ material=textures
                          "[native]\ntexture_max_size=512","[native]\ninvalid=on","[native]\nmenu=off\n;\xff",
                          "[native]\noutline=yes","[native]\noutline_key=f10","[native]\noutline_color=fff",
                          "[native]\noutline_color=GG0000","[native]\noutline_color=0x1234","[native]\noutline_width=0",
-                         "[native]\noutline_width=1.5","[native]\noutline_width=wide","[native]\noutline=on\noutline=off"}) {
+                         "[native]\noutline_width=1.5","[native]\noutline_width=wide","[native]\noutline=on\noutline=off",
+                         "[native]\nsquad_wet=on","[native]\nsquad_rain=1.5","[native]\nsquad_snow=-0.5",
+                         "[native]\nsquad_wet=wet","[native]\nsquad_snow=0.5\nsquad_snow=0.5"}) {
         load(bad);
         CHECK(!vm.options().valid && !vm.options().glow && vm.options().menu);
     }
