@@ -82,7 +82,8 @@ Settings parse_settings(std::string_view text) {
     constexpr uint64_t focusBit=dofBit<<1,nearBit=focusBit<<1,farBit=nearBit<<1,bandBit=farBit<<1;
     constexpr uint64_t pathBit=bandBit<<1,segmentBit=pathBit<<1,loopBit=segmentBit<<1,easeBit=loopBit<<1;
     constexpr uint64_t chordBit=easeBit<<1,moveBit=chordBit<<1,turnBit=moveBit<<1,actionBit=turnBit<<1;
-    static_assert(actionBit<<(pad::Count-1));
+    constexpr uint64_t modeBit=actionBit<<pad::Count,subjectBit=modeBit<<1,targetBit=subjectBit<<1;
+    static_assert(targetBit);
     uint64_t seen{};
     while (!text.empty()) {
         const auto end=text.find('\n');
@@ -122,6 +123,19 @@ Settings parse_settings(std::string_view text) {
         else if (key=="dof_far") {bit=farBit;ok=blur(value,s.dofFar);}
         else if (key=="dof_band") {bit=bandBit;ok=number(value,0,1,s.dofBand);}
         else if (key=="path") {bit=pathBit;ok=flag(value,s.path);}
+        else if (key=="path_mode") {
+            bit=modeBit;
+            s.dollyZoom=value=="dolly_zoom";
+            ok=s.dollyZoom || value=="normal";
+        }
+        else if (key=="path_subject_distance") {
+            bit=subjectBit;
+            ok=number(value,0,maxFocus,s.pathSubjectDistance) && s.pathSubjectDistance>=minFocus;
+        }
+        else if (key=="path_target_fov") {
+            bit=targetBit;
+            ok=number(value,0,maxFov,s.pathTargetFov) && s.pathTargetFov>=minFov;
+        }
         else if (key=="path_segment") {
             bit=segmentBit;
             ok=number(value,0,maxSegment,s.pathSegment) && s.pathSegment>=minSegment;

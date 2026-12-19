@@ -153,7 +153,7 @@ path_clear=delete
 ```
 
 * `path_add` records the current view of the free camera, its position, direction, roll and field of view, as the next keyframe. Up to 64 keyframes are kept; further presses are ignored. Recording stops a playback.
-* `path_play` flies from the first keyframe through every keyframe to the last, and a second press stops it. It needs two keyframes.
+* `path_play` flies from the first keyframe through every keyframe to the last, and a second press stops it. Normal playback needs two keyframes. [Dolly zoom](#dolly-zoom) can use a single keyframe.
 * `path_clear` stops a playback and forgets all keyframes.
 * `path_segment`: seconds from one keyframe to the next, from 0.2 to 60.
 * `path_loop`: `on` starts again from the first keyframe after the last.
@@ -163,9 +163,31 @@ Each key acts once per press and only while the free camera flies, not while it 
 
 The path runs through the keyframe positions on a smooth curve. The direction turns the shorter way from one keyframe to the next, and the field of view changes evenly. Playback runs on real time, so it also plays while the game is paused, and a frame never advances it by more than 0.1 seconds. While it plays, movement, turning and zoom are ignored. Holding the camera lets the character play while the path goes on; the keys respond again after resuming. Keyframes are in world space: with `follow=on` the camera does not follow the character during playback, and following resumes from where playback stopped. With the depth of field on, `dof_focus=auto` keeps focusing on the main character along the path.
 
-When playback ends or is stopped, the free camera stays at the last pose played and flies on from there. Reset (`reset` or the right stick) stops a playback and returns to the game camera. Switching the free camera off, any load, cutscene, video or the game's photo mode, and F10 stop a playback. The keyframes stay in memory until `path_clear` or until the game closes; they are not saved to a file.
+When normal playback ends or is stopped, the free camera stays at the last pose played and flies on from there. Reset (`reset` or the right stick by default) stops a playback and returns to the game camera. Switching the free camera off, any load, cutscene, video or the game's photo mode, and reloading stop a playback. The keyframes stay in memory until `path_clear` or until the game closes.
 
 Starting a playback moves the camera to the first keyframe at once, and so does each new pass of a loop. The game may then show one frame of smearing from the jump. The report counts these jumps.
+
+### Dolly zoom
+
+From 1.1.0.262, `path_mode` accepts `normal` (default) or `dolly_zoom`. A dolly zoom moves the camera and changes its field of view together to keep the apparent size of a stationary subject steady while the background changes perspective.
+
+```ini
+[camera]
+path=on
+path_mode=dolly_zoom
+path_subject_distance=5
+path_target_fov=35
+path_segment=3
+path_ease=on
+```
+
+1. Set `path_subject_distance` to the approximate distance in metres to the subject, from 0.1 to 1000. The default is 5. The reference point lies straight ahead of the first recorded camera. It stays fixed in the world, independently of depth of field.
+2. Fly the camera to the start of the shot and centre the subject. Clear old keys with `path_clear` (Delete), then record one key with `path_add` (Insert).
+3. Press `path_play` (End). With one key, the camera travels along its viewing axis over one segment. A narrower `path_target_fov` pulls back, a wider one pushes in. The target is a vertical angle from 1 to 150 degrees, default 35. Travel stops at the distance limits if the full target angle is unreachable. The generated end pose takes no keyframe slot.
+
+With two or more keys, the camera uses the recorded positions and rotations. It replaces the later field-of-view values during playback, leaving the recorded keys intact. `path_target_fov` applies only to the single-key shot. Keep the subject in view along the path. The runtime preserves the product of the reference point's depth along the current viewing axis and the tangent of half the vertical field of view. It does not pan to track a moving subject.
+
+The usual timing, ease and loop settings apply. A completed shot stays on its final pose. Pressing play again during the shot, clearing keys, losing focus or reloading restores the pre-shot free view and zoom. Recording during the shot captures the current view before cancelling. Reset still returns to the game view. If the path takes the reference point behind the camera, outside the distance range or beyond the lens limits, playback stops and restores the pre-shot view. The report counts these stops in `dollyStops`.
 
 ## Report
 

@@ -72,8 +72,8 @@ constexpr const char *kindNames[]={"WetEffectIntensity","RainEffectIntensity","S
 
 struct Settings {
     bool outline{};
-    uint32_t color=0xffffff;
-    float width=0.06f;
+    struct Style {uint32_t color;float width;};
+    std::array<Style,slotCount> styles{};
     Wetness wetness;
 };
 
@@ -238,11 +238,12 @@ bool Ops::attach(size_t index,const void *controller,Slot &slot) {
         s.copy(material,source,s.m.copy);
         const auto tint=s.api.string_new(tintColor);
         auto color=s.getColor(source,tint,s.m.getColor);
-        color.r=float(s.active.color>>16&0xff)/255;
-        color.g=float(s.active.color>>8&0xff)/255;
-        color.b=float(s.active.color&0xff)/255;
+        const auto style=s.active.styles[index];
+        color.r=float(style.color>>16&0xff)/255;
+        color.g=float(style.color>>8&0xff)/255;
+        color.b=float(style.color&0xff)/255;
         s.setColor(material,tint,color,s.m.setColor);
-        s.setFloat(material,s.api.string_new(outlineWidth),s.active.width,s.m.setFloat);
+        s.setFloat(material,s.api.string_new(outlineWidth),style.width,s.m.setFloat);
         const auto added=s.add(const_cast<void *>(controller),material,s.rendererMask,AddConfig{},s.m.add);
         if (added>=0) {
             slot.handle=added;
@@ -718,8 +719,11 @@ void configure(const Scripts &scripts,std::ostream &log) {
     s.shortcut.configure(scripts,log);
     {
         std::lock_guard lock(s.guard);
-        s.published={options.outline,options.outlineColor,options.outlineWidth,
-                     Wetness{{options.squadWet,options.squadRain,options.squadSnow}}};
+        s.published.outline=options.outline;
+        static_assert(slotCount==std::tuple_size_v<decltype(options.outlineSlots)>);
+        for (size_t i=0;i<slotCount;++i)
+            s.published.styles[i]={options.outline_color(i),options.outline_width(i)};
+        s.published.wetness={{options.squadWet,options.squadRain,options.squadSnow}};
     }
     s.revision.fetch_add(1,std::memory_order_release);
     const bool outline=options.outline,wet=options.squadWet>=0 || options.squadRain>=0 || options.squadSnow>=0;

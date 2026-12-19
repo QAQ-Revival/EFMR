@@ -181,6 +181,25 @@ material=textures
           vm.options().outlineColor==0x40c8ff && vm.options().outlineWidth==0.1f && vm.options().glow);
     load("[native]\noutline=off\noutline_key=off\noutline_width=1\n");
     CHECK(vm.options().valid && !vm.options().outline && vm.options().outlineKey.empty() && vm.options().outlineWidth==1);
+    // Per-slot overrides inherit each property independently, including
+    // when the global settings appear later in the file.
+    load("[native]\noutline=on\noutline_color_1=000000\noutline_width_1=inherit\n"
+         "outline_color_2=inherit\noutline_width_2=1\noutline_color_3=aaCC66\noutline_width_3=0.01\n"
+         "outline_color=102030\noutline_width=0.12\n");
+    const auto &styles=vm.options();
+    CHECK(styles.valid && styles.outline && styles.outline_color(0)==0 && styles.outline_width(0)==0.12f);
+    CHECK(styles.outline_color(1)==0x102030 && styles.outline_width(1)==1);
+    CHECK(styles.outline_color(2)==0xaacc66 && styles.outline_width(2)==0.01f);
+    CHECK(styles.outline_color(3)==0x102030 && styles.outline_width(3)==0.12f);
+    for (const auto *bad:{"outline_color_0=FFFFFF","outline_width_5=1","outline_color_01=000000",
+                         "outline_color_4=zzzzzz","outline_width_1=0","outline_width_2=1.1","outline_width=inherit",
+                         "outline_width_3=inherit\noutline_width_3=1"}) {
+        load(std::string("[native]\n")+bad+"\n");
+        CHECK(!vm.options().valid && vm.options().outline_color(2)==0xaacc66 && vm.options().outline_width(1)==1);
+    }
+    load("[native]\noutline=off\noutline_color_4=ABCDEF\noutline_width_4=0.7\n");
+    CHECK(vm.options().valid && !vm.options().outline && vm.options().outline_color(3)==0xabcdef &&
+          vm.options().outline_width(3)==0.7f && vm.options().outline_color(2)==0xffffff && vm.options().outline_width(1)==0.06f);
     // Squad wetness: off by default, each strength on its own, apart from the rain maps.
     CHECK(vm.options().squadWet<0 && vm.options().squadRain<0 && vm.options().squadSnow<0);
     load("[native]\nsquad_wet=1\nsquad_snow=0\nrain=off\n");

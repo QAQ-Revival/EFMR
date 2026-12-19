@@ -44,6 +44,8 @@ struct Settings {
     // playing again from the start, and easing in and out of a whole pass.
     bool path{},pathLoop{},pathEase=true;
     float pathSegment=3;
+    bool dollyZoom{};
+    float pathSubjectDistance=5,pathTargetFov=35;
     bool valid=true;
     Settings();
     bool free_camera() const {return present && enabled && (keys[Toggle] || padToggle);}

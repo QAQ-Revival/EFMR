@@ -1,6 +1,8 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 
 namespace ef {
@@ -33,6 +35,13 @@ struct NativeOptions {
     std::string outlineKey;
     uint32_t outlineColor=0xffffff;
     float outlineWidth=0.06f;
+    struct Outline {
+        std::optional<uint32_t> color;
+        std::optional<float> width;
+    };
+    std::array<Outline,4> outlineSlots;
+    uint32_t outline_color(size_t i) const {return outlineSlots[i].color.value_or(outlineColor);}
+    float outline_width(size_t i) const {return outlineSlots[i].width.value_or(outlineWidth);}
     // Wet, rain and snow effects of the squad members, 0 to 1, pushed by
     // game/squad_fx.h; negative (off) leaves each to the game. Unrelated to
     // rain, which switches the rain maps of Mod materials.

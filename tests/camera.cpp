@@ -293,6 +293,13 @@ int path() {
 int path_settings() {
     const Settings d;
     if (d.path || d.pathLoop || !d.pathEase || d.pathSegment!=3) return 140;
+    if (d.dollyZoom || d.pathSubjectDistance!=5 || d.pathTargetFov!=35) return 170;
+    const auto dolly=parse_settings("[camera]\npath=on\npath_mode=dolly_zoom\npath_subject_distance=0.1\npath_target_fov=150\n");
+    if (!dolly.valid || !dolly.dollyZoom || dolly.pathSubjectDistance!=0.1f || dolly.pathTargetFov!=150) return 171;
+    if (!parse_settings("[camera]\npath_mode=normal\npath_subject_distance=1000\npath_target_fov=1\n").valid) return 172;
+    for (auto bad:{"path_mode=dolly","path_subject_distance=0.099","path_subject_distance=1001","path_target_fov=0",
+                   "path_target_fov=151","path_mode=dolly_zoom\npath_mode=normal","path_subject_distance=nan"})
+        if (parse_settings(std::string("[camera]\n")+bad+"\n").valid) return 173;
     // Off, the keyframe keys are free.
     auto s=parse_settings("[camera]\ndown=delete\nup=insert\nreset=end\n");
     if (!s.valid || s.keys[PathAdd] || s.keys[PathPlay] || s.keys[PathClear] || !s.names[PathPlay].empty()) return 141;
@@ -311,6 +318,76 @@ int path_settings() {
                           "[camera]\npath=on\ndown=delete\n","[camera]\npath=on\nreset=end\n",
                           "[camera]\npath=on\ndof=on\npath_add=prior\n"})
         if (parse_settings(bad).valid) return 145;
+    return 0;
+}
+
+int dolly_zoom() {
+    Free view;
+    view.start({{2,4,-6},euler(5,25,-4),75});
+    view.zoom=1.5f;
+    const Free before=view;
+    Path path;
+    if (path.play_dolly(view,5,35)) return 174;
+    const Pose first{{4,3,1},euler(15,-30,7),60};
+    path.add(first);
+    const auto axis=rotate(first.rotation,{0,0,1});
+    const auto subject=first.position+axis*5;
+    // A single key generates the dolly along its optical axis. Measure
+    // the projected framing from the actual free camera pose each step.
+    for (float target:{35.f,90.f}) {
+        view=before;
+        if (!path.play_dolly(view,5,target) || path.length(1)!=1) return 175;
+        path.step(view,0,1,false,true);
+        if (!same(view.pose(),first)) return 176;
+        for (int i=0;i<10;++i) {
+            path.step(view,0.1f,1,false,true);
+            const auto pose=view.pose();
+            const auto delta=subject-pose.position;
+            if (!same_rotation(pose.rotation,first.rotation) || !approx(delta,axis*dot(delta,axis)) ||
+                !approx(dot(delta,axis)*half_tan(pose.fov),5*half_tan(60))) return 177;
+        }
+        if (path.playing || path.dolly || path.keys.size()!=1 || !same(path.keys[0],first) ||
+            !approx(view.pose().fov,target)) return 178;
+        path.stop(view);
+        if (!approx(view.pose().fov,target)) return 179;
+    }
+    // Loop without appending synthetic keys. Cancellation restores the
+    // previous camera, including its separate zoom factor.
+    view=before;
+    path.play_dolly(view,5,40);
+    path.time=0.95;
+    if (path.step(view,0.1f,1,true,false)!=Path::Looped || !path.playing) return 180;
+    path.stop(view);
+    if (!same(view.pose(),before.pose()) || view.zoom!=before.zoom || path.playing || path.dolly) return 181;
+    // Stop the travel at a distance limit and keep the subject size.
+    for (float depth:{minFocus,maxFocus}) {
+        const float target=depth==minFocus?150.f:1.f;
+        path.play_dolly(view,depth,target);
+        path.time=0.95;
+        if (path.step(view,0.1f,1,false,false)!=Path::Finished || !same(view.pose(),first)) return 182;
+    }
+    path.clear();
+    path.add({{0,0,0},euler(0,0,0),60});
+    path.add({{3,0,2},euler(0,0,0),10});
+    path.play_dolly(view,5,12);
+    path.time=0.95;
+    // Lateral travel changes range but not depth. Ignore the last key's
+    // FOV and the automatic target. The original track stays intact.
+    if (path.step(view,0.1f,1,false,false)!=Path::Finished ||
+        !approx(3*half_tan(view.pose().fov),5*half_tan(60)) || path.keys[1].fov!=10) return 183;
+    if (!path.play()) return 184;
+    path.time=0.95;
+    if (path.step(view,0.1f,1,false,false)!=Path::Finished || !same(view.pose(),path.keys[1])) return 185;
+    // Cross the subject, turn away from it, or exceed the distance/FOV limits.
+    for (auto end:{Pose{{0,0,6}},Pose{{},euler(0,170,0)},Pose{{0,0,-1001}},Pose{{0,0,4.9f}}}) {
+        view=before;
+        path.keys.back()=end;
+        path.play_dolly(view,5,35);
+        path.step(view,0,1,false,false);
+        path.time=0.95;
+        if (path.step(view,0.1f,1,false,false)!=Path::OutOfRange || path.playing || path.dolly ||
+            !same(view.pose(),before.pose()) || view.zoom!=before.zoom) return 186;
+    }
     return 0;
 }
 
@@ -439,6 +516,7 @@ int main() {
     if (const int r=dof_settings()) return r;
     if (const int r=path()) return r;
     if (const int r=path_settings()) return r;
+    if (const int r=dolly_zoom()) return r;
     if (const int r=gamepad()) return r;
     return settings();
 }

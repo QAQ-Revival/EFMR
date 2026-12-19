@@ -19,7 +19,22 @@ outline_width=0.06
 * `outline_color`: six hexadecimal digits, red, green and blue. The effect keeps its own opacity.
 * `outline_width`: the effect's `_OutlineWidth`, above 0 and up to 1. 0.06 is the game's own width.
 
-All four slots use the same colour and width. F10 applies changed values by removing and adding the outline again.
+### Per-slot colour and width
+
+From 1.1.0.262, append a squad position from 1 to 4 to either setting to override it in that slot. Omit a setting or use `inherit` to follow its global value. Colour and width inherit separately. The following example makes the first slot blue at the global width and gives the fourth slot a wider outline in the global colour.
+
+```ini
+[native]
+outline=on
+outline_color=FFFFFF
+outline_width=0.06
+outline_color_1=4080FF
+outline_width_1=inherit
+outline_color_4=inherit
+outline_width_4=0.10
+```
+
+Reload to apply changes. The style belongs to the squad position. When a new character takes that position, its private material receives the same style. `outline_key` still toggles the entire squad. Invalid settings retain the last accepted configuration.
 
 ## How it works
 

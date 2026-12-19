@@ -66,18 +66,29 @@ NativeOptions read_options(const std::filesystem::path &base,const NativeOptions
             else return invalid();
             continue;
         }
-        if (key=="outline_color") {
-            uint32_t rgb{};
-            const auto [end,ec]=std::from_chars(value.data(),value.data()+value.size(),rgb,16);
-            if (value.size()!=6 || ec!=std::errc{} || end!=value.data()+value.size()) return invalid();
-            selected.outlineColor=rgb;
-            continue;
-        }
-        if (key=="outline_width") {
-            float width{};
-            const auto [end,ec]=std::from_chars(value.data(),value.data()+value.size(),width);
-            if (ec!=std::errc{} || end!=value.data()+value.size() || !(width>0 && width<=1)) return invalid();
-            selected.outlineWidth=width;
+        constexpr std::string_view colorKey="outline_color",widthKey="outline_width";
+        const bool color=key.starts_with(colorKey);
+        if (color || key.starts_with(widthKey)) {
+            const auto suffix=std::string_view(key).substr((color?colorKey:widthKey).size());
+            NativeOptions::Outline *slot=nullptr;
+            if (!suffix.empty()) {
+                if (suffix.size()!=2 || suffix[0]!='_' || suffix[1]<'1' || suffix[1]>'4') return invalid();
+                slot=&selected.outlineSlots[suffix[1]-'1'];
+                if (value=="inherit") continue;
+            }
+            if (color) {
+                uint32_t rgb{};
+                const auto [end,ec]=std::from_chars(value.data(),value.data()+value.size(),rgb,16);
+                if (value.size()!=6 || ec!=std::errc{} || end!=value.data()+value.size()) return invalid();
+                if (slot) slot->color=rgb;
+                else selected.outlineColor=rgb;
+            } else {
+                float width{};
+                const auto [end,ec]=std::from_chars(value.data(),value.data()+value.size(),width);
+                if (ec!=std::errc{} || end!=value.data()+value.size() || !(width>0 && width<=1)) return invalid();
+                if (slot) slot->width=width;
+                else selected.outlineWidth=width;
+            }
             continue;
         }
         if (key=="squad_wet" || key=="squad_rain" || key=="squad_snow") {

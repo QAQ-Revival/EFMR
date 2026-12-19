@@ -214,7 +214,7 @@ struct Cam {
     // first keyframe when a playback starts or loops.
     std::atomic<unsigned> pathKeys{};
     std::atomic<bool> pathPlaying{};
-    std::atomic<uint64_t> pathPlays{},pathJumps{};
+    std::atomic<uint64_t> pathPlays{},pathJumps{},dollyStops{};
     // Calls of each hook.
     struct {
         il2cpp::Probe tick{"CameraManager.TailLateTick"},push{"CinemachineBrain.PushStateToUnityCamera"};
@@ -234,7 +234,7 @@ struct Cam {
         int dofIsActive{},dofIsManual{},dofQuality{};
         unsigned pathKeys{};
         bool pathPlaying{};
-        uint64_t pathPlays{},pathJumps{};
+        uint64_t pathPlays{},pathJumps{},dollyStops{};
         bool operator==(const Snapshot &) const=default;
     } reported;
     unsigned attempts{};
@@ -609,23 +609,37 @@ void frame(Cam &s,Object manager) {
     const bool resetEdge=reset && !s.resetHeld;
     s.resetHeld=reset;
     // Keyframe keys act once per press, while flying.
-    const unsigned pathPressed=driving?pressed&(1u<<PathAdd|1u<<PathPlay|1u<<PathClear):0;
-    const unsigned pathEdges=pathPressed&~s.pathHeld;
-    s.pathHeld=pathPressed;
-    // Playback ends with the free camera and with new settings.
-    if (!s.mode.on || revision!=s.pathRevision) s.path.playing=false;
+    constexpr unsigned pathMask=1u<<PathAdd|1u<<PathPlay|1u<<PathClear;
+    const bool changed=revision!=s.pathRevision;
+    const unsigned pathPressed=driving?pressed&pathMask:0;
+    const unsigned pathEdges=changed?0:pathPressed&~s.pathHeld;
+    s.pathHeld=s.active.dollyZoom && !focus?pathMask:pathPressed;
+    // Dolly cancellation restores the free view, including its zoom.
+    // The game camera itself still uses the ordinary hand-back above.
+    if (s.path.playing && (!s.mode.on || changed || (s.path.dolly && (!focus || !camera))))
+        s.path.stop(s.free);
     s.pathRevision=revision;
+    bool started=false;
     if (driving) {
         block(s);
         if (resetEdge && s.overlay.valid) {
-            s.path.playing=false;
+            s.path.stop(s.free);
             s.free.reset(s.overlay.base);
         }
-        if (pathEdges&1u<<PathClear) s.path.clear();
-        if (pathEdges&1u<<PathAdd) s.path.add(s.free.pose());
+        if (pathEdges&1u<<PathClear) {
+            s.path.stop(s.free);
+            s.path.clear();
+        }
+        if (pathEdges&1u<<PathAdd) {
+            const auto recorded=s.free.pose();
+            s.path.stop(s.free);
+            s.path.add(recorded);
+        }
         if (pathEdges&1u<<PathPlay) {
-            if (s.path.playing) s.path.playing=false;
-            else if (s.path.play()) {
+            if (s.path.playing) s.path.stop(s.free);
+            else started=s.active.dollyZoom?
+                s.path.play_dolly(s.free,s.active.pathSubjectDistance,s.active.pathTargetFov):s.path.play();
+            if (started) {
                 s.pathPlays.fetch_add(1,std::memory_order_relaxed);
                 s.pathJumps.fetch_add(1,std::memory_order_relaxed);
             }
@@ -646,12 +660,13 @@ void frame(Cam &s,Object manager) {
         if (in.mouse.x || in.mouse.y) s.mouse.fetch_add(1,std::memory_order_relaxed);
         if (in.wheel) s.wheel.fetch_add(1,std::memory_order_relaxed);
     }
-    // Playback, held included, replaces the free pose; once it stops the
-    // free camera continues from the last pose played.
+    // Holding the camera lets the path continue. Start a dolly shot at
+    // the exact first key, even on a slow frame.
     if (s.path.playing) {
-        if (s.path.advance(dt,s.active.pathSegment,s.active.pathLoop)==Path::Looped)
-            s.pathJumps.fetch_add(1,std::memory_order_relaxed);
-        s.free.start(s.path.at(s.path.time,s.active.pathSegment,s.active.pathEase));
+        const auto event=s.path.step(s.free,started && s.path.dolly?0.f:dt,
+                                     s.active.pathSegment,s.active.pathLoop,s.active.pathEase);
+        if (event==Path::Looped) s.pathJumps.fetch_add(1,std::memory_order_relaxed);
+        if (event==Path::OutOfRange) s.dollyStops.fetch_add(1,std::memory_order_relaxed);
     }
     s.pathKeys.store(unsigned(s.path.keys.size()),std::memory_order_relaxed);
     s.pathPlaying.store(s.path.playing,std::memory_order_relaxed);
@@ -1128,6 +1143,8 @@ void configure(const std::filesystem::path &base,const Scripts &scripts,std::ost
         for (size_t i=0;i<std::size(dofKeys);++i) claim(next,dofKeys[i],next.names[dofKeys[i]],scripts,log,dofLabels[i]);
         constexpr const char *pathLabels[]={"path_add","path_play","path_clear"};
         for (size_t i=0;i<std::size(pathKeys);++i) claim(next,pathKeys[i],next.names[pathKeys[i]],scripts,log,pathLabels[i]);
+        if (next.path && next.dollyZoom)
+            log<<"Free camera dolly zoom subjectDistance="<<next.pathSubjectDistance<<" targetFov="<<next.pathTargetFov<<'\n';
     }
     {
         std::lock_guard lock(s.guard);
@@ -1192,7 +1209,7 @@ void report(std::ostream &log) {
     const Cam::Snapshot now{s.state.load(),s.hooks.load(),s.on.load(),s.held.load(),s.blockActive.load(),s.yielded.load(),
         s.failures.load(),s.mouse.load(),s.wheel.load(),s.zooms.load(),s.reblocks.load(),s.clears.load(),s.yields.load(),
         s.dofRewrites.load(),s.dofIsActive.load(),s.dofIsManual.load(),s.dofQuality.load(),
-        s.pathKeys.load(),s.pathPlaying.load(),s.pathPlays.load(),s.pathJumps.load()};
+        s.pathKeys.load(),s.pathPlaying.load(),s.pathPlays.load(),s.pathJumps.load(),s.dollyStops.load()};
     if (now==s.reported) return;
     s.reported=now;
     log<<"Free camera "<<labels[unsigned(now.state)]<<(s.wanted.load()?"":" (switched off)")<<" hooks="<<now.hooks
@@ -1209,6 +1226,7 @@ void report(std::ostream &log) {
     }
     if (s.chosen.path)
         log<<" keyframes="<<now.pathKeys<<" playing="<<now.pathPlaying<<" plays="<<now.pathPlays<<" jumps="<<now.pathJumps;
+    if (s.chosen.path && s.chosen.dollyZoom) log<<" dollyStops="<<now.dollyStops;
     // Written by the connecting thread before it publishes the state.
     if (now.state==State::Unavailable && !s.missing.empty()) log<<" missing="<<s.missing;
     if ((now.state==State::Ready || now.state==State::Unavailable) && !s.note.empty()) log<<" ("<<s.note<<')';

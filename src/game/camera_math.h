@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 // Engine-free part of the free camera. Unity conventions: left-handed,
@@ -291,16 +292,46 @@ inline constexpr size_t maxKeyframes=64;
 // Seconds from one keyframe to the next.
 inline constexpr float minSegment=0.2f,maxSegment=60;
 
+// The half-height of the frame at the subject is depth * tan(vertical FOV/2).
+// Store the subject relative to the first key to avoid subtracting two
+// large world coordinates after adding a small focus distance.
+struct DollyZoom {
+    Free before;
+    Vec3 forward;
+    float depth,halfHeight,endDepth;
+
+    bool frame(Pose &pose,const Pose &first,bool automatic,float progress) const {
+        float z{};
+        if (automatic) {
+            z=std::lerp(depth,endDepth,progress);
+            pose.position=first.position+forward*(depth-z);
+        } else {
+            const auto toSubject=(first.position-pose.position)+forward*depth;
+            z=dot(toSubject,rotate(pose.rotation,{0,0,1}));
+        }
+        // A point behind the camera cannot be framed. Also stop before
+        // the requested composition would exceed the physical lens limits.
+        constexpr float tolerance=1e-5f;
+        if (!std::isfinite(z) || z<minFocus*(1-tolerance) || z>maxFocus*(1+tolerance)) return false;
+        const float fov=std::atan2(halfHeight,z)*360/pi;
+        if (!std::isfinite(fov) || fov<minFov*(1-tolerance) || fov>maxFov*(1+tolerance)) return false;
+        pose.fov=std::clamp(fov,minFov,maxFov);
+        return true;
+    }
+};
+
 // Keyframes of the free camera and their playback. Main thread only in the
 // runtime.
 struct Path {
     std::vector<Pose> keys;
     bool playing{};
+    std::optional<DollyZoom> dolly;
     // Seconds into the current pass.
     double time{};
     // Recording stops the playback. False once full.
     bool add(const Pose &p) {
         playing=false;
+        dolly.reset();
         if (keys.size()>=maxKeyframes) return false;
         keys.push_back(p);
         return true;
@@ -308,21 +339,46 @@ struct Path {
     void clear() {
         keys.clear();
         playing=false;
+        dolly.reset();
     }
     // Plays from the first keyframe; needs two.
     bool play() {
         if (keys.size()<2) return false;
+        dolly.reset();
         playing=true;
         time=0;
         return true;
     }
-    double length(float segment) const {return keys.size()<2?0:double(segment)*double(keys.size()-1);}
+    bool play_dolly(const Free &view,float depth,float targetFov) {
+        if (keys.empty() || !(depth>=minFocus && depth<=maxFocus) ||
+            !(targetFov>=minFov && targetFov<=maxFov)) return false;
+        const auto &first=keys.front();
+        if (!(first.fov>=minFov && first.fov<=maxFov)) return false;
+        const float h=depth*half_tan(first.fov);
+        dolly=DollyZoom{view,rotate(first.rotation,{0,0,1}),depth,h,
+                        std::clamp(h/half_tan(targetFov),minFocus,maxFocus)};
+        playing=true;
+        time=0;
+        return true;
+    }
+    void stop(Free &view) {
+        if (dolly) view=dolly->before;
+        dolly.reset();
+        playing=false;
+    }
+    double length(float segment) const {
+        if (dolly && keys.size()==1) return segment;
+        return keys.size()<2?0:double(segment)*double(keys.size()-1);
+    }
+    float progress(double t,float segment,bool ease) const {
+        const float u=float(std::clamp(t/length(segment),0.,1.));
+        return ease?u*u*(3-2*u):u;
+    }
     // The pose at t seconds into a pass. Ease slows the start and end of the
     // whole pass, not of each segment.
     Pose at(double t,float segment,bool ease) const {
         if (keys.size()<2) return keys.empty()?Pose{}:keys.front();
-        float u=float(std::clamp(t/length(segment),0.,1.));
-        if (ease) u=u*u*(3-2*u);
+        const float u=progress(t,segment,ease);
         const size_t last=keys.size()-1;
         const float x=u*float(last);
         const size_t i=std::min(size_t(x),last-1);
@@ -331,7 +387,7 @@ struct Path {
         return {catmull_rom(a.position,b.position,c.position,d.position,f),slerp(b.rotation,c.rotation,f),
                 b.fov+(c.fov-b.fov)*f};
     }
-    enum : unsigned {Looped=1,Finished=2};
+    enum : unsigned {Looped=1,Finished=2,OutOfRange=3};
     // Advances real time, at most 0.1 s a frame. At the end a loop starts
     // again from the first keyframe; otherwise playback stops on the last.
     unsigned advance(float dt,float segment,bool loop) {
@@ -346,6 +402,23 @@ struct Path {
         time=total;
         playing=false;
         return Finished;
+    }
+    unsigned step(Free &view,float dt,float segment,bool loop,bool ease) {
+        if (!playing) return 0;
+        const auto event=advance(dt,segment,loop);
+        auto pose=at(time,segment,ease);
+        if (dolly) {
+            const bool automatic=keys.size()==1;
+            if (!dolly->frame(pose,keys.front(),automatic,automatic?progress(time,segment,ease):0)) {
+                stop(view);
+                return OutOfRange;
+            }
+            // Natural completion keeps the end composition. A later stop
+            // must never restore an old camera or alter the recorded keys.
+            if (!playing) dolly.reset();
+        }
+        view.start(pose);
+        return event;
     }
 };
 
