@@ -47,6 +47,24 @@ std::string_view relative_name(std::string_view name) {
 }
 }
 
+std::span<const std::string_view> Scripts::loaded_files() const {
+    auto &cache=impl->loadedFiles;
+    if (!cache) {
+        const auto &sources=impl->program.sources;
+        std::vector<std::string_view> paths;
+        paths.reserve(sources.size());
+        auto add=[&](std::string_view path) {
+            if (!relative_name(path).empty()) paths.push_back(path);
+        };
+        for (const auto &source:sources) {
+            add(source.path);
+            for (const auto &[line,part]:source.parts) add(part);
+        }
+        cache=std::move(paths);
+    }
+    return *cache;
+}
+
 void Scripts::hotkeys(control::Hotkeys &out,const control::RuntimeKeys &runtime) const {
     const auto &vm=*impl;
     const auto &p=vm.program;

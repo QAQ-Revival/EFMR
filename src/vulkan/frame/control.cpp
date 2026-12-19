@@ -55,6 +55,12 @@ bool take_control() {
             reply(*exchange,control::mods_reply(request.id,rt->mods.hidden(),changed));
             break;
         }
+        case control::Command::Files: {
+            try {
+                reply(*exchange,control::files_reply(request.id,c.generation,request.target,rt->scripts.loaded_files()));
+            } catch (...) {reply(*exchange,control::error_reply(request.id,Error::Failed));}
+            break;
+        }
         case control::Command::Hotkeys: {
             try {
                 control::Hotkeys snapshot;

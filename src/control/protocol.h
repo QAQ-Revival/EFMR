@@ -17,7 +17,7 @@ constexpr size_t MaxRequest=1024;
 constexpr size_t MaxReply=size_t(1)<<20;
 constexpr size_t MaxId=64;
 
-enum class Command : uint8_t { Status, Reload, Mods, List, Key, Button, Slider, Hotkeys };
+enum class Command : uint8_t { Status, Reload, Mods, List, Key, Button, Slider, Hotkeys, Files };
 enum class Error : uint8_t {
     None, Malformed, Version, TooLong, UnknownCommand, NotReady, Stale, NotFound, Unsupported,
     Inactive, Unavailable, Range, MenuDisabled, ModsHidden, Failed, ReloadFailed, TooLarge, Timeout, Closing
@@ -28,7 +28,7 @@ std::string_view command_name(Command command);
 struct Request {
     std::string id;
     Command command{};
-    uint32_t generation{},target{},control{};
+    uint32_t generation{},target{},control{}; // target is the cursor for files
     // back for a key, secondary for a button, hide for mods
     bool alternate{};
     float value{};
@@ -149,6 +149,7 @@ std::string reload_reply(std::string_view id,const Reload &reload);
 std::string list_reply(std::string_view id,uint32_t generation,const Snapshot &snapshot);
 // A hotkey snapshot must fit in one reply or returns too_large.
 std::string hotkeys_reply(std::string_view id,uint32_t generation,bool hidden,const Hotkeys &snapshot);
+std::string files_reply(std::string_view id,uint32_t generation,uint32_t offset,std::span<const std::string_view> files);
 // The fixed log line, without a newline. requests joins identifiers with commas.
 std::string settled_line(std::string_view requests,const Reload &reload);
 }

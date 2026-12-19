@@ -52,6 +52,7 @@ Clients should ignore unknown fields, which future versions may add.
 | `reload` | Reloads the scripts as F10 does and replies when the reload has settled. |
 | `mods hide`, `mods show` | Hides or shows every mod, as `mods_key` does. |
 | `hotkeys` | Lists the loaded key bindings, their source files and shortcut conflicts. |
+| `files <generation> <offset>` | Lists the current script sources one page at a time. |
 | `list` | Lists script keys and native menu controls. |
 | `key <generation> <key> [back]` | Uses a script key once. |
 | `button <generation> <menu> <control> [secondary]` | Uses a native menu button. |
@@ -135,6 +136,18 @@ Each shortcut gives its `id`, selected `key` (`"off"` when unbound) and `disable
 ```
 
 Indices refer to this reply's `keys`, `menus` and the selected menu's `bindings`, starting at zero. Where several script or menu bindings claim the same single key, the first match in runtime order identifies the winner. A null result means no conflict disabled the shortcut. Feature switches still apply.
+
+### files
+
+Take `generation` from `status` or `hotkeys` and start at offset `0`. For example, `efmr/1 f files 5 0` can return a single page.
+
+```json
+{"protocol":1,"id":"f","ok":true,"generation":5,"files":["Mods\\Pack\\main.efvk","Mods\\Pack\\menu.efpart"],"next":null}
+```
+
+Use each non-null `next` as the next request's offset with the same generation. Treat it as an opaque, strictly increasing integer. Pages contain up to 512 paths and may end earlier to fit the 1 MiB reply limit. `null` ends the listing, including an empty first page. A nonzero offset at or beyond the end returns `range`. On `stale`, discard the pages and restart with the new generation. Older runtimes return `unknown_command`.
+
+The runtime indexes the active compiler's source records on the first request of a generation. Queries work while mods are hidden and never scan the disk. Each path is relative to the runtime folder. The list includes selected scripts without key bindings, explicit includes, and each joined `.efpart` after its entry. On native package fallback it lists only the scripts actually selected. The bootstrap `d3dx.ini`, manifests, assets and skipped files are outside this list. Joined parts can make the path count exceed the `scripts` count from `status`. Indices from `hotkeys` refer only to that reply's own file table.
 
 ### list
 
@@ -244,19 +257,19 @@ The menu does not need to be open, the control does not need to be on the curren
 | `unsupported` | A `hold` key, `back` on a key that is not a cycle, a slider used as a button or the reverse, or a button without that action. |
 | `inactive` | The menu's `active` expression is zero. |
 | `unavailable` | The control is hidden or disabled, or the key did nothing. |
-| `range` | The slider value is outside `min` and `max`. |
+| `range` | The slider value is outside `min` and `max` or the file cursor is out of bounds. |
 | `menu_disabled` | `menu=off` in `efmr-options.ini`. |
 | `mods_hidden` | All mods are hidden. Keys and controls do not change while hidden. |
 | `failed` | A script fault stopped the action. A menu action is rolled back. The log's fault summary counts the fault. |
 | `reload_failed` | The reload kept the current scripts. See `reason`. |
-| `too_large` | The complete `hotkeys` snapshot exceeds 1 MiB. Older runtimes also return this error for an oversized `list`. |
+| `too_large` | The complete `hotkeys` snapshot or a single file entry cannot fit in a reply. Older runtimes also return this error for an oversized `list`. |
 | `timeout` | The game did not handle the request in time. |
 | `closing` | The runtime is shutting down. |
 
 ## Timing
 
 * The pipe has its own thread. `status` never waits for the game.
-* Every other request runs on the render thread at the next presented frame, where the scripts run. `reload`, `mods`, `hotkeys` and `list` run before the scripts. Keys apply where pressed script keys apply, and buttons and sliders where native menus handle input, both after the `[Present]` commands and before the `post` commands of that frame. The next frame draws with the result.
+* Every other request runs on the render thread at the next presented frame, where the scripts run. `reload`, `mods`, `hotkeys`, `files` and `list` run before the scripts. Keys apply where pressed script keys apply, and buttons and sliders where native menus handle input, both after the `[Present]` commands and before the `post` commands of that frame. The next frame draws with the result.
 * A reply to `key`, `button` or `slider` is sent after that frame's scripts. The next `list` shows the new values.
 * A menu takes at most one button or slider request per frame. Further requests for the same menu run on the following frames in order.
 * If the game presents no frames, for example while minimised, a request waits up to 10 seconds and a reload up to 120 seconds, then returns `timeout`. A request that had not started by then never runs. A reload that had started still completes. Its result appears in the log and in `status`.

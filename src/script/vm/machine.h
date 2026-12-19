@@ -9,6 +9,8 @@
 namespace ef::script {
 struct Machine {
     Program program;
+    // Built only for the first files request. A reload swaps the entire VM.
+    std::optional<std::vector<std::string_view>> loadedFiles;
     NativeOptions options;
     Frame frame;
     struct Transition {float from,to,start;KeyTiming timing;};

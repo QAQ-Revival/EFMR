@@ -150,6 +150,59 @@ int protocol() {
     return 0;
 }
 
+int files() {
+    const auto request=parse("efmr/1 f files 7 512");
+    CHECK(request.error==Error::None && request.request.command==Command::Files && command_name(Command::Files)=="files");
+    CHECK(request.request.generation==7 && request.request.target==512);
+    for (const char *bad:{"files","files 7","files 7 00","files -1 0","files 7 4294967296","files 7 0 1"})
+        CHECK(parse(std::string("efmr/1 f ")+bad).error==Error::Malformed);
+    Status status{true,true,false,false,7};
+    CHECK(admit(request.request,status)==Error::None);
+    ++status.generation;
+    CHECK(admit(request.request,status)==Error::Stale);
+    CHECK(files_reply("f",7,0,{})==R"({"protocol":1,"id":"f","ok":true,"generation":7,"files":[],"next":null})");
+    std::vector<std::string_view> paths(512,"Mods\\sample.ini");
+    paths.push_back("Mods\\tail.efpart");
+    auto first=files_reply("f",7,0,paths);
+    CHECK(first.ends_with(R"(],"next":512})") && first.find("tail")==first.npos);
+    CHECK(files_reply("f",7,512,paths)==R"({"protocol":1,"id":"f","ok":true,"generation":7,"files":["Mods\\tail.efpart"],"next":null})");
+    CHECK(files_reply("f",7,513,paths)==error_reply("f",Error::Range));
+    CHECK(files_reply("f",7,UINT32_MAX,paths)==error_reply("f",Error::Range));
+    // Count bytes after JSON escaping. The second path must be retried whole.
+    std::string escaped(300000,'\\');
+    paths={escaped,escaped};
+    first=files_reply("f",7,0,paths);
+    CHECK(first.size()<=MaxReply && first.ends_with(R"("],"next":1})"));
+    CHECK(files_reply("f",7,1,paths).ends_with(R"("],"next":null})"));
+
+    const auto root=fs::absolute("files-case"),mods=root/"Mods";
+    fs::create_directories(mods);
+    std::ofstream(root/"d3dx.ini")<<"[Include]\ninclude=bridge.ini\ninclude=..\\outside.ini\ninclude_recursive=Mods\n";
+    std::ofstream(root/"bridge.ini")<<"[Constants]\nglobal $bridge=1\n";
+    std::ofstream(mods/"ef-vulkan.mod")<<"version=1\nrequires=base-textures,entry-parts\nentry=a.ini\npart=p.efpart\n";
+    std::ofstream(mods/"a.ini")<<"[Constants]\nglobal $original=1\n";
+    std::ofstream(mods/"a.vkini")<<"[Constants]\nglobal $fallback=1\n";
+    std::ofstream(mods/"a.efvk")<<"[Constants]\nglobal $native=1\n";
+    std::ofstream(mods/"p.efpart")<<"[Present]\n$native=2\n";
+    std::ofstream(mods/"skip.ini")<<"condition=0\n[Constants]\nglobal $disabled=1\n";
+    std::ofstream(mods/"unselected.efvk")<<"[Constants]\nglobal $other=1\n";
+    Scripts vm;
+    vm.load(mods);
+    CHECK(vm.stats().nativeEntries==1 && !vm.stats().fallbackPacks);
+    // Break the package on disk before the first query. The loaded VM
+    // still owns the original entry and its part until the next activation.
+    std::ofstream(mods/"p.efpart")<<"[NativeMenuInvalid]\nactive=1\n";
+    const auto loaded=vm.loaded_files();
+    CHECK(vm.loaded_files().data()==loaded.data());
+    CHECK(files_reply("f",7,0,loaded)==
+          R"({"protocol":1,"id":"f","ok":true,"generation":7,"files":["bridge.ini","Mods\\a.efvk","Mods\\p.efpart"],"next":null})");
+    vm.load(mods);
+    CHECK(vm.stats().nativeEntries==0 && vm.stats().fallbackPacks==1);
+    CHECK(files_reply("f",8,0,vm.loaded_files())==
+          R"({"protocol":1,"id":"f","ok":true,"generation":8,"files":["bridge.ini","Mods\\a.vkini"],"next":null})");
+    return 0;
+}
+
 int large_library() {
     const auto root=fs::absolute("control-large-case"),mods=root/"Mods";
     fs::create_directories(mods);
@@ -500,6 +553,7 @@ int pipe_pair() {
     CHECK(transact(client,"efmr/1 s status")==status_reply("s","1.1.0.0 test",Status{}));
     CHECK(transact(client,"efmr/1 l list")==error_reply("l",Error::NotReady));
     CHECK(transact(client,"efmr/1 h hotkeys")==error_reply("h",Error::NotReady));
+    CHECK(transact(client,"efmr/1 f files 0 0")==error_reply("f",Error::NotReady));
     CHECK(transact(client,"hello")==error_reply({},Error::Malformed));
     CHECK(transact(client,"efmr/9 v status")==error_reply("v",Error::Version));
     CHECK(transact(client,std::string(5000,'x'))==error_reply({},Error::TooLong));
@@ -574,6 +628,7 @@ int pipe_pair() {
 
 int main() {
     if (const int failed=protocol()) return failed;
+    if (const int failed=files()) return failed;
     if (const int failed=hotkeys()) return failed;
     if (const int failed=large_library()) return failed;
     if (const int failed=scripts()) return failed;

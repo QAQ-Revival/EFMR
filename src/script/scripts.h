@@ -217,6 +217,9 @@ public:
     // Views of the current bindings, valid until the next load. No script
     // evaluation, variable reads or disk access.
     void hotkeys(control::Hotkeys &out,const control::RuntimeKeys &runtime) const;
+    // Relative source paths in load order, including joined entry parts.
+    // Frame thread only. Views remain valid until the next load.
+    std::span<const std::string_view> loaded_files() const;
     float value(std::string name) const;
     bool defined(std::string name) const;
 };

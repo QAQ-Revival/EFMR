@@ -12,7 +12,7 @@ constexpr std::array<std::string_view,19> errorNames{
     "", "malformed", "version", "too_long", "unknown_command", "not_ready", "stale", "not_found", "unsupported",
     "inactive", "unavailable", "range", "menu_disabled", "mods_hidden", "failed", "reload_failed", "too_large",
     "timeout", "closing"};
-constexpr std::array<std::string_view,8> commandNames{"status","reload","mods","list","key","button","slider","hotkeys"};
+constexpr std::array<std::string_view,9> commandNames{"status","reload","mods","list","key","button","slider","hotkeys","files"};
 
 bool valid_id(std::string_view id) {
     if (id.empty() || id.size()>MaxId) return false;
@@ -218,6 +218,9 @@ Parsed parse(std::string_view message) {
     } else if (name=="hotkeys") {
         r.command=Command::Hotkeys;
         valid=args.empty();
+    } else if (name=="files") {
+        r.command=Command::Files;
+        valid=args.size()==2 && whole(args[0],r.generation) && whole(args[1],r.target);
     } else if (name=="mods") {
         r.command=Command::Mods;
         valid=args.size()==1 && (args[0]=="show" || args[0]=="hide");
@@ -239,6 +242,7 @@ Parsed parse(std::string_view message) {
 
 Error admit(const Request &request,const Status &status) {
     if (!status.ready) return Error::NotReady;
+    if (request.command==Command::Files) return request.generation==status.generation?Error::None:Error::Stale;
     if (request.command!=Command::Key && request.command!=Command::Button && request.command!=Command::Slider)
         return Error::None;
     if (request.generation!=status.generation) return Error::Stale;
@@ -294,6 +298,28 @@ std::string reload_reply(std::string_view id,const Reload &r) {
     w.field("generation",r.generation).field("scripts",r.scripts).field("nativeEntries",r.nativeEntries)
      .field("fallbackPacks",r.fallbackPacks).field("shaderConflicts",r.shaderConflicts)
      .field("failures",r.failures).field("unprovided",r.unprovided).key("ms").number(r.ms,1);
+    return w.close('}').take();
+}
+
+std::string files_reply(std::string_view id,uint32_t generation,uint32_t offset,std::span<const std::string_view> files) {
+    if (offset && offset>=files.size()) return error_reply(id,Error::Range);
+    auto w=head(id,true);
+    w.field("generation",generation).key("files").open('[');
+    size_t next=offset;
+    constexpr size_t tail=std::string_view("],\"next\":4294967295}").size();
+    while (next<files.size() && next-offset<512) {
+        const auto before=w.mark();
+        w.text(files[next]);
+        if (w.size()+tail>MaxReply) {
+            if (next==offset) return error_reply(id,Error::TooLarge);
+            w.rewind(before);
+            break;
+        }
+        ++next;
+    }
+    w.close(']').key("next");
+    if (next==files.size()) w.null();
+    else w.integer(next);
     return w.close('}').take();
 }
 
