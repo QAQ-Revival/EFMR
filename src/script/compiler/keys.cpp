@@ -87,6 +87,7 @@ void Compiler::load_key(const Section &section,Id key,const fs::path &dir) {
     else {
         binding.scope=space;
         binding.section=section.name;
+        binding.source={sourceFile,section.header};
         program.keys.push_back(std::move(binding));
         ++program.stats.keys;
     }

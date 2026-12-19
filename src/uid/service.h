@@ -9,6 +9,7 @@ namespace ef::uid {
 void configure(const std::filesystem::path &base,const Scripts &scripts,std::ostream &log);
 void sample_hud(const Frame &input);
 bool hud_hidden() noexcept;
+bool hud_shortcut_enabled() noexcept;
 void on_frame();
 void suspend();
 void report(std::ostream &log);

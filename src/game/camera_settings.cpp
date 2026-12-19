@@ -12,8 +12,6 @@ std::string_view trim(std::string_view s) {
     const auto start=s.find_first_not_of(" \t\r");
     return start==s.npos?std::string_view{}:s.substr(start,s.find_last_not_of(" \t\r")-start+1);
 }
-constexpr std::string_view names[KeyCount]={"forward","back","left","right","up","down","roll_left","roll_right",
-    "fast","reset","hold","toggle","focus_closer","focus_farther","blur_less","blur_more","path_add","path_play","path_clear"};
 constexpr const char *defaults[KeyCount]={"w","s","a","d","space","control","q","e","shift","home","f6","",
     "prior","next","subtract","add","insert","end","delete"};
 
@@ -110,7 +108,7 @@ Settings parse_settings(std::string_view text) {
             bit=speedBit<<(r-ranges);
             ok=number(value,r->low,r->high,s.speeds.*r->field);
         } else {
-            const auto k=unsigned(std::find(std::begin(names),std::end(names),key)-names);
+            const auto k=unsigned(std::find(std::begin(actionNames),std::end(actionNames),key)-actionNames);
             if (k==KeyCount) return invalid;
             bit=1ull<<k;
             if (value=="off") s.keys[k]=0;

@@ -5,6 +5,9 @@
 namespace ef {
 class Scripts;
 namespace camera {
+struct Settings;
+// Render thread only. The selected names and key codes after claims.
+const Settings &published_settings();
 // Free camera: while on, the game's own controls (keys, mouse, wheel, pad)
 // fly the main camera instead of the character, in the engine itself, so
 // culling, history matrices and motion vectors follow the new view.

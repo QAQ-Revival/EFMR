@@ -167,7 +167,7 @@ struct OverlayItem {
     std::array<float,4> clearColor{};
 };
 namespace script { struct Machine; }
-namespace control { struct Snapshot; }
+namespace control { struct Snapshot; struct Hotkeys; struct RuntimeKeys; }
 class Scripts {
     friend class ScriptReload;
     friend class ScriptSetup;
@@ -214,6 +214,9 @@ public:
     // Key bindings and native menu controls in the order that control
     // actions address them. Frame thread only.
     void describe(control::Snapshot &out);
+    // Views of the current bindings, valid until the next load. No script
+    // evaluation, variable reads or disk access.
+    void hotkeys(control::Hotkeys &out,const control::RuntimeKeys &runtime) const;
     float value(std::string name) const;
     bool defined(std::string name) const;
 };

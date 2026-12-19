@@ -72,6 +72,8 @@ void Machine::update_menus() {
                 }
             }
             if (!result.changes.valid) throw Fault{"invalid native menu action"};
+            panel.inputActive=result.inputActive;
+            panel.inputCharacter=event.character;
             for (auto edit:result.changes.writes) set(panel.variables.at(edit.field),edit.value);
             if (result.heldField!=menu::none) {
                 const auto id=panel.variables.at(result.heldField);
@@ -103,6 +105,7 @@ void Machine::update_menus() {
                 p[8]=item.uv.x;p[9]=item.uv.y;p[10]=item.uv.width;p[11]=item.uv.height;
             }
         } catch (const Fault &e) {
+            panel.inputActive=panel.inputCharacter=false;
             panel.controller.hide(menuFocus);
             record_fault(e.what);
             if (remote) remote->outcome=ControlAction::Failed;

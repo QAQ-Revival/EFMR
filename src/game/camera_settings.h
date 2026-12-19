@@ -9,6 +9,8 @@ namespace ef::camera {
 // Keyboard bindings, read with GetAsyncKeyState.
 enum Key : unsigned {Forward,Back,Left,Right,Up,Down,RollLeft,RollRight,Fast,Reset,Hold,Toggle,
     FocusCloser,FocusFarther,BlurLess,BlurMore,PathAdd,PathPlay,PathClear,KeyCount};
+inline constexpr std::string_view actionNames[KeyCount]={"forward","back","left","right","up","down","roll_left","roll_right",
+    "fast","reset","hold","toggle","focus_closer","focus_farther","blur_less","blur_more","path_add","path_play","path_clear"};
 // The depth of field keys, bound only with dof=on.
 inline constexpr Key dofKeys[]={FocusCloser,FocusFarther,BlurLess,BlurMore};
 // The keyframe keys, bound only with path=on.

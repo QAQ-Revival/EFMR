@@ -210,6 +210,7 @@ void sample_hud(const Frame &input) {
     if (s.hud.enabled()) s.hud.sample(input);
 }
 bool hud_hidden() noexcept {return ui().hud.hiding();}
+bool hud_shortcut_enabled() noexcept {return ui().hud.enabled();}
 
 void on_frame() {
     auto &s=ui();

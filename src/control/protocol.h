@@ -2,19 +2,22 @@
 #include "script/scripts.h"
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 // Requests and replies of the manager control pipe (docs/control.md).
 // Parsing, admission and formatting only, without Windows or Vulkan.
+namespace ef::camera {struct Settings;}
+namespace ef::menu {struct Binding;}
 namespace ef::control {
 constexpr unsigned Protocol=1;
 constexpr size_t MaxRequest=1024;
 constexpr size_t MaxReply=size_t(1)<<20;
 constexpr size_t MaxId=64;
 
-enum class Command : uint8_t { Status, Reload, Mods, List, Key, Button, Slider };
+enum class Command : uint8_t { Status, Reload, Mods, List, Key, Button, Slider, Hotkeys };
 enum class Error : uint8_t {
     None, Malformed, Version, TooLong, UnknownCommand, NotReady, Stale, NotFound, Unsupported,
     Inactive, Unavailable, Range, MenuDisabled, ModsHidden, Failed, ReloadFailed, TooLarge, Timeout, Closing
@@ -87,6 +90,46 @@ struct KeyItem {
 struct Snapshot {
     std::vector<KeyItem> keys;
     std::vector<MenuItem> menus;
+    // A large library can exceed the wire budget even without its text.
+    // In that case the VM omits inactive controls before reading actions.
+    size_t totalControls{};
+    bool truncated{};
+};
+
+// Render-thread views only. The runtime reports which shortcuts survived
+// configuration. An unbound shortcut is distinct from a lost claim.
+struct RuntimeKeys {
+    bool hud,mods,outline;
+    const camera::Settings &camera;
+};
+struct Hotkey {
+    std::string_view scope,section,type;
+    std::span<const std::string> keys,back;
+    uint32_t steps;
+    int current;
+    bool on;
+    std::optional<uint32_t> file;
+};
+struct HotMenu {
+    std::string_view scope,section;
+    bool active,open,character;
+    uint32_t page;
+    std::span<const menu::Binding> bindings;
+    std::optional<uint32_t> file;
+};
+struct Shortcut {
+    std::string id;
+    std::string_view key;
+    std::optional<uint32_t> index,binding; // script index, or menu index and binding
+    std::string_view row; // a higher-priority runtime shortcut
+};
+struct Hotkeys {
+    bool menuOnly{},menu{},outline{};
+    struct Camera {bool present{},enabled{},padToggle{},dof{},path{};} camera;
+    std::vector<std::string_view> files;
+    std::vector<Hotkey> keys;
+    std::vector<HotMenu> menus;
+    std::vector<Shortcut> shortcuts;
 };
 
 struct Reload {
@@ -102,8 +145,10 @@ std::string done_reply(std::string_view id);
 std::string status_reply(std::string_view id,std::string_view version,const Status &status);
 std::string mods_reply(std::string_view id,bool hidden,bool changed);
 std::string reload_reply(std::string_view id,const Reload &reload);
-// Falls back to a too_large error above MaxReply.
+// An oversize list returns a marked subset with original indices.
 std::string list_reply(std::string_view id,uint32_t generation,const Snapshot &snapshot);
+// A hotkey snapshot must fit in one reply or returns too_large.
+std::string hotkeys_reply(std::string_view id,uint32_t generation,bool hidden,const Hotkeys &snapshot);
 // The fixed log line, without a newline. requests joins identifiers with commas.
 std::string settled_line(std::string_view requests,const Reload &reload);
 }

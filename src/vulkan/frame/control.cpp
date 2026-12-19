@@ -1,4 +1,7 @@
 #include "control.h"
+#include "game/camera.h"
+#include "game/squad_fx.h"
+#include "uid/service.h"
 #include "vulkan/runtime_state.h"
 
 namespace ef::vk {
@@ -50,6 +53,15 @@ bool take_control() {
             const bool changed=rt->mods.set(request.alternate,rt->log);
             note(request,Error::None);
             reply(*exchange,control::mods_reply(request.id,rt->mods.hidden(),changed));
+            break;
+        }
+        case control::Command::Hotkeys: {
+            try {
+                control::Hotkeys snapshot;
+                rt->scripts.hotkeys(snapshot,{uid::hud_shortcut_enabled(),rt->mods.enabled(),squad::shortcut_enabled(),
+                                              camera::published_settings()});
+                reply(*exchange,control::hotkeys_reply(request.id,c.generation,rt->mods.hidden(),snapshot));
+            } catch (...) {reply(*exchange,control::error_reply(request.id,Error::Failed));}
             break;
         }
         case control::Command::List: {

@@ -17,6 +17,7 @@ namespace squad {
 // configure, sample, on_frame and report run on the render thread.
 void configure(const Scripts &scripts,std::ostream &log);
 void sample(const Frame &input,std::ostream &log);
+bool shortcut_enabled() noexcept;
 void on_frame();
 void report(std::ostream &log);
 }

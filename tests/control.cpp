@@ -1,4 +1,7 @@
 #include "control/pipe.h"
+#include "game/camera_settings.h"
+#include "game/squad_shortcut.h"
+#include "menu/controller.h"
 #include "script/mods_shortcut.h"
 #include <cmath>
 #include <fstream>
@@ -21,6 +24,8 @@ int protocol() {
     }
     CHECK(parse("efmr/1 r reload\n").request.command==Command::Reload && error("efmr/1 r reload\r\n")==Error::None);
     CHECK(parse("efmr/1 l list").request.command==Command::List);
+    CHECK(parse("efmr/1 h hotkeys").request.command==Command::Hotkeys && command_name(Command::Hotkeys)=="hotkeys");
+    CHECK(error("efmr/1 h hotkeys 0")==Error::Malformed);
     {
         const auto hide=parse("efmr/1 m mods hide"),show=parse("efmr/1 m mods show");
         CHECK(hide.error==Error::None && hide.request.alternate && show.error==Error::None && !show.request.alternate);
@@ -70,6 +75,8 @@ int protocol() {
     request.generation=4;
     status.hidden=true;
     CHECK(admit(request,status)==Error::ModsHidden);
+    request.command=Command::Hotkeys;
+    CHECK(admit(request,status)==Error::None);
     request.command=Command::Reload;
     CHECK(admit(request,status)==Error::None);
     request.command=Command::Mods;
@@ -125,8 +132,138 @@ int protocol() {
                     R"("primary":{"writes":[{"variable":"$o","kind":"cycle","operand":3,"value":1}],"page":null,"close":false,"run":true},)"
                     R"("secondary":null})")!=std::string::npos);
     CHECK(list.starts_with(R"({"protocol":1,"id":"l","ok":true,"generation":6,"keys":[{"index":0,)"));
+    CHECK(list.find("truncated")==list.npos);
+    // A reply exactly at the limit stays unchanged. An oversized first
+    // item must not prevent a later usable control from being returned.
+    snapshot.keys[0].section.assign(MaxReply-list.size(),'x');
+    CHECK(list_reply("l",6,snapshot).size()==MaxReply);
+    snapshot.menus[0].active=true;
+    snapshot.keys[0].section.clear();
     snapshot.keys[0].keys.assign(70000,std::string(20,'k'));
-    CHECK(list_reply("l",6,snapshot)==error_reply("l",Error::TooLarge));
+    const auto partial=list_reply("l",6,snapshot);
+    CHECK(partial.size()<=MaxReply && partial.ends_with("]}]}"));
+    CHECK(partial.find(R"("truncated":true,"totalKeys":1,"totalMenus":1,"totalControls":2,"keys":[])")!=partial.npos);
+    CHECK(partial.find(R"("controls":[{"id":1,"kind":"button")")!=partial.npos);
+    Hotkeys oversized;
+    oversized.keys.push_back({"scope","key","hold",snapshot.keys[0].keys});
+    CHECK(hotkeys_reply("h",6,false,oversized)==error_reply("h",Error::TooLarge));
+    return 0;
+}
+
+int large_library() {
+    const auto root=fs::absolute("control-large-case"),mods=root/"Mods";
+    fs::create_directories(mods);
+    std::ofstream(mods/"ef-vulkan.mod")<<"version=1\nrequires=base-textures,menu,menu-visuals\nentry=large.ini\n";
+    std::ofstream script(mods/"large.efvk");
+    script<<"namespace=Large\n[Constants]\nglobal $option=0\n[NativeActionSet]\nset=$option,1\n"
+          <<"[NativeActionPage]\npage=1\n";
+    for (int k=0;k<65;++k) script<<"[Key"<<k<<"]\nkey=f6\ntype="<<(k?"toggle":"hold")<<"\n";
+    // Same counts as the 26-pack library. Only the last menu is active.
+    for (int i=0;i<26;++i) {
+        script<<"[NativeMenu"<<i<<"]\nactive="<<(i==25)<<"\ntoggle=f7\n"
+              <<"panel=*,0,0,1,1,none\nbutton=*,0,0,1,1,none,NativeActionPage\n"
+              <<"button=*,0,0,1,1,none,NativeActionSet\nenabled_if=0\n";
+        for (int n=2;n<(i==25?477:479);++n) script<<"button=*,0,0,1,1,none,NativeActionSet\n";
+    }
+    script.close();
+    Scripts vm;
+    vm.load(mods);
+    CHECK(!vm.stats().fallbackPacks && vm.stats().keys==65);
+    camera::Settings camera;
+    Hotkeys h;
+    vm.hotkeys(h,{false,true,false,camera});
+    const auto keys=hotkeys_reply("h",9,false,h);
+    CHECK(h.menus.size()==26 && keys.size()<65536 && keys.find("controls")==keys.npos);
+    Snapshot s;
+    vm.describe(s);
+    CHECK(s.truncated && s.totalControls==12452 && s.menus.size()==26);
+    CHECK(s.menus.front().controls.empty() && s.menus.back().controls.size()==475);
+    const auto list=list_reply("l",9,s);
+    CHECK(list.size()<=MaxReply && list.ends_with("]}]}"));
+    CHECK(list.find(R"("truncated":true,"totalKeys":65,"totalMenus":26,"totalControls":12452)")!=list.npos);
+    CHECK(list.find(R"("keys":[{"index":1,)")!=list.npos && list.find(R"("menus":[{"index":25,)")!=list.npos);
+    CHECK(list.find(R"("controls":[{"id":4,)")!=list.npos && list.find(R"("id":478,)")!=list.npos);
+    std::cout<<"65 keys, 26 menus, 12452 controls: hotkeys="<<keys.size()<<" list="<<list.size()<<" bytes\n";
+    ControlAction choose{ControlAction::Button,25,478};
+    Frame frame{0,0,0,1000,500};
+    frame.actions={&choose,1};
+    vm.present(frame);
+    CHECK(choose.outcome==ControlAction::Applied && vm.value("$\\large\\option")==1);
+    // Force the compact output itself past the limit. Only whole controls
+    // survive, including when an image name grows through JSON escaping.
+    for (auto &c:s.menus.back().controls) c.image.assign(1600,'"');
+    const auto full=list_reply("l",9,s);
+    CHECK(full.size()<=MaxReply && full.size()>MaxReply-4096 && full.ends_with("]}]}"));
+    CHECK(full.find(R"("id":4,)")!=full.npos && full.find(R"("id":478,)")==full.npos);
+    return 0;
+}
+
+int hotkeys() {
+    const auto root=fs::absolute("hotkeys-case"),mods=root/"Mods",pack=mods/"Role"/"Pack";
+    fs::create_directories(pack);
+    std::ofstream(pack/"ef-vulkan.mod")<<"version=1\nrequires=base-textures,menu,menu-input,entry-parts\nentry=main.ini\npart=panel.efpart\n";
+    std::ofstream(pack/"main.ini")<<"[KeyReplaced]\nkey=f9\n";
+    std::ofstream(pack/"main.efvk")<<R"(namespace=Shared
+[KeyCycle]
+type=cycle
+key=ctrl f7
+back=vk_f6 no_modifiers
+$private=1,2,3
+[KeyAction]
+key=ps_cross
+)";
+    std::ofstream(pack/"panel.efpart")<<R"([NativeMenuOne]
+active=1
+character=0
+opener=10,10,30,30,none
+shortcut=0,f7
+active_shortcut=2,f8,ps_circle
+move=-1,2,ps_dpad_left
+panel=*,0,0,10,10,none
+)";
+    std::ofstream(pack/"skip.ini")<<"condition=0\n[KeySkip]\nkey=f8\n";
+    std::ofstream(pack/"unused.ini")<<"[Constants]\nglobal $extra=1\n";
+    std::ofstream(pack/"other.vkini")<<"namespace=Shared\n[KeyOther]\nkey=y\n";
+    std::ofstream(pack/"private.ini")<<"namespace=C:\\Users\\private\\bad.ini\n[KeyHidden]\nkey=z\n";
+    std::ofstream(root/"efmr-options.ini")<<"[native]\nhud_key=f6\nmods_key=f7\noutline=on\noutline_key=f9\n";
+    Scripts vm;
+    vm.load(mods);
+    Frame f{0,0,0,1000,500};
+    vm.present(f);
+    std::ostringstream log;
+    ModsShortcut modsKey;
+    squad::Shortcut outline;
+    modsKey.configure(vm,log);
+    outline.configure(vm,log);
+    CHECK(!modsKey.enabled() && outline.enabled());
+    auto cam=camera::parse_settings("[camera]\ntoggle=f9\nhold=f8\n");
+    CHECK(cam.valid);
+    // Published camera keys keep their names after losing a conflict.
+    cam.keys[camera::Toggle]=cam.keys[camera::Hold]=0;
+    Hotkeys h;
+    vm.hotkeys(h,{false,modsKey.enabled(),outline.enabled(),cam});
+    CHECK(h.files.size()==4 && h.keys.size()==4 && h.menus.size()==1 && h.outline);
+    CHECK(h.keys[0].file==h.keys[1].file && h.keys[0].scope==h.keys[2].scope && h.keys[0].file!=h.keys[2].file);
+    CHECK(h.files.at(*h.keys[0].file)==R"(Mods\Role\Pack\main.efvk)" && h.files.at(*h.keys[2].file).ends_with("other.vkini"));
+    CHECK(h.files.at(*h.menus[0].file)==R"(Mods\Role\Pack\panel.efpart)" && h.keys[3].scope.empty());
+    CHECK(h.menus[0].bindings.size()==7 && h.menus[0].active && !h.menus[0].open);
+    const auto json=hotkeys_reply("h",7,false,h);
+    auto has=[&](std::string_view s){return json.find(s)!=json.npos;};
+    CHECK(has(R"("generation":7,"hidden":false,"menuOnly":false,"menu":true,"outline":true)"));
+    CHECK(has(R"("keys":["ps_cross","xb_a","ns_b"])"));
+    CHECK(has(R"("event":"shortcut","chords":["f7"],"page":0,"enabled":false)"));
+    CHECK(has(R"("event":"active_shortcut","chords":["f8","ps_circle","xb_b","ns_a"],"page":2,"enabled":true)"));
+    CHECK(has(R"("event":"move","chords":["ps_dpad_left","xb_dpad_left","ns_dpad_left"],"dx":-1,"dy":2)"));
+    CHECK(has(R"("event":"open_at")") && has(R"("event":"close","chords":["escape"])"));
+    CHECK(has(R"("id":"framework:hud_key","key":"f6","disabledBy":{"key":0})"));
+    CHECK(has(R"("id":"framework:mods_key","key":"f7","disabledBy":{"menu":0,"binding":0})"));
+    CHECK(has(R"("id":"framework:outline_key","key":"f9","disabledBy":null)"));
+    CHECK(has(R"("id":"camera:toggle","key":"f9","disabledBy":{"row":"framework:outline_key"})"));
+    CHECK(has(R"("id":"camera:hold","key":"f8","disabledBy":{"menu":0,"binding":1})"));
+    CHECK(!has("private\\") && !has("$private") && !has("skip.ini") && !has("unused.ini") && !has("keyreplaced"));
+    CHECK(!has("controls") && !has("variables") && !has("writes") && !has("Users"));
+    CHECK(hotkeys_reply("h",7,true,h).find(R"("page":2,"enabled":false)")!=std::string::npos);
+    CHECK(!vm.stats().keyActivations && !vm.stats().errors);
     return 0;
 }
 
@@ -287,11 +424,17 @@ set=$flag,1
     vm.load(mods);
     shortcut.configure(vm,log);
     CHECK(!vm.options().menuOnly && vm.uses_single_key("f8") && !shortcut.enabled());
+    Hotkeys h;
+    camera::Settings camera;
+    vm.hotkeys(h,{false,shortcut.enabled(),false,camera});
+    CHECK(h.shortcuts.size()==3 && h.shortcuts[1].index==0 && !h.shortcuts[1].binding);
     std::ofstream(root/"efmr-options.ini")<<"[native]\nmods_key=f8\nmenu_only=on\n";
     vm.load(mods);
     shortcut.configure(vm,log);
     CHECK(vm.options().valid && vm.options().menuOnly && !vm.uses_single_key("f8") && shortcut.enabled());
     CHECK(vm.uses_single_key("f7"));
+    vm.hotkeys(h,{false,shortcut.enabled(),false,camera});
+    CHECK(h.menuOnly && !h.shortcuts[1].index && h.shortcuts[1].row.empty());
     run({});
     for (const char *pressed:{"f8","f6","j","t","h"}) {run({},{pressed});run({});}
     CHECK(!value("$\\test\\cyc") && !value("$\\test\\act") && !value("$\\test\\tog") && !value("$\\test\\hold"));
@@ -304,6 +447,8 @@ set=$flag,1
     std::ofstream(root/"efmr-options.ini")<<"[native]\nmenu=off\n";
     vm.load(mods);
     CHECK(run({button(1)})[0].outcome==ControlAction::MenuDisabled);
+    vm.hotkeys(h,{false,true,false,camera});
+    CHECK(!h.menu && !h.menus[0].active && !vm.uses_single_key("f7"));
     for (const char *bad:{"[native]\nmenu_only=yes\n","[native]\nmenu_only=on\nmenu_only=off\n"}) {
         std::ofstream(root/"efmr-options.ini")<<bad;
         vm.load(mods);
@@ -354,6 +499,7 @@ int pipe_pair() {
     CHECK(client!=INVALID_HANDLE_VALUE);
     CHECK(transact(client,"efmr/1 s status")==status_reply("s","1.1.0.0 test",Status{}));
     CHECK(transact(client,"efmr/1 l list")==error_reply("l",Error::NotReady));
+    CHECK(transact(client,"efmr/1 h hotkeys")==error_reply("h",Error::NotReady));
     CHECK(transact(client,"hello")==error_reply({},Error::Malformed));
     CHECK(transact(client,"efmr/9 v status")==error_reply("v",Error::Version));
     CHECK(transact(client,std::string(5000,'x'))==error_reply({},Error::TooLong));
@@ -428,6 +574,8 @@ int pipe_pair() {
 
 int main() {
     if (const int failed=protocol()) return failed;
+    if (const int failed=hotkeys()) return failed;
+    if (const int failed=large_library()) return failed;
     if (const int failed=scripts()) return failed;
     if (const int failed=pipe_pair()) return failed;
     std::cout<<"control ok\n";

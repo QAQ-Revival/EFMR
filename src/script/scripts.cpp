@@ -31,6 +31,9 @@ void Scripts::load(const fs::path &mods) {
 void Scripts::set_dispatch(Dispatch d) { impl->dispatch=std::move(d); }
 const NativeOptions &Scripts::options() const {return impl->options;}
 bool Scripts::uses_single_key(std::string_view key) const {
+    return impl->single_key_owner(key).has_value();
+}
+std::optional<script::Machine::KeyClaim> script::Machine::single_key_owner(std::string_view key) const {
     auto matches=[&](const auto &binding) {
         for (std::string_view chord:binding.chords) {
             bool found=false,other=false;
@@ -48,12 +51,15 @@ bool Scripts::uses_single_key(std::string_view key) const {
         return false;
     };
     // Script keys do not respond while menus have sole control.
-    if (!impl->options.menuOnly) for (const auto &action:impl->program.keys)
-        if (matches(action.forward) || matches(action.back)) return true;
-    if (!impl->options.menu) return false;
-    for (const auto &menu:impl->program.menus)
-        for (const auto &binding:menu.controller.bindings()) if (matches(binding)) return true;
-    return false;
+    if (!options.menuOnly) for (u32 i=0;i<program.keys.size();++i) {
+        const auto &action=program.keys[i];
+        if (matches(action.forward) || matches(action.back)) return KeyClaim{i,{}};
+    }
+    if (options.menu) for (u32 i=0;i<program.menus.size();++i) {
+        const auto &bindings=program.menus[i].controller.bindings();
+        for (u32 j=0;j<bindings.size();++j) if (matches(bindings[j])) return KeyClaim{i,j};
+    }
+    return {};
 }
 bool Scripts::reads_game_texture(u32 width,u32 height) const {
     return impl->program.computeExtents.contains((uint64_t(width)<<32)|height);

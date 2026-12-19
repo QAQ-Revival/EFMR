@@ -1,4 +1,5 @@
 #include "protocol.h"
+#include "menu/controller.h"
 #include <array>
 #include <charconv>
 #include <cmath>
@@ -11,7 +12,7 @@ constexpr std::array<std::string_view,19> errorNames{
     "", "malformed", "version", "too_long", "unknown_command", "not_ready", "stale", "not_found", "unsupported",
     "inactive", "unavailable", "range", "menu_disabled", "mods_hidden", "failed", "reload_failed", "too_large",
     "timeout", "closing"};
-constexpr std::array<std::string_view,7> commandNames{"status","reload","mods","list","key","button","slider"};
+constexpr std::array<std::string_view,8> commandNames{"status","reload","mods","list","key","button","slider","hotkeys"};
 
 bool valid_id(std::string_view id) {
     if (id.empty() || id.size()>MaxId) return false;
@@ -49,7 +50,7 @@ class Writer {
     void quote(std::string_view s) {
         constexpr std::string_view hex="0123456789abcdef";
         out+='"';
-        for (size_t i=0;i<s.size();) {
+        for (size_t i=0;i<s.size() && out.size()<=MaxReply;) {
             const auto c=uint8_t(s[i]);
             if (c<0x80) {
                 if (c=='"' || c=='\\') {out+='\\';out+=char(c);}
@@ -72,6 +73,9 @@ class Writer {
         out+='"';
     }
 public:
+    struct Mark {size_t size;bool comma;};
+    Mark mark() const {return {out.size(),comma};}
+    void rewind(Mark m) {out.resize(m.size);comma=m.comma;}
     Writer &open(char brace) {separate();out+=brace;comma=false;return *this;}
     Writer &close(char brace) {out+=brace;comma=true;return *this;}
     Writer &key(std::string_view name) {separate();quote(name);out+=':';comma=false;return *this;}
@@ -115,11 +119,50 @@ Writer head(std::string_view id,bool ok) {
     return w;
 }
 
+void strings(Writer &w,std::span<const std::string> values) {
+    w.open('[');
+    for (const auto &value:values) {
+        w.text(value);
+        if (w.size()>MaxReply) break;
+    }
+    w.close(']');
+}
+
+void key_fields(Writer &w,size_t index,const auto &k) {
+    w.open('{').field("index",index).field("scope",std::string_view(k.scope)).field("section",std::string_view(k.section))
+     .field("type",std::string_view(k.type)).key("keys");
+    strings(w,k.keys);
+    w.key("back");
+    strings(w,k.back);
+    w.field("steps",k.steps).key("current");
+    if (k.current>=0) w.integer(k.current);
+    else w.null();
+    w.field("on",k.on);
+}
+
+std::string_view event_name(const menu::Binding &b) {
+    using enum menu::Event;
+    switch (b.event) {
+    case Toggle:return "toggle";
+    case OpenAt:return "open_at";
+    case Shortcut:return b.gate==menu::Gate::Active?"active_shortcut":"shortcut";
+    case Primary:return "primary";
+    case Secondary:return "secondary";
+    case Hold:return "hold";
+    case Move:return "move";
+    case Accept:return "accept";
+    case Alternate:return "alternate";
+    case Close:return "close";
+    }
+    return {};
+}
+
 void action_json(Writer &w,const std::optional<Action> &action) {
     if (!action) {w.null();return;}
     static constexpr std::array<std::string_view,4> kinds{"set","cycle","copy","other"};
     w.open('{').key("writes").open('[');
     for (const auto &write:action->writes) {
+        if (w.size()>MaxReply) break;
         w.open('{').field("variable",std::string_view(write.variable)).field("kind",kinds[write.kind]);
         if (write.kind==Write::Set || write.kind==Write::Cycle) w.field("operand",write.operand);
         w.field("value",write.value).close('}');
@@ -171,6 +214,9 @@ Parsed parse(std::string_view message) {
     bool valid=false;
     if (name=="status" || name=="reload" || name=="list") {
         r.command=name=="status"?Command::Status:name=="reload"?Command::Reload:Command::List;
+        valid=args.empty();
+    } else if (name=="hotkeys") {
+        r.command=Command::Hotkeys;
         valid=args.empty();
     } else if (name=="mods") {
         r.command=Command::Mods;
@@ -251,29 +297,103 @@ std::string reload_reply(std::string_view id,const Reload &r) {
     return w.close('}').take();
 }
 
-std::string list_reply(std::string_view id,uint32_t generation,const Snapshot &snapshot) {
+std::string hotkeys_reply(std::string_view id,uint32_t generation,bool hidden,const Hotkeys &s) {
     auto w=head(id,true);
-    w.field("generation",generation).key("keys").open('[');
-    for (size_t i=0;i<snapshot.keys.size() && w.size()<=MaxReply;++i) {
-        const auto &k=snapshot.keys[i];
-        w.open('{').field("index",i).field("scope",std::string_view(k.scope)).field("section",std::string_view(k.section))
-         .field("type",std::string_view(k.type)).key("keys").open('[');
-        for (const auto &chord:k.keys) w.text(chord);
-        w.close(']').key("back").open('[');
-        for (const auto &chord:k.back) w.text(chord);
-        w.close(']').field("steps",k.steps).key("current");
-        if (k.current>=0) w.integer(k.current);
+    const auto &cam=s.camera;
+    w.field("generation",generation).field("hidden",hidden).field("menuOnly",s.menuOnly).field("menu",s.menu)
+     .field("outline",s.outline).key("camera").open('{').field("present",cam.present).field("enabled",cam.enabled)
+     .field("padToggle",cam.padToggle).field("dof",cam.dof).field("path",cam.path).close('}').key("files").open('[');
+    for (auto path:s.files) {
+        w.text(path);
+        if (w.size()>MaxReply) return error_reply(id,Error::TooLarge);
+    }
+    auto file=[&](std::optional<uint32_t> index) {
+        w.key("file");
+        if (index) w.integer(*index);
         else w.null();
-        w.field("on",k.on).key("variables").open('[');
-        for (const auto &v:k.variables) w.open('{').field("name",std::string_view(v.name)).field("value",v.value).close('}');
-        w.close(']').close('}');
+    };
+    w.close(']').key("keys").open('[');
+    for (size_t i=0;i<s.keys.size();++i) {
+        key_fields(w,i,s.keys[i]);
+        file(s.keys[i].file);
+        w.close('}');
+        if (w.size()>MaxReply) return error_reply(id,Error::TooLarge);
     }
     w.close(']').key("menus").open('[');
-    for (size_t i=0;i<snapshot.menus.size() && w.size()<=MaxReply;++i) {
+    for (size_t i=0;i<s.menus.size();++i) {
+        const auto &m=s.menus[i];
+        w.open('{').field("index",i).field("scope",m.scope).field("section",m.section)
+         .field("active",m.active).field("open",m.open).field("page",m.page);
+        file(m.file);
+        w.key("bindings").open('[');
+        for (const auto &b:m.bindings) {
+            w.open('{').field("event",event_name(b)).key("chords");
+            strings(w,b.chords);
+            if (b.event==menu::Event::Shortcut) w.field("page",b.page);
+            if (b.event==menu::Event::Move) w.field("dx",b.step.x).field("dy",b.step.y);
+            w.field("enabled",!hidden && b.enabled(m.active,m.open,m.character)).close('}');
+            if (w.size()>MaxReply) return error_reply(id,Error::TooLarge);
+        }
+        w.close(']').close('}');
+    }
+    w.close(']').key("shortcuts").open('[');
+    for (const auto &item:s.shortcuts) {
+        w.open('{').field("id",std::string_view(item.id)).field("key",item.key).key("disabledBy");
+        if (item.binding) w.open('{').field("menu",*item.index).field("binding",*item.binding).close('}');
+        else if (item.index) w.open('{').field("key",*item.index).close('}');
+        else if (!item.row.empty()) w.open('{').field("row",item.row).close('}');
+        else w.null();
+        w.close('}');
+    }
+    w.close(']').close('}');
+    return w.size()>MaxReply?error_reply(id,Error::TooLarge):w.take();
+}
+
+namespace {
+bool useful(const std::optional<Action> &action) {
+    return action && (action->run || !action->writes.empty());
+}
+
+// Roll back complete items only. The compact pass reserves the closing
+// brackets before accepting an item, including the empty menus array.
+bool write_list(Writer &w,const Snapshot &snapshot,bool compact) {
+    if (compact) {
+        size_t total=snapshot.totalControls;
+        if (!snapshot.truncated) {
+            total=0;
+            for (const auto &m:snapshot.menus) total+=m.controls.size();
+        }
+        w.field("truncated",true).field("totalKeys",snapshot.keys.size())
+         .field("totalMenus",snapshot.menus.size()).field("totalControls",total);
+    }
+    w.key("keys").open('[');
+    for (size_t i=0;i<snapshot.keys.size();++i) {
+        const auto &k=snapshot.keys[i];
+        if (compact && (k.type=="hold" || k.keys.empty())) continue;
+        const auto before=w.mark();
+        key_fields(w,i,k);
+        w.key("variables").open('[');
+        for (const auto &v:k.variables) {
+            if (w.size()>MaxReply) break;
+            w.open('{').field("name",std::string_view(v.name)).field("value",v.value).close('}');
+        }
+        w.close(']').close('}');
+        if (w.size()+std::string_view("],\"menus\":[]}").size()>MaxReply) {
+            if (!compact) return false;
+            w.rewind(before);
+        }
+    }
+    w.close(']').key("menus").open('[');
+    for (size_t i=0;i<snapshot.menus.size();++i) {
         const auto &m=snapshot.menus[i];
+        if (compact && !m.active) continue;
+        const auto menuStart=w.mark();
         w.open('{').field("index",i).field("scope",std::string_view(m.scope)).field("section",std::string_view(m.section))
          .field("active",m.active).field("open",m.open).field("page",m.page).key("controls").open('[');
+        const auto empty=w.size();
         for (const auto &c:m.controls) {
+            if (compact && (!c.enabled || (!c.slider && !useful(c.primary) && !useful(c.secondary)))) continue;
+            const auto before=w.mark();
             w.open('{').field("id",c.id).field("kind",c.slider?"slider":"button").key("page");
             if (c.page) w.integer(*c.page);
             else w.null();
@@ -291,11 +411,31 @@ std::string list_reply(std::string_view id,uint32_t generation,const Snapshot &s
                 action_json(w,c.secondary);
             }
             w.close('}');
+            if (w.size()+4>MaxReply) {
+                if (!compact) return false;
+                w.rewind(before);
+                // No control can fit in less than 90 bytes.
+                if (w.size()+90>MaxReply) break;
+            }
         }
+        if (compact && w.size()==empty) {w.rewind(menuStart);continue;}
         w.close(']').close('}');
+        if (w.size()+2>MaxReply) return false;
     }
     w.close(']').close('}');
-    if (w.size()>MaxReply) return error_reply(id,Error::TooLarge);
+    return true;
+}
+}
+
+std::string list_reply(std::string_view id,uint32_t generation,const Snapshot &snapshot) {
+    auto w=head(id,true);
+    w.field("generation",generation);
+    const auto start=w.mark();
+    if (!snapshot.truncated && write_list(w,snapshot,false)) return w.take();
+    // Reuse the same allocation when escaped strings or action details
+    // put an otherwise small list over the limit.
+    w.rewind(start);
+    if (!write_list(w,snapshot,true)) return error_reply(id,Error::TooLarge);
     return w.take();
 }
 

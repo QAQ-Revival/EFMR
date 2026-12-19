@@ -138,6 +138,7 @@ struct Result {
     std::vector<Item> items;
     Id heldField=none;
     RemoteResult remote=RemoteResult::None;
+    bool inputActive{};
 };
 
 struct Status {

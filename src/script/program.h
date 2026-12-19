@@ -176,6 +176,9 @@ struct KeyButton {
     float since{};
     bool sampled{},pressed{};
 };
+// The section header identifies the declaring part even when its first
+// directive is in the next part of a joined entry.
+struct SectionSource {u32 file{},line{};};
 struct Key {
     enum Type { Activate, Hold, Toggle, Cycle, Triggered } type=Activate;
     KeyButton forward,back;
@@ -185,6 +188,7 @@ struct Key {
     bool wrap=true,smart=true,on{};
     // The declaring file's namespace or path and the section name.
     string scope,section;
+    SectionSource source;
     bool restores() const {return type==Hold || type==Toggle || type==Triggered;}
 };
 struct Preset {
@@ -215,6 +219,8 @@ struct NativeMenu {
     Id held{};
     std::array<Id,6> outputs{};
     string scope,section;
+    SectionSource source;
+    bool inputActive{},inputCharacter{};
 };
 
 // Compiled command lists, lookups and the symbols they reference. The

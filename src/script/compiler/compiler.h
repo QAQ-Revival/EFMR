@@ -5,7 +5,7 @@
 
 namespace ef::script {
 // Source line numbers follow lines when the section was read from a file.
-struct Section { string name; std::vector<string> lines; std::vector<u32> numbers; };
+struct Section { string name; std::vector<string> lines; std::vector<u32> numbers; u32 header{}; };
 struct File {
     string ns;
     // Paths relative to the Mods parent, for diagnostics. Appended entry

@@ -240,6 +240,7 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
     }
     result.remote=remote==RemoteResult::Applied && !result.changes.valid?RemoteResult::Failed:remote;
     result.open=open;result.page=page;result.pad=pad;
+    result.inputActive=active;
     const auto render=[&](const Control &c,bool highlighted,bool dragging,bool opener=false) {
         Rect uv{0,0,1,1};
         const auto r=opener?geometry.opener:geometry.bounds(c,&uv);

@@ -49,6 +49,7 @@ File read_file(const fs::path &path,const fs::path &base,const JoinedEntries &jo
         if (line.empty()) continue;
         if (line.front()=='[' && line.back()==']') {
             f.sections.push_back({lower(trim(SV(line).substr(1,line.size()-2)))});
+            f.sections.back().header=number;
         } else if (!f.sections.empty()) {
             f.sections.back().lines.emplace_back(std::move(line));
             f.sections.back().numbers.push_back(number);

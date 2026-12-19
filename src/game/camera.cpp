@@ -1152,6 +1152,8 @@ void configure(const std::filesystem::path &base,const Scripts &scripts,std::ost
     } else if (!needed && state==State::Pending) s.state.store(State::Idle);
 }
 
+const Settings &published_settings() {return cam().published;}
+
 void on_frame() {
     auto &s=cam();
     const auto state=s.state.load();

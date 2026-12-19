@@ -1,14 +1,121 @@
 #include "machine.h"
 #include "control/protocol.h"
+#include "game/camera_settings.h"
 #include <algorithm>
 #include <cmath>
 #include <variant>
 
 namespace ef {
+namespace {
+constexpr std::array<std::string_view,5> types{"activate","hold","toggle","cycle","triggered"};
+
+bool listed(const menu::Control &c) {
+    return c.slider || (!c.pad && (c.primary!=menu::none || c.secondary!=menu::none));
+}
+
+// Mandatory JSON fields give a lower bound even before escaping and
+// formatting numbers. Count shared symbol names at each use so a repeated
+// long name cannot induce a large number of copies on the frame thread.
+constexpr size_t minControlBytes=90;
+size_t minimum_bytes(const script::Program &p,const script::NativeMenu &panel,const menu::Control &c) {
+    size_t bytes=minControlBytes;
+    auto name=[&](menu::Id field){return p.symbols[panel.variables.at(field)].name.size();};
+    if (c.image!=menu::none) bytes+=p.symbols[c.image].name.size();
+    if (c.slider) return bytes+name(c.slider->field);
+    const auto &actions=panel.controller.definition().actions;
+    for (auto index:{c.primary,c.secondary}) if (index<actions.size()) {
+        bytes+=40; // action object instead of null
+        for (const auto &write:actions[index].fields) {
+            bytes+=32+name(write.field);
+            if (bytes>control::MaxReply) return bytes;
+        }
+    }
+    return bytes;
+}
+
+// Namespaces may be written by the author. Keep absolute paths and
+// references outside the runtime out of both scope and the file table.
+std::string_view relative_name(std::string_view name) {
+    if (name.empty() || name.starts_with('/') || name.starts_with('\\') || name.find(':')!=name.npos) return {};
+    for (auto rest=name;!rest.empty();) {
+        const auto end=rest.find_first_of("/\\");
+        if (rest.substr(0,end)=="..") return {};
+        if (end==rest.npos) break;
+        rest.remove_prefix(end+1);
+    }
+    return name;
+}
+}
+
+void Scripts::hotkeys(control::Hotkeys &out,const control::RuntimeKeys &runtime) const {
+    const auto &vm=*impl;
+    const auto &p=vm.program;
+    const auto &o=vm.options;
+    out={};
+    out.menuOnly=o.menuOnly;
+    out.menu=o.menu;
+    out.outline=o.outline;
+    std::unordered_map<std::string_view,u32> files;
+    auto file=[&](script::SectionSource site) -> std::optional<u32> {
+        const auto &source=p.sources.at(site.file);
+        std::string_view path=source.path;
+        for (const auto &[line,part]:source.parts) {
+            if (line>site.line) break;
+            path=part;
+        }
+        if (relative_name(path).empty()) return {};
+        auto [it,added]=files.try_emplace(path,u32(out.files.size()));
+        if (added) out.files.push_back(path);
+        return it->second;
+    };
+    out.keys.reserve(p.keys.size());
+    for (const auto &key:p.keys)
+        out.keys.push_back({relative_name(key.scope),key.section,types[key.type],key.forward.chords,key.back.chords,
+                            u32(key.steps.size()),key.current,key.on,file(key.source)});
+    out.menus.reserve(p.menus.size());
+    for (const auto &panel:p.menus)
+        out.menus.push_back({relative_name(panel.scope),panel.section,panel.inputActive,
+                             panel.controller.status(vm.menuFocus).open,panel.inputCharacter,
+                             panel.controller.current_page(),panel.controller.bindings(),file(panel.source)});
+
+    // Only look up a winner when configuration actually cleared the key.
+    // An inactive menu still reserves its binding until the next reload.
+    auto shortcut=[&](std::string id,std::string_view key,bool lost) {
+        auto &s=out.shortcuts.emplace_back();
+        s.id=std::move(id);
+        s.key=key.empty()?"off":key;
+        if (key.empty() || !lost) return;
+        if (const auto owner=vm.single_key_owner(key)) {
+            s.index=owner->index;
+            s.binding=owner->binding;
+        } else if (key==o.hudKey) s.row="framework:hud_key";
+        else if (key==o.modsKey) s.row="framework:mods_key";
+        else if (o.outline && key==o.outlineKey) s.row="framework:outline_key";
+    };
+    shortcut("framework:hud_key",o.hudKey,!runtime.hud);
+    shortcut("framework:mods_key",o.modsKey,!runtime.mods);
+    shortcut("framework:outline_key",o.outlineKey,o.outline && !runtime.outline);
+    const auto &c=runtime.camera;
+    if (!c.present) return;
+    out.camera={true,c.enabled,c.padToggle,c.dof,c.path};
+    for (unsigned i=0;i<camera::KeyCount;++i)
+        shortcut("camera:"+std::string(camera::actionNames[i]),c.names[i],!c.keys[i]);
+}
+
 void Scripts::describe(control::Snapshot &out) {
     auto &vm=*impl;
     const auto &p=vm.program;
     out={};
+    size_t minimum=0;
+    for (const auto &panel:p.menus) {
+        const auto &model=panel.controller.definition();
+        for (const auto &c:model.controls) if (listed(c)) {
+            ++out.totalControls;
+            if (minimum<=control::MaxReply) minimum+=minimum_bytes(p,panel,c);
+        }
+    }
+    out.truncated=minimum>control::MaxReply;
+    size_t remaining=control::MaxReply;
     // Reads never change a value. A faulting expression reports NaN or false.
     auto value=[&](script::Id id) -> float {
         vm.budget=500000;
@@ -22,7 +129,6 @@ void Scripts::describe(control::Snapshot &out) {
             return std::isfinite(x) && x!=0;
         } catch (const script::Fault &) {return false;}
     };
-    static constexpr std::array<std::string_view,5> types{"activate","hold","toggle","cycle","triggered"};
     for (const auto &key:p.keys) {
         auto &item=out.keys.emplace_back();
         item.scope=key.scope;
@@ -70,14 +176,27 @@ void Scripts::describe(control::Snapshot &out) {
         item.active=vm.options.menu && condition(panel.enabled);
         item.open=panel.controller.status(vm.menuFocus).open;
         item.page=panel.controller.current_page();
+        if (out.truncated && !item.active) continue;
+        auto changes=[&](menu::Id id) {
+            return id<model.actions.size() && (!model.actions[id].fields.empty() || model.actions[id].command!=menu::none);
+        };
         for (const auto &c:model.controls) {
+            if (!listed(c)) continue;
             const bool slider=c.slider.has_value();
-            if (!slider && (c.pad || (c.primary==menu::none && c.secondary==menu::none))) continue;
+            if (out.truncated && remaining<minControlBytes) break;
+            if (out.truncated && !slider && !changes(c.primary) && !changes(c.secondary)) continue;
+            const bool enabled=c.visible && c.enabled && condition(c.visibleIf) && condition(c.enabledIf);
+            if (out.truncated) {
+                if (!enabled) continue;
+                const auto bytes=minimum_bytes(p,panel,c);
+                if (bytes>remaining) continue;
+                remaining-=bytes;
+            }
             auto &control=item.controls.emplace_back();
             control.id=c.id;
             if (c.page!=menu::none) control.page=c.page;
             if (c.image!=menu::none) control.image=p.symbols[c.image].name;
-            control.enabled=c.visible && c.enabled && condition(c.visibleIf) && condition(c.enabledIf);
+            control.enabled=enabled;
             control.slider=slider;
             if (slider) {
                 const auto &s=*c.slider;

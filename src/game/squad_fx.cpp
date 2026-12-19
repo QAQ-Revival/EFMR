@@ -736,6 +736,7 @@ void configure(const Scripts &scripts,std::ostream &log) {
 }
 
 void sample(const Frame &input,std::ostream &log) {fx().shortcut.sample(input,log);}
+bool shortcut_enabled() noexcept {return fx().shortcut.enabled();}
 
 void on_frame() {
     auto &s=fx();

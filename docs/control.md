@@ -51,6 +51,7 @@ Clients should ignore unknown fields, which future versions may add.
 | `status` | Reports the runtime version and state. |
 | `reload` | Reloads the scripts as F10 does and replies when the reload has settled. |
 | `mods hide`, `mods show` | Hides or shows every mod, as `mods_key` does. |
+| `hotkeys` | Lists the loaded key bindings, their source files and shortcut conflicts. |
 | `list` | Lists script keys and native menu controls. |
 | `key <generation> <key> [back]` | Uses a script key once. |
 | `button <generation> <menu> <control> [secondary]` | Uses a native menu button. |
@@ -103,6 +104,38 @@ The pipe answers `status` itself, even before the game's first frame or while th
 
 `changed` is `false` if the mods were already in the requested state. A reload shows the mods again.
 
+### hotkeys
+
+Send `efmr/1 h hotkeys` to inspect the current bindings. Older runtimes return `unknown_command`. A client can still use their `list` for script keys, subject to its size limit.
+
+The reply carries `generation`, `hidden`, `menuOnly`, `menu` and `outline` from the running game. `camera` contains the switches `present`, `enabled`, `padToggle`, `dof` and `path`. Changes to files on disk enter this snapshot only when the runtime loads them. This request never builds the menu control list, reads script variables or executes expressions.
+
+| Field | Meaning |
+|---|---|
+| `files` | Deduplicated UTF-8 paths relative to the runtime folder, with backslashes. Only files declaring a loaded key or menu appear. The path identifies the actual source of the section header, including a selected `.vkini`, `.efvk` or joined `.efpart`. |
+| `keys` | Script keys in the same order and format as the full `list`, with `file` in place of `variables`. |
+| `menus` | Each menu's `index`, `file`, `scope`, `section`, `active`, `open`, current `page` and `bindings` in runtime order. |
+| `shortcuts` | The HUD, mods and squad outline shortcuts and, when the camera settings are present, its keyboard bindings. |
+
+`file` is a zero-based index into `files`, or `null` if the source cannot be reported safely. Group by file even when several packages use the same namespace. An absolute or parent-relative scope becomes an empty string.
+
+Each binding has `event`, `chords` and `enabled`. The events are `toggle`, `open_at`, `primary`, `secondary`, `hold`, `accept`, `alternate`, `close`, `move`, `shortcut` and `active_shortcut`. The last two have a numeric target `page`, including zero. Movement has `dx` and `dy` in design pixels. The runtime includes default bindings and expands controller alternatives for both menus and script keys.
+
+`active` reports the menu input state at its last update, including focus and viewport checks. `enabled` applies the binding's active, character or open condition and the global hide switch. A press can still require a fresh edge, menu focus or a hit on a particular control. A closed or inactive menu can reserve a key for the entire generation.
+
+Each shortcut gives its `id`, selected `key` (`"off"` when unbound) and `disabledBy`. The three framework ids are `framework:hud_key`, `framework:mods_key` and `framework:outline_key`. Camera ids use `camera:` followed by the action name from `efmr-camera.ini`. A non-null `disabledBy` means configuration cleared that binding after a conflict. For example, these rows show a script, a menu and a framework shortcut taking priority.
+
+```json
+[
+  {"id":"framework:hud_key","key":"f6","disabledBy":{"key":0}},
+  {"id":"framework:mods_key","key":"f7","disabledBy":{"menu":0,"binding":1}},
+  {"id":"framework:outline_key","key":"f9","disabledBy":null},
+  {"id":"camera:toggle","key":"f9","disabledBy":{"row":"framework:outline_key"}}
+]
+```
+
+Indices refer to this reply's `keys`, `menus` and the selected menu's `bindings`, starting at zero. Where several script or menu bindings claim the same single key, the first match in runtime order identifies the winner. A null result means no conflict disabled the shortcut. Feature switches still apply.
+
 ### list
 
 `list` returns the controls of the current generation.
@@ -123,6 +156,8 @@ The pipe answers `status` itself, even before the game's first frame or while th
 
 The reply is a single line. It is wrapped here for reading.
 
+When the full reply would exceed 1 MiB, the runtime returns a subset with `"truncated":true`, `totalKeys`, `totalMenus` and `totalControls`. The totals count entries before filtering. The subset keeps keys with forward chords that can be pressed remotely, enabled sliders and enabled buttons that write values or run commands in active menus. Whole entries can be omitted to stay within the limit. A partial list can be empty. Always address actions by the returned `index` and `id` fields, which keep their original values even when there are gaps. A complete reply omits the four extra fields.
+
 `keys` lists every `[Key…]` section of the loaded scripts in load order. Presets are not listed.
 
 | Field | Meaning |
@@ -131,7 +166,7 @@ The reply is a single line. It is wrapped here for reading.
 | `scope` | The file's `namespace`, or else its path below the runtime folder, in lower case. Files of one mod share a folder prefix. |
 | `section` | The section name in lower case. |
 | `type` | `activate`, `hold`, `toggle` or `cycle`. |
-| `keys`, `back` | The key chords that use the key and step a cycle back, as written in the script. |
+| `keys`, `back` | The compiled chords that use the key and step a cycle back, including controller alternatives. |
 | `steps` | Number of steps. A cycle has one step for each column. |
 | `current` | The step last used, or `null`. |
 | `on` | A toggle or held key is in effect. |
@@ -214,14 +249,14 @@ The menu does not need to be open, the control does not need to be on the curren
 | `mods_hidden` | All mods are hidden. Keys and controls do not change while hidden. |
 | `failed` | A script fault stopped the action. A menu action is rolled back. The log's fault summary counts the fault. |
 | `reload_failed` | The reload kept the current scripts. See `reason`. |
-| `too_large` | The `list` reply would exceed 1 MiB. |
+| `too_large` | The complete `hotkeys` snapshot exceeds 1 MiB. Older runtimes also return this error for an oversized `list`. |
 | `timeout` | The game did not handle the request in time. |
 | `closing` | The runtime is shutting down. |
 
 ## Timing
 
 * The pipe has its own thread. `status` never waits for the game.
-* Every other request runs on the render thread at the next presented frame, where the scripts run. `reload`, `mods` and `list` run before the scripts. Keys apply where pressed script keys apply, and buttons and sliders where native menus handle input, both after the `[Present]` commands and before the `post` commands of that frame. The next frame draws with the result.
+* Every other request runs on the render thread at the next presented frame, where the scripts run. `reload`, `mods`, `hotkeys` and `list` run before the scripts. Keys apply where pressed script keys apply, and buttons and sliders where native menus handle input, both after the `[Present]` commands and before the `post` commands of that frame. The next frame draws with the result.
 * A reply to `key`, `button` or `slider` is sent after that frame's scripts. The next `list` shows the new values.
 * A menu takes at most one button or slider request per frame. Further requests for the same menu run on the following frames in order.
 * If the game presents no frames, for example while minimised, a request waits up to 10 seconds and a reload up to 120 seconds, then returns `timeout`. A request that had not started by then never runs. A reload that had started still completes. Its result appears in the log and in `status`.

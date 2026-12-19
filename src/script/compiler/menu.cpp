@@ -231,5 +231,6 @@ void Compiler::load_menu(const File &file,const Section &section) {
     program.menus.back().outputs=outputs;
     program.menus.back().scope=file.ns;
     program.menus.back().section=section.name;
+    program.menus.back().source={sourceFile,section.header};
 }
 } // namespace ef::script
