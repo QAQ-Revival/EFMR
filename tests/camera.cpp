@@ -244,6 +244,76 @@ int dof_settings() {
     return 0;
 }
 
+int path() {
+    // Rotations take the shorter way, whatever the sign of the second one.
+    const auto a=euler(0,0,0),b=euler(0,90,0);
+    const Quat negated{-b.x,-b.y,-b.z,-b.w};
+    if (!same_rotation(slerp(a,b,0.5f),euler(0,45,0)) || !same_rotation(slerp(a,negated,0.5f),euler(0,45,0)) ||
+        !same_rotation(slerp(a,b,0),a) || !same_rotation(slerp(a,b,1),b) || !same_rotation(slerp(b,b,0.3f),b)) return 120;
+    // The spline passes through its inner points and keeps even spacing straight.
+    const Vec3 p0{0,0,0},p1{1,1,0},p2{2,0,1},p3{3,3,3};
+    if (!approx(catmull_rom(p0,p1,p2,p3,0),p1) || !approx(catmull_rom(p0,p1,p2,p3,1),p2) ||
+        !approx(catmull_rom({0,0,0},{1,0,0},{2,0,0},{3,0,0},0.5f),{1.5f,0,0})) return 121;
+    // Playback needs two keyframes; recording stops at the limit.
+    Path p;
+    if (p.play() || p.length(3)!=0) return 122;
+    p.add({{0,0,0},euler(0,0,0),60});
+    if (p.play() || !same(p.at(5,3,true),p.keys[0])) return 123;
+    for (const auto &k:{Pose{{1,0,0},euler(0,90,0),40},Pose{{2,0,0},euler(0,180,0),20},Pose{{3,0,0},euler(0,-90,0),20}})
+        p.add(k);
+    if (p.length(2)!=6) return 124;
+    // Keyframes at their times; between, the spline, the shorter rotation and
+    // a linear field of view.
+    if (!same(p.at(0,2,false),p.keys[0]) || !same(p.at(2,2,false),p.keys[1]) || !same(p.at(6,2,false),p.keys[3]) ||
+        !same(p.at(9,2,false),p.keys[3])) return 125;
+    const auto mid=p.at(3,2,false);
+    if (!approx(mid.position,{1.5f,0,0}) || !same_rotation(mid.rotation,euler(0,135,0)) || !approx(mid.fov,30)) return 126;
+    // Easing slows the ends of the whole pass but keeps its middle.
+    const auto eased=p.at(0.6,2,true);
+    if (!same(p.at(3,2,true),mid) || !(eased.position.x<p.at(0.6,2,false).position.x) || eased.position.x<=0) return 127;
+    // Real time, at most 0.1 s a frame.
+    if (!p.play() || p.advance(0.05f,2,false) || !approx(float(p.time),0.05f) || p.advance(1,2,false) ||
+        !approx(float(p.time),0.15f)) return 128;
+    // Without a loop playback stops on the last keyframe; with one it starts over.
+    p.time=5.95;
+    if (p.advance(0.1f,2,false)!=Path::Finished || p.playing || p.time!=6 || p.advance(0.1f,2,false)) return 129;
+    p.play();
+    p.time=5.95;
+    if (p.advance(0.1f,2,true)!=Path::Looped || !p.playing || !approx(float(p.time),0.05f)) return 130;
+    // Recording stops the playback; so does clearing.
+    if (!p.add(p.at(p.time,2,true)) || p.playing || p.keys.size()!=5) return 131;
+    while (p.keys.size()<maxKeyframes) p.add({});
+    if (p.add({}) || p.keys.size()!=maxKeyframes) return 132;
+    p.play();
+    p.clear();
+    if (!p.keys.empty() || p.playing) return 133;
+    return 0;
+}
+
+int path_settings() {
+    const Settings d;
+    if (d.path || d.pathLoop || !d.pathEase || d.pathSegment!=3) return 140;
+    // Off, the keyframe keys are free.
+    auto s=parse_settings("[camera]\ndown=delete\nup=insert\nreset=end\n");
+    if (!s.valid || s.keys[PathAdd] || s.keys[PathPlay] || s.keys[PathClear] || !s.names[PathPlay].empty()) return 141;
+    s=parse_settings("[camera]\npath=on\n");
+    if (!s.valid || !s.path || s.keys[PathAdd]!=VK_INSERT || s.keys[PathPlay]!=VK_END || s.keys[PathClear]!=VK_DELETE ||
+        s.names[PathAdd]!="insert" || s.names[PathClear]!="delete") return 142;
+    s=parse_settings("[camera]\npath=on\npath_segment=0.2\npath_loop=on\npath_ease=off\npath_add=numpad0\npath_clear=off\n"
+                     "down=delete\n");
+    if (!s.valid || s.pathSegment!=0.2f || !s.pathLoop || s.pathEase || s.keys[PathAdd]!=VK_NUMPAD0 || s.keys[PathClear] ||
+        s.keys[Down]!=VK_DELETE) return 143;
+    if (!parse_settings("[camera]\npath_segment=60\n").valid) return 144;
+    for (const char *bad:{"[camera]\npath=yes\n","[camera]\npath=on\npath=on\n","[camera]\npath_segment=0.1\n",
+                          "[camera]\npath_segment=61\n","[camera]\npath_segment=slow\n","[camera]\npath_loop=1\n",
+                          "[camera]\npath_ease=on\npath_ease=on\n","[camera]\npath_play=f10\n",
+                          // A default keyframe key taken by another action, the depth of field's included.
+                          "[camera]\npath=on\ndown=delete\n","[camera]\npath=on\nreset=end\n",
+                          "[camera]\npath=on\ndof=on\npath_add=prior\n"})
+        if (parse_settings(bad).valid) return 145;
+    return 0;
+}
+
 int settings() {
     const Settings d;
     if (d.present || !d.enabled || !d.padToggle || d.keys[Toggle] || d.keys[Forward]!='W' || d.keys[Left]!='A' ||
@@ -299,5 +369,7 @@ int main() {
     if (const int r=follow()) return r;
     if (const int r=focus()) return r;
     if (const int r=dof_settings()) return r;
+    if (const int r=path()) return r;
+    if (const int r=path_settings()) return r;
     return settings();
 }

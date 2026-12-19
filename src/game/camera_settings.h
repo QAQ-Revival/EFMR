@@ -8,9 +8,11 @@
 namespace ef::camera {
 // Keyboard bindings, read with GetAsyncKeyState.
 enum Key : unsigned {Forward,Back,Left,Right,Up,Down,RollLeft,RollRight,Fast,Reset,Hold,Toggle,
-    FocusCloser,FocusFarther,BlurLess,BlurMore,KeyCount};
+    FocusCloser,FocusFarther,BlurLess,BlurMore,PathAdd,PathPlay,PathClear,KeyCount};
 // The depth of field keys, bound only with dof=on.
 inline constexpr Key dofKeys[]={FocusCloser,FocusFarther,BlurLess,BlurMore};
+// The keyframe keys, bound only with path=on.
+inline constexpr Key pathKeys[]={PathAdd,PathPlay,PathClear};
 
 struct Settings {
     // The file exists. Without it the module stays disconnected.
@@ -34,6 +36,10 @@ struct Settings {
     // HGDepthOfField.CalcDataByDistance takes them.
     bool dof{};
     float dofFocus{},dofNear{},dofFar=4,dofBand=0.25f;
+    // Keyframes of the free camera: seconds from one keyframe to the next,
+    // playing again from the start, and easing in and out of a whole pass.
+    bool path{},pathLoop{},pathEase=true;
+    float pathSegment=3;
     bool valid=true;
     Settings();
     bool free_camera() const {return present && enabled && (keys[Toggle] || padToggle);}

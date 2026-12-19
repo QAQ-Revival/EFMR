@@ -185,6 +185,9 @@ struct Cam {
     Override<DofFields> dof;
     Weak dofComp{};
     Object dofSeen{};
+    // Keyframes, their keys held last frame and the settings they play with.
+    Path path;
+    unsigned pathHeld{},pathRevision{};
     Weak camera{},blockedBy{};
     Object cameraSeen{},blockedSeen{};
     // The camera dither evaluator whose fades were cleared this session.
@@ -207,6 +210,11 @@ struct Cam {
     std::atomic<int> dofIsActive{-1},dofIsManual{-1},dofQuality{-1};
     // Focus distance, then the written ranges.
     std::array<std::atomic<float>,1+std::size(dofRangeNames)> dofShown{};
+    // Keyframes recorded, playback on, playbacks started, and jumps to the
+    // first keyframe when a playback starts or loops.
+    std::atomic<unsigned> pathKeys{};
+    std::atomic<bool> pathPlaying{};
+    std::atomic<uint64_t> pathPlays{},pathJumps{};
     // Calls of each hook.
     struct {
         il2cpp::Probe tick{"CameraManager.TailLateTick"},push{"CinemachineBrain.PushStateToUnityCamera"};
@@ -224,6 +232,9 @@ struct Cam {
         uint64_t failures{},mouse{},wheel{},zooms{},reblocks{},clears{},yields{};
         uint64_t dofRewrites{};
         int dofIsActive{},dofIsManual{},dofQuality{};
+        unsigned pathKeys{};
+        bool pathPlaying{};
+        uint64_t pathPlays{},pathJumps{};
         bool operator==(const Snapshot &) const=default;
     } reported;
     unsigned attempts{};
@@ -594,9 +605,30 @@ void frame(Cam &s,Object manager) {
     const bool reset=((pressed&1u<<Reset) || (pad.r3 && !pad.l3));
     const bool resetEdge=reset && !s.resetHeld;
     s.resetHeld=reset;
+    // Keyframe keys act once per press, while flying.
+    const unsigned pathPressed=driving?pressed&(1u<<PathAdd|1u<<PathPlay|1u<<PathClear):0;
+    const unsigned pathEdges=pathPressed&~s.pathHeld;
+    s.pathHeld=pathPressed;
+    // Playback ends with the free camera and with new settings.
+    if (!s.mode.on || revision!=s.pathRevision) s.path.playing=false;
+    s.pathRevision=revision;
     if (driving) {
         block(s);
-        if (resetEdge && s.overlay.valid) s.free.reset(s.overlay.base);
+        if (resetEdge && s.overlay.valid) {
+            s.path.playing=false;
+            s.free.reset(s.overlay.base);
+        }
+        if (pathEdges&1u<<PathClear) s.path.clear();
+        if (pathEdges&1u<<PathAdd) s.path.add(s.free.pose());
+        if (pathEdges&1u<<PathPlay) {
+            if (s.path.playing) s.path.playing=false;
+            else if (s.path.play()) {
+                s.pathPlays.fetch_add(1,std::memory_order_relaxed);
+                s.pathJumps.fetch_add(1,std::memory_order_relaxed);
+            }
+        }
+    }
+    if (driving && !s.path.playing) {
         auto axis=[&](Key plus,Key minus) {return float(bool(pressed&1u<<plus))-float(bool(pressed&1u<<minus));};
         Input in;
         in.move={axis(Right,Left)+pad.left.x,axis(Forward,Back)+pad.left.y};
@@ -611,8 +643,18 @@ void frame(Cam &s,Object manager) {
         if (in.mouse.x || in.mouse.y) s.mouse.fetch_add(1,std::memory_order_relaxed);
         if (in.wheel) s.wheel.fetch_add(1,std::memory_order_relaxed);
     }
+    // Playback, held included, replaces the free pose; once it stops the
+    // free camera continues from the last pose played.
+    if (s.path.playing) {
+        if (s.path.advance(dt,s.active.pathSegment,s.active.pathLoop)==Path::Looped)
+            s.pathJumps.fetch_add(1,std::memory_order_relaxed);
+        s.free.start(s.path.at(s.path.time,s.active.pathSegment,s.active.pathEase));
+    }
+    s.pathKeys.store(unsigned(s.path.keys.size()),std::memory_order_relaxed);
+    s.pathPlaying.store(s.path.playing,std::memory_order_relaxed);
     // Held included, so the character can be played with the camera in tow.
-    if (s.mode.on && s.active.follow) {
+    // Keyframes are in world space, so playback does not follow.
+    if (s.mode.on && s.active.follow && !s.path.playing) {
         try {follow(s);} catch (...) {
             s.follow.reset();
             s.failures.fetch_add(1,std::memory_order_relaxed);
@@ -1069,6 +1111,8 @@ void configure(const std::filesystem::path &base,const Scripts &scripts,std::ost
         claim(next,Hold,next.hold,scripts,log,"hold");
         constexpr const char *dofLabels[]={"focus_closer","focus_farther","blur_less","blur_more"};
         for (size_t i=0;i<std::size(dofKeys);++i) claim(next,dofKeys[i],next.names[dofKeys[i]],scripts,log,dofLabels[i]);
+        constexpr const char *pathLabels[]={"path_add","path_play","path_clear"};
+        for (size_t i=0;i<std::size(pathKeys);++i) claim(next,pathKeys[i],next.names[pathKeys[i]],scripts,log,pathLabels[i]);
     }
     {
         std::lock_guard lock(s.guard);
@@ -1130,7 +1174,8 @@ void report(std::ostream &log) {
                          "calls of CameraManager.TailLateTick and CameraMono.EvaluateAllTouchedEntities");
     const Cam::Snapshot now{s.state.load(),s.hooks.load(),s.on.load(),s.held.load(),s.blockActive.load(),s.yielded.load(),
         s.failures.load(),s.mouse.load(),s.wheel.load(),s.zooms.load(),s.reblocks.load(),s.clears.load(),s.yields.load(),
-        s.dofRewrites.load(),s.dofIsActive.load(),s.dofIsManual.load(),s.dofQuality.load()};
+        s.dofRewrites.load(),s.dofIsActive.load(),s.dofIsManual.load(),s.dofQuality.load(),
+        s.pathKeys.load(),s.pathPlaying.load(),s.pathPlays.load(),s.pathJumps.load()};
     if (now==s.reported) return;
     s.reported=now;
     log<<"Free camera "<<labels[unsigned(now.state)]<<(s.wanted.load()?"":" (switched off)")<<" hooks="<<now.hooks
@@ -1145,6 +1190,8 @@ void report(std::ostream &log) {
            <<" dofManual="<<reading(now.dofIsManual)<<" dofQuality="<<reading(now.dofQuality)<<" dofFocus="<<shown(0)
            <<" dofNear="<<shown(1)<<".."<<shown(2)<<'@'<<shown(3)<<" dofFar="<<shown(4)<<".."<<shown(5)<<'@'<<shown(6);
     }
+    if (s.chosen.path)
+        log<<" keyframes="<<now.pathKeys<<" playing="<<now.pathPlaying<<" plays="<<now.pathPlays<<" jumps="<<now.pathJumps;
     // Written by the connecting thread before it publishes the state.
     if (now.state==State::Unavailable && !s.missing.empty()) log<<" missing="<<s.missing;
     if ((now.state==State::Ready || now.state==State::Unavailable) && !s.note.empty()) log<<" ("<<s.note<<')';

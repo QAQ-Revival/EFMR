@@ -1,6 +1,7 @@
 #include "camera_settings.h"
 #include "script/virtual_key.h"
 #include <charconv>
+#include <cstdint>
 #include <cmath>
 #include <fstream>
 #include <windows.h>
@@ -12,9 +13,9 @@ std::string_view trim(std::string_view s) {
     return start==s.npos?std::string_view{}:s.substr(start,s.find_last_not_of(" \t\r")-start+1);
 }
 constexpr std::string_view names[KeyCount]={"forward","back","left","right","up","down","roll_left","roll_right",
-    "fast","reset","hold","toggle","focus_closer","focus_farther","blur_less","blur_more"};
+    "fast","reset","hold","toggle","focus_closer","focus_farther","blur_less","blur_more","path_add","path_play","path_clear"};
 constexpr const char *defaults[KeyCount]={"w","s","a","d","space","control","q","e","shift","home","f6","",
-    "prior","next","subtract","add"};
+    "prior","next","subtract","add","insert","end","delete"};
 
 struct Range {std::string_view name;float low,high;float Speeds::*field;};
 constexpr Range ranges[]={
@@ -61,13 +62,14 @@ Settings parse_settings(std::string_view text) {
     Settings s;
     s.present=true;
     bool section=false;
-    // One bit per key, then enabled, pad_toggle, the speeds, follow, fov and
-    // the depth of field.
-    constexpr unsigned enabledBit=1u<<KeyCount,padBit=enabledBit<<1,speedBit=padBit<<1;
-    constexpr unsigned followBit=speedBit<<std::size(ranges),fovBit=followBit<<1,dofBit=fovBit<<1;
-    constexpr unsigned focusBit=dofBit<<1,nearBit=focusBit<<1,farBit=nearBit<<1,bandBit=farBit<<1;
-    static_assert(bandBit);
-    unsigned seen{};
+    // One bit per key, then enabled, pad_toggle, the speeds, follow, fov, the
+    // depth of field and the keyframes.
+    constexpr uint64_t enabledBit=1ull<<KeyCount,padBit=enabledBit<<1,speedBit=padBit<<1;
+    constexpr uint64_t followBit=speedBit<<std::size(ranges),fovBit=followBit<<1,dofBit=fovBit<<1;
+    constexpr uint64_t focusBit=dofBit<<1,nearBit=focusBit<<1,farBit=nearBit<<1,bandBit=farBit<<1;
+    constexpr uint64_t pathBit=bandBit<<1,segmentBit=pathBit<<1,loopBit=segmentBit<<1,easeBit=loopBit<<1;
+    static_assert(easeBit);
+    uint64_t seen{};
     while (!text.empty()) {
         const auto end=text.find('\n');
         auto line=trim(text.substr(0,end));
@@ -77,7 +79,7 @@ Settings parse_settings(std::string_view text) {
         const auto eq=line.find('=');
         if (!section || eq==line.npos) return invalid;
         const auto key=trim(line.substr(0,eq)),value=trim(line.substr(eq+1));
-        unsigned bit{};
+        uint64_t bit{};
         bool ok=true;
         if (key=="enabled") {bit=enabledBit;ok=flag(value,s.enabled);}
         else if (key=="pad_toggle") {bit=padBit;ok=flag(value,s.padToggle);}
@@ -96,6 +98,13 @@ Settings parse_settings(std::string_view text) {
         else if (key=="dof_near") {bit=nearBit;ok=blur(value,s.dofNear);}
         else if (key=="dof_far") {bit=farBit;ok=blur(value,s.dofFar);}
         else if (key=="dof_band") {bit=bandBit;ok=number(value,0,1,s.dofBand);}
+        else if (key=="path") {bit=pathBit;ok=flag(value,s.path);}
+        else if (key=="path_segment") {
+            bit=segmentBit;
+            ok=number(value,0,maxSegment,s.pathSegment) && s.pathSegment>=minSegment;
+        }
+        else if (key=="path_loop") {bit=loopBit;ok=flag(value,s.pathLoop);}
+        else if (key=="path_ease") {bit=easeBit;ok=flag(value,s.pathEase);}
         else if (const auto r=std::find_if(std::begin(ranges),std::end(ranges),[&](const Range &x) {return x.name==key;});
                  r!=std::end(ranges)) {
             bit=speedBit<<(r-ranges);
@@ -103,7 +112,7 @@ Settings parse_settings(std::string_view text) {
         } else {
             const auto k=unsigned(std::find(std::begin(names),std::end(names),key)-names);
             if (k==KeyCount) return invalid;
-            bit=1u<<k;
+            bit=1ull<<k;
             if (value=="off") s.keys[k]=0;
             else {
                 // F10 reloads the runtime. 255 is a character with no key on this layout.
@@ -120,12 +129,16 @@ Settings parse_settings(std::string_view text) {
         seen|=bit;
     }
     if (!section) return invalid;
-    // Without the depth of field its keys stay free for other actions.
-    if (!s.dof)
-        for (const auto k:dofKeys) {
+    // Without the depth of field or the keyframes their keys stay free for
+    // other actions.
+    auto unbind=[&](const auto &keys) {
+        for (const auto k:keys) {
             s.keys[k]=0;
             s.names[k].clear();
         }
+    };
+    if (!s.dof) unbind(dofKeys);
+    if (!s.path) unbind(pathKeys);
     for (unsigned a=0;a<KeyCount;++a)
         for (unsigned b=a+1;b<KeyCount;++b) if (s.keys[a] && s.keys[a]==s.keys[b]) return invalid;
     return s;

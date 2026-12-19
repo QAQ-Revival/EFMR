@@ -2,7 +2,7 @@
 
 Version 0.1.0.225 added a free camera. From version 0.1.0.228 it uses the game's ordinary controls. Version 0.1.0.231 keeps nearby characters visible. Version 1.1.0.235 reads the mouse from Unity. When the free camera is on, the keyboard, mouse, wheel and gamepad fly the game's own main camera instead of moving the character. The game then culls and renders from the new view, and computes the previous-frame matrices and DLSS motion vectors itself.
 
-From version 1.1.0.241 the free camera gives way to loading screens, cutscenes and videos, lowers the near plane for close views, keeps moving while the game is paused, and can follow the main character. The same file can also set the field of view of the game camera. From version 1.1.0.254 the free camera can blur the scene in front of and behind a focus distance, see [Depth of field](#depth-of-field).
+From version 1.1.0.241 the free camera gives way to loading screens, cutscenes and videos, lowers the near plane for close views, keeps moving while the game is paused, and can follow the main character. The same file can also set the field of view of the game camera. From version 1.1.0.254 the free camera can blur the scene in front of and behind a focus distance, see [Depth of field](#depth-of-field). From version 1.1.0.255 it can record keyframes and fly through them, see [Keyframes](#keyframes).
 
 The runtime reads the optional `efmr-camera.ini` file beside the runtime DLL at startup and on F10. Leave the file absent to keep the feature off. The runtime then neither connects to the game code nor installs hooks. Use UTF-8 and at most 4096 bytes, including any BOM. An invalid file retains the previous selection.
 
@@ -115,6 +115,36 @@ The depth of field applies only while the free camera is on, held included. It g
 
 The depth of field needs the brain hook (`PushStateToUnityCamera`). Without it, or if a field or `CalcDataByDistance` is missing after a game update, the report notes `no depth of field` and the setting has no effect.
 
+## Keyframes
+
+Off by default. With `path=off` or without the key, the three keys below are unbound and free for other actions, and the free camera behaves as before. These are the defaults once `path=on`:
+
+```ini
+[camera]
+path=on
+path_segment=3
+path_loop=off
+path_ease=on
+path_add=insert
+path_play=end
+path_clear=delete
+```
+
+* `path_add` records the current view of the free camera, its position, direction, roll and field of view, as the next keyframe. Up to 64 keyframes are kept; further presses are ignored. Recording stops a playback.
+* `path_play` flies from the first keyframe through every keyframe to the last, and a second press stops it. It needs two keyframes.
+* `path_clear` stops a playback and forgets all keyframes.
+* `path_segment`: seconds from one keyframe to the next, from 0.2 to 60.
+* `path_loop`: `on` starts again from the first keyframe after the last.
+* `path_ease`: `on` starts and ends each pass slowly. The middle keeps its pace. `off` keeps an even pace throughout.
+
+Each key acts once per press and only while the free camera flies, not while it is held. The key rules of the free camera apply, as for the [depth of field](#depth-of-field) keys: one key each, no key shared with another action, the depth of field keys included, and a script, the HUD shortcut or the mods shortcut that uses the key alone takes precedence (`Free camera path_play conflict key=end`).
+
+The path runs through the keyframe positions on a smooth curve. The direction turns the shorter way from one keyframe to the next, and the field of view changes evenly. Playback runs on real time, so it also plays while the game is paused, and a frame never advances it by more than 0.1 seconds. While it plays, movement, turning and zoom are ignored. Holding the camera lets the character play while the path goes on; the keys respond again after resuming. Keyframes are in world space: with `follow=on` the camera does not follow the character during playback, and following resumes from where playback stopped. With the depth of field on, `dof_focus=auto` keeps focusing on the main character along the path.
+
+When playback ends or is stopped, the free camera stays at the last pose played and flies on from there. Reset (`reset` or the right stick) stops a playback and returns to the game camera. Switching the free camera off, any load, cutscene, video or the game's photo mode, and F10 stop a playback. The keyframes stay in memory until `path_clear` or until the game closes; they are not saved to a file.
+
+Starting a playback moves the camera to the first keyframe at once, and so does each new pass of a loop. The game may then show one frame of smearing from the jump. The report counts these jumps.
+
 ## Report
 
 The runtime log contains a `Free camera` line when the state or a counter changes, at most once per statistics interval.
@@ -135,6 +165,7 @@ The runtime log contains a `Free camera` line when the state or a counter change
   * `dofRewrites` counts the frames in which the component no longer held what the runtime wrote the frame before, so the game or its camera state set it in between. Close to `dofFrames`, the game sets it on every frame and the runtime's write after the push decides; a few now and then come from the game's own depth of field changes.
   * `dofActive` is the component's own `IsActive()` after the write, `dofManual` its `manualEnable`, and `dofQuality` the main camera's `HGCamera.enableDepthOfField`, which the graphics settings can turn off. Each reads `1`, `0`, or `unread` before the first write or when the method is missing. With `dofActive=0` or `dofQuality=0` the game does not draw the blur whatever the runtime writes.
   * `dofFocus` is the focus distance in metres. `dofNear` and `dofFar` show the written range as start..end@radius.
+* With `path=on` the line goes on with the keyframes: `keyframes` is the number recorded, `playing` is 1 during playback, `plays` counts the playbacks started and `jumps` counts the jumps to the first keyframe, at each start and each new pass of a loop.
 * An `unavailable` line lists the missing game methods. Notes in parentheses list optional inputs that are not available.
 * A note such as `TailLateTick entry shared with Foo` means that another method of the same game class starts at the same code, so the hook also receives its calls.
 

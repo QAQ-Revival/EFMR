@@ -1,6 +1,8 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <vector>
 
 // Engine-free part of the free camera. Unity conventions: left-handed,
 // +X right, +Y up, +Z forward, quaternions stored x,y,z,w, angles in degrees.
@@ -261,6 +263,90 @@ struct Focus {
         return last;
     }
     float blur(float configured) const {return std::clamp(configured*scale,0.f,maxBlur);}
+};
+
+// Shortest rotation from a to b at t in 0..1.
+inline Quat slerp(Quat a,Quat b,float t) {
+    float d=dot(a,b);
+    if (d<0) {
+        b={-b.x,-b.y,-b.z,-b.w};
+        d=-d;
+    }
+    float wa=1-t,wb=t;
+    // Nearly equal rotations blend linearly and normalise.
+    if (d<0.9995f) {
+        const float angle=std::acos(d),s=std::sin(angle);
+        wa=std::sin(wa*angle)/s;
+        wb=std::sin(wb*angle)/s;
+    }
+    return normalize({a.x*wa+b.x*wb,a.y*wa+b.y*wb,a.z*wa+b.z*wb,a.w*wa+b.w*wb});
+}
+// Uniform Catmull-Rom between p1 and p2 at t in 0..1.
+inline Vec3 catmull_rom(Vec3 p0,Vec3 p1,Vec3 p2,Vec3 p3,float t) {
+    const float t2=t*t,t3=t2*t;
+    return (p1*2+(p2-p0)*t+(p0*2-p1*5+p2*4-p3)*t2+(p1*3-p0-p2*3+p3)*t3)*0.5f;
+}
+
+inline constexpr size_t maxKeyframes=64;
+// Seconds from one keyframe to the next.
+inline constexpr float minSegment=0.2f,maxSegment=60;
+
+// Keyframes of the free camera and their playback. Main thread only in the
+// runtime.
+struct Path {
+    std::vector<Pose> keys;
+    bool playing{};
+    // Seconds into the current pass.
+    double time{};
+    // Recording stops the playback. False once full.
+    bool add(const Pose &p) {
+        playing=false;
+        if (keys.size()>=maxKeyframes) return false;
+        keys.push_back(p);
+        return true;
+    }
+    void clear() {
+        keys.clear();
+        playing=false;
+    }
+    // Plays from the first keyframe; needs two.
+    bool play() {
+        if (keys.size()<2) return false;
+        playing=true;
+        time=0;
+        return true;
+    }
+    double length(float segment) const {return keys.size()<2?0:double(segment)*double(keys.size()-1);}
+    // The pose at t seconds into a pass. Ease slows the start and end of the
+    // whole pass, not of each segment.
+    Pose at(double t,float segment,bool ease) const {
+        if (keys.size()<2) return keys.empty()?Pose{}:keys.front();
+        float u=float(std::clamp(t/length(segment),0.,1.));
+        if (ease) u=u*u*(3-2*u);
+        const size_t last=keys.size()-1;
+        const float x=u*float(last);
+        const size_t i=std::min(size_t(x),last-1);
+        const float f=x-float(i);
+        const auto &a=keys[i?i-1:0],&b=keys[i],&c=keys[i+1],&d=keys[std::min(i+2,last)];
+        return {catmull_rom(a.position,b.position,c.position,d.position,f),slerp(b.rotation,c.rotation,f),
+                b.fov+(c.fov-b.fov)*f};
+    }
+    enum : unsigned {Looped=1,Finished=2};
+    // Advances real time, at most 0.1 s a frame. At the end a loop starts
+    // again from the first keyframe; otherwise playback stops on the last.
+    unsigned advance(float dt,float segment,bool loop) {
+        if (!playing) return 0;
+        time+=std::clamp(dt,0.f,0.1f);
+        const double total=length(segment);
+        if (time<total) return 0;
+        if (loop) {
+            time=std::fmod(time,total);
+            return Looped;
+        }
+        time=total;
+        playing=false;
+        return Finished;
+    }
 };
 
 // The target's movement since the previous frame. Nothing on the first frame
