@@ -116,7 +116,7 @@ void log_frame() {
                <<" background="<<compute.backgroundNs/1e6
                <<" graphicsSetup="<<rt->metrics.graphicsSetup.per(1)<<" patch(included)="<<rt->metrics.patchCost.per(1)
                <<" textureDecode="<<compute.decodeNs/1e6<<" images="<<compute.decoded
-               <<" reloadHits="<<compute.reloadHits<<std::endl;
+               <<" reducedImages="<<compute.reducedImages<<" reloadHits="<<compute.reloadHits<<std::endl;
     }
     auto &m=rt->metrics;
     if (m.poseDeferred || m.poseActivated)

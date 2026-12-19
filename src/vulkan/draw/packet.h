@@ -31,8 +31,9 @@ struct BatchDraw {
 
 ef::View binding_view(const CommandState &s,const GraphicsPipeline &layout,std::string_view name);
 void material_bindings(const CommandState &state,GraphicsPipeline &layout,ef::Input &input);
+// A nonzero texture limit applies to Mod material textures in pixel views.
 bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeline &layout,const ef::DrawSlots &slots,
-                  BatchDraw &draw,PoseUploads *poses);
+                  BatchDraw &draw,PoseUploads *poses,u32 textureLimit=0);
 void route_glow(const GraphicsPipeline &layout,ef::Input &input);
 void prepare_fx(VkCommandBuffer cmd,GraphicsPipeline &layout,const ef::Input &input,const ef::Packet &packet,BatchDraw &draw);
 bool bind_custom_parameters(VkCommandBuffer cmd,GraphicsPipeline &layout,const ef::Packet &packet,BatchDraw &draw,u32 used);

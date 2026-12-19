@@ -124,15 +124,44 @@ bool read_pixels(const std::filesystem::path &file,ImagePixels &out) {
     });
 }
 
-bool read_pixels(const std::filesystem::path &file,ImagePixels &out,const PixelDestination &destination) {
+u32 skipped_levels(VkFormat format,u32 width,u32 height,u32 mips,u32 limit) {
+    const auto dxgi=dxgi_format(format);
+    const PixelType *type=nullptr;
+    for (auto &t:pixelTypes) if (t.dxgi==dxgi) type=&t;
+    if (!limit || !dxgi || !type) return 0;
+    // Integer images are data, read by texel position rather than filtered.
+    if (dxgi==42 || dxgi==57 || dxgi==62 || dxgi==43 || dxgi==59 || dxgi==64) return 0;
+    const u32 least=type->block?4:1;
+    for (u32 skip=0;skip<mips;++skip) {
+        const u32 w=width>>skip,h=height>>skip;
+        if (w<least || h<least) return 0;
+        if (std::max(w,h)<=limit) return skip;
+    }
+    return 0;
+}
+
+u32 skipped_levels(const std::filesystem::path &file,u32 limit) {
+    ImageFile source;
+    std::ifstream f;
+    if (!limit || !open_image(file,f,source) || !source.dds) return 0;
+    return skipped_levels(image_format(source.dxgi),source.width,source.height,source.mips,limit);
+}
+
+bool read_pixels(const std::filesystem::path &file,ImagePixels &out,const PixelDestination &destination,u32 limit) {
     ImageFile source;
     std::ifstream f;
     if (!destination || !open_image(file,f,source,destination)) return false;
     out.width=source.width;out.height=source.height;
     out.format=image_format(source.dxgi);
-    const auto bytes=layout_bytes(out,source.mips);
+    // Start at a smaller stored level. No texel is decoded or resampled.
+    const auto skip=source.dds?skipped_levels(out.format,out.width,out.height,source.mips,limit):0;
+    size_t skipped=0;
+    for (u32 i=0;i<skip;++i) skipped+=image_bytes(out.format,out.width>>i,out.height>>i);
+    out.width>>=skip;out.height>>=skip;
+    const auto bytes=layout_bytes(out,source.mips-skip);
     if (!bytes) return false;
     if (!source.dds) return true;
+    if (skipped && !f.seekg(std::streamoff(skipped),std::ios::cur)) return false;
     auto dst=destination(bytes);
     if (dst.size()<bytes) return false;
     for (const auto &level:out.levels) {

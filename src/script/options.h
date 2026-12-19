@@ -16,6 +16,9 @@ struct NativeOptions {
     bool lod0=true;
     // Blocks in-game CrashSight exception and crash log uploads (game/crash_upload.h).
     bool blockLogUpload=true;
+    // Longest edge of a Mod material texture in pixels, zero for no limit.
+    // Only DDS files with enough stored levels start at a smaller level.
+    unsigned textureMaxSize=0;
     bool valid=true;
 };
 NativeOptions read_options(const std::filesystem::path &base,const NativeOptions &previous);

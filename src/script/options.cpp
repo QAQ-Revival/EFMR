@@ -43,6 +43,12 @@ NativeOptions read_options(const std::filesystem::path &base,const NativeOptions
             selected.hudKey=value;
             continue;
         }
+        if (key=="texture_max_size") {
+            if (value=="off") selected.textureMaxSize=0;
+            else if (value=="1024" || value=="2048" || value=="4096") selected.textureMaxSize=unsigned(std::stoul(std::string(value)));
+            else return invalid();
+            continue;
+        }
         if (value!="on" && value!="off") return invalid();
         const bool enabled=value=="on";
         if (key=="glow") selected.glow=enabled;

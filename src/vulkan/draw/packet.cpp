@@ -161,7 +161,10 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &
         if (!prepare_blend(cmd,s,layout,packet,draw)) return false;
     } else if (packet.smoothNormal && !packet.graphics) apply_normal(cmd,s,layout,packet,draw);
     draw.step="bindings";
-    return prepare_sets(cmd,s,layout,slots,draw,poses);
+    // A custom pass may read its images by texel position. Only the
+    // game's own material shaders receive reduced Mod textures.
+    const u32 textureLimit=packet.graphics?0:rt->scripts.options().textureMaxSize;
+    return prepare_sets(cmd,s,layout,slots,draw,poses,textureLimit);
 }
 
 void record_packet(VkCommandBuffer cmd, const CommandState &s, const GraphicsPipeline &layout, const BatchDraw &draw) {

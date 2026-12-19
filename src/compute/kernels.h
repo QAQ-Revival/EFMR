@@ -26,7 +26,7 @@ struct ComputeStats {
     uint64_t directReplays{},replayBytes{};
     uint64_t batches{},mergedDispatches{},localBatches{};
     uint64_t samples{},sampledWaitNs{};
-    uint64_t compiled{},shared{},compileNs{},pipelineNs{},decodeNs{},decoded{};
+    uint64_t compiled{},shared{},compileNs{},pipelineNs{},decodeNs{},decoded{},reducedImages{};
     uint64_t precompiled{},backgroundNs{},firstUseNs{},reloadHits{};
     uint64_t fileBytes{},peakFileBytes{},fileShares{},evictedFiles{},evictedBytes{};
     uint64_t reusedImages{},changedImages{};
@@ -48,6 +48,7 @@ public:
     void advance_images(uint64_t ms);
     void image_budget(uint64_t usage,uint64_t budget,uint64_t capacity);
     bool execute(const std::filesystem::path &file, Compute &cs);
-    std::shared_ptr<Texture> image(const View &source);
+    // A nonzero limit asks for a material copy without oversized DDS levels.
+    std::shared_ptr<Texture> image(const View &source,u32 limit=0);
 };
 } // namespace ef

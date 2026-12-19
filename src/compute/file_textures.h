@@ -3,25 +3,28 @@
 #include "efmi/file_version.h"
 #include <algorithm>
 #include <map>
+#include <tuple>
 #include <vector>
 
 namespace ef {
 // Only file-backed, immutable images have a reproducible source. The
 // cache holds their residency, recordings hold actual GPU lifetime.
 class FileTextures {
-    using Key=std::pair<std::filesystem::path,int>;
+    // A nonzero size limit keys a reduced material copy of the same file.
+    using Key=std::tuple<std::filesystem::path,int,u32>;
     struct Entry {std::shared_ptr<Texture> texture; FileVersion version;};
     using Table=std::map<Key,Entry>;
     Table files;
     std::vector<Table::iterator> cold;
     uint64_t now{},remaining{},generation=1;
-    static Key key(const Data &d) {
+    static Key key(const Data &d,u32 limit) {
         // Only these two overrides alter the uploaded format. A view's
         // linear/sRGB selection is handled separately by Texture::sampled.
         const int overrideFormat=d.format=="r8g8b8a8_unorm_srgb"?29:d.format=="r8g8b8a8_unorm"?28:0;
-        return {d.file,overrideFormat};
+        return {d.file,overrideFormat,limit};
     }
-    static void link(Data &d,const std::shared_ptr<Texture> &t) {
+    static void link(Data &d,const std::shared_ptr<Texture> &t,u32 limit) {
+        if (limit) {d.reducedTexture=t;return;}
         d.fileTexture=t;
         d.width=t->width;d.height=t->height;d.mips=t->mips;
         d.image=true;d.fileInspected=true;
@@ -30,11 +33,12 @@ class FileTextures {
 public:
     uint64_t bytes{},peak{},shared{},evicted{},freed{};
     uint64_t revalidated{},invalidated{};
-    std::shared_ptr<Texture> get(Data &d) {
-        auto t=d.fileTexture.lock();
+    std::shared_ptr<Texture> get(Data &d,u32 limit=0) {
+        auto &linked=limit?d.reducedTexture:d.fileTexture;
+        auto t=linked.lock();
         if (!t || t->fileGeneration!=generation) {
-            d.fileTexture.reset();
-            auto it=files.find(key(d));
+            linked.reset();
+            auto it=files.find(key(d,limit));
             if (it==files.end()) return {};
             t=it->second.texture;
             if (t->fileGeneration!=generation) {
@@ -49,19 +53,19 @@ public:
                 t->fileGeneration=generation;
                 ++revalidated;
             }
-            link(d,t);
+            link(d,t,limit);
             ++shared;
         }
         t->lastSampleMs=now;
         return t;
     }
-    void add(Data &d,const std::shared_ptr<Texture> &t,FileVersion version={}) {
-        files.emplace(key(d),Entry{t,version});
+    void add(Data &d,const std::shared_ptr<Texture> &t,FileVersion version={},u32 limit=0) {
+        files.emplace(key(d,limit),Entry{t,version});
         t->fileGeneration=generation;
         t->lastSampleMs=now;
         bytes+=t->allocation;
         peak=std::max(peak,bytes);
-        link(d,t);
+        link(d,t,limit);
     }
     void clear() {
         ++generation;

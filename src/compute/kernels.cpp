@@ -155,7 +155,7 @@ void Kernels::start(VkDevice device,const VkPhysicalDeviceMemoryProperties &memo
 bool Kernels::execute(const std::filesystem::path &path,Compute &cs) {
     return context && context->dispatch(path,cs);
 }
-std::shared_ptr<Texture> Kernels::image(const View &source) {
-    return context && source.data?context->ensure_image(source.data,false):nullptr;
+std::shared_ptr<Texture> Kernels::image(const View &source,u32 limit) {
+    return context && source.data?context->ensure_image(source.data,false,limit):nullptr;
 }
 } // namespace ef

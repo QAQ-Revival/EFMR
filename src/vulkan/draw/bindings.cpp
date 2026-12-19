@@ -59,11 +59,13 @@ struct NewBinding {
     VkDescriptorBufferInfo gameBuffer{};
     VkBufferView texel{};
     const Register *reg{};
+    // A Mod texture bound to the game's own pixel shader as a material.
+    bool material{};
 };
 using SetChanges=std::map<u32,std::map<u32,NewBinding>>;
 
 static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const std::map<u32,NewBinding> &changes,
-                     BatchDraw &draw,VkPipelineLayout extended,PoseUploads *poses) {
+                     BatchDraw &draw,VkPipelineLayout extended,PoseUploads *poses,u32 textureLimit) {
     if (index>=s.sets.size()) return false;
     auto &use=s.sets[index];
     auto it=rt->desc.sets.find(use.set);
@@ -96,13 +98,15 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
                 entry.image=*change.gameImage;
                 entry.gameSerial=v.data->imageViewSerial;
             } else {
-                auto texture=rt->kernels.image(v);
+                auto texture=rt->kernels.image(v,change.material?textureLimit:0);
                 const auto *r=change.reg;
                 if (!texture || !r || !r->sampled2D || !texture->compatible(r->uintImage,r->sintImage)) return reject();
                 entry.image.imageView=texture->sampled(v.viewFormat);
                 if (!entry.image.imageView) return reject();
                 entry.image.imageLayout=VK_IMAGE_LAYOUT_GENERAL;
                 if (replay) replay->images.try_emplace(entry.image.imageView,texture);
+                // Pin the exact image written, which may be a reduced material copy.
+                recording.pins.push_back(std::move(texture));
             }
             entry.image.sampler=b->descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER?donor->second.image.sampler:nullptr;
             continue;
@@ -178,10 +182,8 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
         write.dstSet=made.replacement;write.dstBinding=b.binding;write.descriptorCount=1;
         write.descriptorType=b.descriptorType;
         if (next->texel) write.pTexelBufferView=&next->texel;
-        else if (next->image.imageView) {
-            write.pImageInfo=&next->image;
-            if (!next->gameSerial) recording.pins.push_back(changes.at(b.binding).view->data->uploaded());
-        } else write.pBufferInfo=&next->buffer;
+        else if (next->image.imageView) write.pImageInfo=&next->image;
+        else write.pBufferInfo=&next->buffer;
         writes.push_back(write);
         ++next;
     }
@@ -194,7 +196,7 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
     return true;
 }
 bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeline &layout,const ef::DrawSlots &slots,
-                  BatchDraw &draw,PoseUploads *poses) {
+                  BatchDraw &draw,PoseUploads *poses,u32 textureLimit) {
     SetChanges changes;
     for (const auto &[stage,i,v]:slots.bindings) {
         if (!ef::DrawSlots::changed(v,stage,i)) continue;
@@ -257,6 +259,7 @@ bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeli
         }
         bindings[r.binding]={r.size,&v,gameImage,r.readOnly};
         bindings[r.binding].reg=&r;
+        bindings[r.binding].material=stage==ef::DrawSlots::PixelViews;
         if (v.data->bufferSerial && v.original>=0)
             bindings[r.binding].gameBuffer=buffer_ref(s,layout,stage,r,v);
     }
@@ -264,7 +267,7 @@ bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeli
     if (!layout.layout) return false;
     rt->recordings[cmd].pins.push_back(layout.layout);
     for(auto &[index,bindings]:changes)
-        if (!make_set(cmd,s,index,bindings,draw,layout.layout->extended,poses)) return false;
+        if (!make_set(cmd,s,index,bindings,draw,layout.layout->extended,poses,textureLimit)) return false;
     return true;
 }
 } // namespace ef::vk

@@ -4,7 +4,7 @@
 #include <ostream>
 
 namespace ef {
-std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,bool write) {
+std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,bool write,u32 limit) {
     if (!data || (!data->image && data->file.empty()) || !queue || lost) return {};
     // Never substitute a cleared Mod texture for a bound game image.
     // Compute queues may not own the original image or its layout.
@@ -12,11 +12,19 @@ std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,
     if (write) data->before_write();
     if (data->texture && (!write || (data->texture.use_count()==1 &&
         data->texture->format==VK_FORMAT_R8G8B8A8_UNORM))) return data->texture;
+    // Only an unmodified file can have a reduced copy. A file without
+    // enough of its own levels shares the full-size upload instead.
+    if (write || data->file.empty() || data->gamePixels) limit=0;
+    if (limit && data->reducedLimit!=limit) {
+        data->reducedLimit=limit;
+        data->reducedLevels=skipped_levels(data->file,limit);
+    }
+    if (limit && !data->reducedLevels) limit=0;
     auto old=data->texture;
     // A write gets a private copy even when it starts from a cached
     // file. Other views can continue sampling the unmodified source.
     if (!old && !data->file.empty() && !data->gamePixels) {
-        old=files.get(*data);
+        old=files.get(*data,limit);
         if (old && !write) return old;
     }
     ImagePixels pixels;
@@ -32,27 +40,32 @@ std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,
         // directly into its coherent upload buffer, including each DDS mip.
         const auto loaded=read_pixels(data->file,pixels,[this](size_t size) {
             return allocate(size)?std::span(mapped,size):std::span<unsigned char>{};
-        });
+        },limit);
         stats.decodeNs+=elapsed(decoding);
         if (!loaded) return {};
         ++stats.decoded;
+        if (limit) ++stats.reducedImages;
         data->image=true;
-        data->width=pixels.width;data->height=pixels.height;
-        data->mips=u32(pixels.levels.size());
-        data->fileInspected=true;
+        // Scripts keep the file's own extent. Only the reduced copy differs.
+        if (!limit) {
+            data->width=pixels.width;data->height=pixels.height;
+            data->mips=u32(pixels.levels.size());
+            data->fileInspected=true;
+        }
         if (data->format.empty()) data->format="dxgi"+std::to_string(dxgi_format(pixels.format));
         if (pixels.format==VK_FORMAT_R8G8B8A8_UNORM || pixels.format==VK_FORMAT_R8G8B8A8_SRGB) {
             if (data->format=="r8g8b8a8_unorm_srgb") pixels.format=VK_FORMAT_R8G8B8A8_SRGB;
             if (data->format=="r8g8b8a8_unorm") pixels.format=VK_FORMAT_R8G8B8A8_UNORM;
         }
     }
-    if (!data->width || !data->height || data->width>16384 || data->height>16384) return {};
+    const u32 width=limit?pixels.width:data->width,height=limit?pixels.height:data->height;
+    if (!width || !height || width>16384 || height>16384) return {};
     auto t=std::make_shared<Texture>();
     t->createView=CreateImageView;
     t->device=d;t->destroy=DestroyImage;t->destroyView=DestroyImageView;t->freeMemory=FreeMemory;
-    t->width=data->width;t->height=data->height;
+    t->width=width;t->height=height;
     const auto maxLevels=u32(std::bit_width(std::max(t->width,t->height)));
-    t->mips=old?old->mips:data->mips?std::min(data->mips,maxLevels):maxLevels;
+    t->mips=limit?u32(pixels.levels.size()):old?old->mips:data->mips?std::min(data->mips,maxLevels):maxLevels;
     t->format=old?old->format:(fromFile || fromGame)?pixels.format:
         data->format=="r32_uint"?VK_FORMAT_R32_UINT:data->format=="r32_sint"?VK_FORMAT_R32_SINT:VK_FORMAT_R8G8B8A8_UNORM;
     t->components=old?old->components:pixels.components;
@@ -128,7 +141,7 @@ std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,
     CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&barrier);
     if (!finish(stats.imageWaitNs)) return {};
     ++stats.images;
-    if (fromFile && !write && !fromGame) files.add(*data,t,version);
+    if (fromFile && !write && !fromGame) files.add(*data,t,version,limit);
     else {
         data->fileTexture.reset();
         data->texture=t;

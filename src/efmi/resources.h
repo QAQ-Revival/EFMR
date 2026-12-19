@@ -20,6 +20,10 @@ struct Data {
     // The residency cache can drop a reproducible file image when idle.
     // Writable images and game snapshots keep strong ownership above.
     std::weak_ptr<Texture> fileTexture;
+    // A smaller copy for material sampling only. It never changes the
+    // description above, which scripts and texture checks still read.
+    std::weak_ptr<Texture> reducedTexture;
+    u32 reducedLimit{},reducedLevels{};
     std::shared_ptr<Texture> uploaded() const {return texture?texture:fileTexture.lock();}
     std::filesystem::path file;
     // Script aliases follow this object. Draws pin one snapshot per version,

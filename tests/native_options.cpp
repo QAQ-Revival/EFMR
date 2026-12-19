@@ -92,9 +92,14 @@ material=textures
     CHECK(vm.options().valid && !vm.options().blockLogUpload && vm.options().lod0);
     load("[native]\nblock_log_upload=on\n");
     CHECK(vm.options().valid && vm.options().blockLogUpload);
+    CHECK(!vm.options().textureMaxSize);
+    load("[native]\ntexture_max_size=2048\n");
+    CHECK(vm.options().valid && vm.options().textureMaxSize==2048 && vm.options().glow);
+    load("[native]\ntexture_max_size=off\n");
+    CHECK(vm.options().valid && !vm.options().textureMaxSize);
     load("[native]\nglow=off\n");
     for (const auto &bad:{"[native]\nglow=on\nglow=off","[native]\nmenu=no","[native]\nhud_key=f10",
-                         "[native]\ninvalid=on","[native]\nmenu=off\n;\xff"}) {
+                         "[native]\ntexture_max_size=512","[native]\ninvalid=on","[native]\nmenu=off\n;\xff"}) {
         load(bad);
         CHECK(!vm.options().valid && !vm.options().glow && vm.options().menu);
     }

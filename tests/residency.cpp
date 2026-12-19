@@ -161,6 +161,18 @@ int main() {
     CHECK(recording && edited.uploaded() && !files.bytes);
     recording.reset();
     CHECK(!a.uploaded() && edited.uploaded());
+    // A reduced material copy is its own entry. It keeps the file's own
+    // description and never stands in for the full-size upload.
+    Data material;
+    material.file=L"same.dds";
+    auto reduced=image();
+    reduced->width=reduced->height=1024;
+    files.add(material,reduced,{},1024);
+    CHECK(!files.get(material) && files.get(material,1024)==reduced && !material.width && !material.uploaded());
+    files.add(material,image());
+    CHECK(files.get(material,1024)==reduced && material.width==4096);
+    files.clear();
+    reduced.reset();
 
     // No budget extension. Limit only reloadable images by heap size.
     for (int i=0;i<9;i++) {

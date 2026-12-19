@@ -54,6 +54,37 @@ int wmain(int argc,wchar_t **argv) {
         std::filesystem::resize_file(path,sizeof(h)+6);
         if (ef::read_pixels(path,image,into)) return 44;
     }
+    {
+        // Leading levels are left out only when the stored chain reaches
+        // the limit. Block formats keep at least one whole block per side.
+        using ef::skipped_levels;
+        if (skipped_levels(VK_FORMAT_BC1_RGBA_UNORM_BLOCK,4096,4096,13,1024)!=2 ||
+            skipped_levels(VK_FORMAT_BC7_SRGB_BLOCK,4096,2048,13,4096) ||
+            skipped_levels(VK_FORMAT_BC1_RGBA_UNORM_BLOCK,4096,4096,1,1024) ||
+            skipped_levels(VK_FORMAT_BC1_RGBA_UNORM_BLOCK,4096,4096,2,1024) ||
+            skipped_levels(VK_FORMAT_BC1_RGBA_UNORM_BLOCK,8192,8,14,1024) ||
+            skipped_levels(VK_FORMAT_R8G8B8A8_UNORM,8192,8,14,1024)!=3 ||
+            skipped_levels(VK_FORMAT_R32_UINT,4096,4096,13,1024) ||
+            skipped_levels(VK_FORMAT_BC1_RGBA_UNORM_BLOCK,4096,4096,13,0)) return 45;
+        // R8, 8x4 with four levels. Limit 2 starts at the stored 2x1 level.
+        const auto path="shader-case/reduced.dds";
+        ef::u32 h[37]{};
+        h[0]=0x20534444;h[1]=124;h[3]=4;h[4]=8;h[7]=4;h[19]=32;
+        h[21]=0x30315844;h[32]=61;h[33]=3;h[35]=1;
+        std::string texels(43,'a');
+        texels[40]='x';texels[42]='y';
+        std::ofstream(path,std::ios::binary).write(reinterpret_cast<const char *>(h),sizeof(h)).write(texels.data(),texels.size());
+        ef::ImagePixels image;
+        std::array<unsigned char,5> bytes{};
+        if (skipped_levels(path,2)!=2 || !ef::read_pixels(path,image,[&](size_t){return std::span(bytes);},2) ||
+            image.width!=2 || image.height!=1 || image.levels.size()!=2 || image.levels[1].bufferOffset!=4 ||
+            bytes[0]!='x' || bytes[4]!='y') return 46;
+        // The script still sees the file's own description.
+        ef::Data source;
+        source.file=path;source.image=true;
+        source.dimensions();
+        if (source.width!=8 || source.height!=4 || source.mips!=4) return 47;
+    }
     std::string error;
     for (auto stage:{VK_SHADER_STAGE_VERTEX_BIT,VK_SHADER_STAGE_FRAGMENT_BIT}) {
         if (ef::compile_hlsl(ef::textShader,stage,error).empty()) {std::cerr<<error;return 8;}
