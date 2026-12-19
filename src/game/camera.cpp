@@ -60,7 +60,7 @@ struct Cam {
     struct {
         Object transform{},getPose{},setPose{},getPos{},setPos{},getRot{},setRot{};
         Object getFov{},setFov{},mainCamera{},tick{},push{},turn{},zoom{};
-        Object controller{},block{},blocked{},padKey{},stick{},trigger{},scroll{},player{},snapshot{};
+        Object controller{},block{},blocked{},padKey{},stick{},trigger{},scroll{},axis{},player{},snapshot{};
         Object evaluate{},clear{};
     } m;
     GetObject transform{},mainCamera{};
@@ -79,6 +79,11 @@ struct Cam {
     Stick stick{};
     Trigger trigger{};
     Scroll scroll{};
+    // UnityEngine.Input.GetAxisRaw and its two axis names, kept alive by
+    // strong handles.
+    GetFloat axis{};
+    Weak (*gchandle_new)(Object,bool){};
+    Weak mouseX{},mouseY{};
     Clear clear{};
     // Originals, each stored before its hook is enabled.
     Tick tick{};
@@ -106,7 +111,7 @@ struct Cam {
     // The camera dither evaluator whose fades were cleared this session.
     Object cleared{};
     int64_t lastTick{},frequency{};
-    bool busy{},swallow{},resetHeld{},centred{};
+    bool busy{},swallow{},resetHeld{};
     // Counters for the report.
     std::atomic<bool> on{},held{},blockActive{};
     std::atomic<uint64_t> overlays{},failures{},mouse{},wheel{},zooms{},reblocks{},clears{};
@@ -222,15 +227,24 @@ unsigned keys(const Cam &s) {
     return pressed;
 }
 
+// The game's mouse axes report counts times this, +y up.
+constexpr float axisScale=0.1f;
+
 struct Device {
     bool l3{},r3{},lb{},rb{},up{},down{};
-    Vec2 left{},right{},scroll{};
+    Vec2 left{},right{},scroll{},mouse{};
     float lt{},rt{};
 };
-// Reads through the game's InputManager, so every pad the game supports
-// works. A missing method leaves its input at rest.
+// Reads through Unity and the game's InputManager, so every pad the game
+// supports works. A missing method leaves its input at rest.
 Device device(Cam &s) {
     Device d;
+    // The game holds the hidden cursor in place, so its position says nothing.
+    // A visible cursor (menus) does not turn the camera.
+    CURSORINFO cursor{sizeof(cursor)};
+    if (s.axis && GetCursorInfo(&cursor) && !(cursor.flags&CURSOR_SHOWING))
+        d.mouse={s.axis(s.api.gchandle_get_target(s.mouseX),s.m.axis)/axisScale,
+                 -s.axis(s.api.gchandle_get_target(s.mouseY),s.m.axis)/axisScale};
     if (s.scroll) d.scroll=s.scroll(s.m.scroll);
     Object input{};
     if (s.inputInstance) s.fields.field_static_get_value(s.inputInstance,&input);
@@ -267,27 +281,6 @@ float elapsed(Cam &s) {
     const float dt=s.lastTick?float(double(now.QuadPart-s.lastTick)/double(s.frequency)):0.f;
     s.lastTick=now.QuadPart;
     return dt;
-}
-
-// While the game hides the cursor, the offset from the client centre each
-// frame turns the camera, and the cursor goes back to the centre. The first
-// such frame only centres it. A visible cursor (menus) is left alone.
-Vec2 mouse_look(Cam &s,bool active) {
-    CURSORINFO info{sizeof(info)};
-    const auto window=active?GetForegroundWindow():nullptr;
-    RECT rect{};
-    POINT centre{},at{};
-    if (!window || !GetCursorInfo(&info) || (info.flags&CURSOR_SHOWING) || !GetClientRect(window,&rect) ||
-        !GetCursorPos(&at)) {
-        s.centred=false;
-        return {};
-    }
-    centre={rect.right/2,rect.bottom/2};
-    ClientToScreen(window,&centre);
-    const Vec2 delta=s.centred?Vec2{float(at.x-centre.x),float(at.y-centre.y)}:Vec2{};
-    SetCursorPos(centre.x,centre.y);
-    s.centred=true;
-    return delta;
 }
 
 void frame(Cam &s,Object manager) {
@@ -340,7 +333,6 @@ void frame(Cam &s,Object manager) {
     const bool reset=((pressed&1u<<Reset) || (pad.r3 && !pad.l3));
     const bool resetEdge=reset && !s.resetHeld;
     s.resetHeld=reset;
-    const auto look=mouse_look(s,driving && focus);
     if (driving) {
         block(s);
         if (resetEdge && s.overlay.valid) s.free.reset(s.overlay.base);
@@ -349,13 +341,13 @@ void frame(Cam &s,Object manager) {
         in.move={axis(Right,Left)+pad.left.x,axis(Forward,Back)+pad.left.y};
         in.lift=axis(Up,Down)+pad.rt-pad.lt;
         in.roll=axis(RollLeft,RollRight)+float(pad.lb)-float(pad.rb);
-        in.mouse=look;
+        in.mouse=pad.mouse;
         in.stick=pad.right;
         in.wheel=pad.scroll.y;
         in.zoom=float(pad.up)-float(pad.down);
         in.fast=(pressed&1u<<Fast) || (pad.l3 && !pad.r3);
         s.free.step(in,dt,s.active.speeds);
-        if (look.x || look.y) s.mouse.fetch_add(1,std::memory_order_relaxed);
+        if (in.mouse.x || in.mouse.y) s.mouse.fetch_add(1,std::memory_order_relaxed);
         if (in.wheel) s.wheel.fetch_add(1,std::memory_order_relaxed);
     }
     if (s.mode.on && camera) overlay(s,camera);
@@ -447,6 +439,7 @@ bool discover(Cam &s,Object domain) {
     const auto gamePlayer=type("Beyond.Gameplay","GamePlayer");
     const auto snapshot=type("Beyond.Gameplay","SnapshotSystem");
     const auto dither=type("Beyond.Gameplay.View","CameraMono");
+    const auto legacy=type("UnityEngine","Input");
     s.missing.clear();
     s.note.clear();
     auto add=[](std::string &list,const std::string &item) {list+=(list.empty()?"":",")+item;};
@@ -491,6 +484,13 @@ bool discover(Cam &s,Object domain) {
     want(m.stick,input,"InputManager","GetGamepadStickValue",ValueType,{{Boolean},{Boolean}});
     want(m.trigger,input,"InputManager","GetGamepadTriggerValue",Float,{{Boolean}});
     want(m.scroll,input,"InputManager","get_mouseScrollDelta",ValueType,{},true);
+    if (s.gchandle_new) want(m.axis,legacy,"Input","GetAxisRaw",Float,{{String}},true);
+    else add(s.note,"no il2cpp_gchandle_new");
+    // discover runs again after a pending start.
+    if (m.axis && !s.mouseX) {
+        s.mouseX=s.gchandle_new(api.string_new("Mouse X"),false);
+        s.mouseY=s.gchandle_new(api.string_new("Mouse Y"),false);
+    }
     want(m.player,game,"GameInstance","get_player",Class,{},true);
     want(m.snapshot,snapshot,"SnapshotSystem","get_isInSnapshotMode",Boolean,{});
     want(m.evaluate,dither,"CameraMono","EvaluateAllTouchedEntities",Void,{{Class}});
@@ -543,6 +543,7 @@ bool link(Cam &s,HMODULE game) {
     bind(m.stick,s.stick,"GetGamepadStickValue",false);
     bind(m.trigger,s.trigger,"GetGamepadTriggerValue",false);
     bind(m.scroll,s.scroll,"get_mouseScrollDelta",false);
+    bind(m.axis,s.axis,"GetAxisRaw",false);
     bind(m.player,s.player,"get_player",false);
     bind(m.snapshot,s.snapshot,"get_isInSnapshotMode",false);
     bind(m.clear,s.clear,"_ClearDither",false);
@@ -582,6 +583,7 @@ State connect(Cam &s) {
     const auto game=GetModuleHandleW(L"GameAssembly.dll");
     if (!game) return State::Pending;
     s.class_from_type=reinterpret_cast<decltype(s.class_from_type)>(GetProcAddress(game,"il2cpp_class_from_type"));
+    s.gchandle_new=reinterpret_cast<decltype(s.gchandle_new)>(GetProcAddress(game,"il2cpp_gchandle_new"));
     if (!s.api.bind(game) || !s.fields.bind(game) || !s.class_from_type) {
         s.missing="il2cpp exports";
         return State::Unavailable;

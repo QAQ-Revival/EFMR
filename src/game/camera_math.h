@@ -85,7 +85,7 @@ inline bool same(const Pose &a,const Pose &b) {
 
 struct Speeds {
     // Metres per second, stick degrees per second, roll degrees per second,
-    // magnification per wheel notch, mouse degrees per pixel.
+    // magnification per wheel notch, mouse degrees per count.
     float move=3,turn=120,roll=45,wheel=1.1f,mouse=0.1f;
 };
 // Wheel notches per second of a held d-pad.
@@ -97,7 +97,7 @@ struct Input {
     Vec2 move{};       // x right, y forward: keys and left stick
     float lift{};      // world up
     float roll{};      // positive tilts left
-    Vec2 mouse{};      // pixels moved: +x right, +y down the screen
+    Vec2 mouse{};      // counts moved: +x right, +y towards the user
     Vec2 stick{};      // right stick: +y up
     float wheel{};     // notches, positive zooms in
     float zoom{};      // d-pad, positive zooms in
@@ -120,7 +120,7 @@ struct Free {
     // Back to the game camera, level and at its field of view.
     void reset(const Pose &p) {start(p);roll=0;}
     Pose pose() const {return {position,normalize(euler(pitch,yaw,roll)),zoomed(fov,zoom)};}
-    // dt is capped at 0.1 s. The mouse turns per pixel, not per second:
+    // dt is capped at 0.1 s. The mouse turns per count, not per second:
     // right turns right, up looks up.
     void step(const Input &in,float dt,const Speeds &s) {
         const float t=std::clamp(dt,0.f,0.1f);

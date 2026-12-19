@@ -1,6 +1,6 @@
 # Free camera
 
-Version 0.1.0.225 added a free camera. From version 0.1.0.228 it uses the game's ordinary controls. Version 0.1.0.231 reads the mouse directly and keeps nearby characters visible. When the free camera is on, the keyboard, mouse, wheel and gamepad fly the game's own main camera instead of moving the character. The game then culls and renders from the new view, and computes the previous-frame matrices and DLSS motion vectors itself.
+Version 0.1.0.225 added a free camera. From version 0.1.0.228 it uses the game's ordinary controls. Version 0.1.0.231 keeps nearby characters visible. Version 1.1.0.235 reads the mouse from Unity. When the free camera is on, the keyboard, mouse, wheel and gamepad fly the game's own main camera instead of moving the character. The game then culls and renders from the new view, and computes the previous-frame matrices and DLSS motion vectors itself.
 
 The runtime reads the optional `efmr-camera.ini` file beside the runtime DLL at startup and on F10. Leave the file absent to keep the feature off. The runtime then neither connects to the game code nor installs hooks. Use UTF-8 and at most 4096 bytes, including any BOM. An invalid file retains the previous selection.
 
@@ -59,7 +59,7 @@ Movement follows the camera's own view. Up and down follow the world vertical. T
 
 The runtime reads gamepads through the game, so every gamepad the game supports works. The runtime reads the keyboard keys above directly, whatever the game's key bindings are. Keys only respond while the game window has focus.
 
-The mouse turns the camera while the game hides the cursor. Each frame the runtime measures how far the cursor moved from the centre of the game window and returns the cursor to the centre. Moving right turns right and moving up looks up. While the game shows the cursor, for example in a menu, the runtime neither reads nor moves it. The right stick adds its own turn.
+The mouse turns the camera while the game hides the cursor. Each frame the runtime reads Unity's `Mouse X` and `Mouse Y` axes, which report the movement of the mouse itself. It never reads or moves the cursor, which the game holds in place while hidden. Moving right turns right and moving up looks up. While the game shows the cursor, for example in a menu, the mouse does not turn the camera. The right stick adds its own turn.
 
 The game fades characters, weapons and NPCs that come close to the camera or stand between the camera and its target. While the free camera is on, including while it is held, the runtime pauses this fade and restores anything already faded. Switching off resumes the game's behaviour.
 
@@ -69,7 +69,7 @@ The game fades characters, weapons and NPCs that come close to the camera or sta
 * `turn_speed`: right-stick degrees per second, up to 720.
 * `roll_speed`: degrees per second, up to 720.
 * `wheel_zoom`: magnification per wheel notch, from just above 1 to 10. A held d-pad zooms by ten notches a second.
-* `mouse_turn`: degrees per pixel of mouse movement, up to 10. The game's own mouse sensitivity does not apply.
+* `mouse_turn`: degrees per count of mouse movement, up to 10. A count is the smallest step the mouse reports, so Windows pointer speed and acceleration do not apply. The game's own mouse sensitivity does not apply.
 
 A frame never advances by more than 0.1 seconds.
 

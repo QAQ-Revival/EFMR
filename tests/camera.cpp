@@ -55,7 +55,7 @@ int free_camera() {
     in.lift=1;
     f.step(in,1,s);
     if (!approx(f.position,game.position+Vec3{0,0.3f,0})) return 13;
-    // Mouse: 0.1 degrees per pixel whatever the frame time. Right turns right
+    // Mouse: 0.1 degrees per count whatever the frame time. Right turns right
     // about the world vertical; up the screen (negative y) looks up.
     f.start(game);
     in={};

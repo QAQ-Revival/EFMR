@@ -12,7 +12,7 @@ using Object=void *;
 using Weak=std::uint32_t;
 // Il2CppTypeEnum values of the signatures accepted by find. type_get_type
 // does not report byref, so `out`/`ref` value types also read ValueType.
-enum Type : int { Void=1, Boolean=2, Int32=8, Float=12, ValueType=17, Class=18 };
+enum Type : int { Void=1, Boolean=2, Int32=8, Float=12, String=14, ValueType=17, Class=18 };
 
 struct Fields {
     Object (*class_get_fields)(Object,Object *){};
