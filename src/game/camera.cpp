@@ -161,7 +161,15 @@ struct Cam {
     std::atomic<int> yielded{};
     std::atomic<uint64_t> overlays{},failures{},mouse{},wheel{},zooms{},reblocks{},clears{},yields{};
     std::atomic<uint64_t> untickedFrames{},fovPushes{};
+    // Calls of each hook.
+    struct {
+        il2cpp::Probe tick{"CameraManager.TailLateTick"},push{"CinemachineBrain.PushStateToUnityCamera"};
+        il2cpp::Probe render{"HGRenderPipeline.Render"},turn{"CameraManager.OnInput"},zoom{"CameraManager.Zoom"};
+        il2cpp::Probe evaluate{"CameraMono.EvaluateAllTouchedEntities"};
+    } probes;
     // Render thread only.
+    // Focused frames presented since the hooks are active.
+    uint64_t readyFrames{};
     struct Snapshot {
         State state=State::Idle;
         unsigned hooks{};
@@ -502,6 +510,7 @@ void frame(Cam &s,Object manager) {
 // free pose lands on what the game wrote last in either order.
 void tail_late_tick(Object self,float dt,const void *method) {
     auto &s=cam();
+    s.probes.tick.hit();
     s.tick(self,dt,method);
     if (!self || !on_main(s) || s.busy) return;
     s.busy=true;
@@ -521,6 +530,7 @@ struct LensFov {
 };
 void push_state(Object self,void *state,const void *method) {
     auto &s=cam();
+    s.probes.push.hit();
     const bool ours=self && on_main(s) && !s.busy && s.camera && (s.mode.on || s.fovLive);
     const auto camera=ours?output(s,self):nullptr;
     LensFov fov;
@@ -542,6 +552,7 @@ void push_state(Object self,void *state,const void *method) {
 // the game still ticks, such as a render texture, leaves the frame alone.
 void render(Object self,uint64_t context,Object cameras,const void *method) {
     auto &s=cam();
+    s.probes.render.hit();
     if (self && on_main(s) && !s.busy && s.camera && (s.mode.on || s.wanted.load(std::memory_order_relaxed))) {
         s.busy=true;
         try {
@@ -559,10 +570,12 @@ void render(Object self,uint64_t context,Object cameras,const void *method) {
 // so the game camera stays where it is. The free camera reads the devices.
 void on_input(Object self,float x,float y,const void *method) {
     auto &s=cam();
+    s.probes.turn.hit();
     if (!s.swallow || !on_main(s)) s.turn(self,x,y,method);
 }
 void on_zoom(Object self,float delta,bool tween,const void *method) {
     auto &s=cam();
+    s.probes.zoom.hit();
     if (!s.swallow || !on_main(s)) {s.zoom(self,delta,tween,method);return;}
     s.zooms.fetch_add(1,std::memory_order_relaxed);
 }
@@ -583,6 +596,7 @@ void clear_pitch(Cam &s,Object dither) {
 // skipped and the fades it left are cleared once. Off, it runs again.
 void evaluate_dither(Object self,Object camera,const void *method) {
     auto &s=cam();
+    s.probes.evaluate.hit();
     if (!self || !on_main(s) || !s.mode.on) {s.evaluate(self,camera,method);return;}
     if (self==s.cleared) return;
     s.cleared=self;
@@ -815,7 +829,7 @@ bool link(Cam &s,HMODULE game) {
 
 unsigned install(Cam &s,HMODULE game) {
     unsigned enabled=0;
-    auto hook=[&](Object method,auto detour,auto &original,const char *name,bool required) {
+    auto hook=[&](Object method,auto detour,auto &original,il2cpp::Probe &probe,const char *name,bool required) {
         const auto target=il2cpp::entry(method,game);
         void *next{};
         auto &list=required?s.missing:s.note;
@@ -831,15 +845,19 @@ unsigned install(Cam &s,HMODULE game) {
             return;
         }
         ++enabled;
+        probe.hooked.store(true,std::memory_order_release);
+        if (const auto with=il2cpp::sharers(s.api,method,game);!with.empty())
+            s.note+=std::string(s.note.empty()?"":",")+name+" entry shared with "+with;
     };
-    if (s.m.zoom) hook(s.m.zoom,&on_zoom,s.zoom,"Zoom",false);
-    if (s.clear) hook(s.m.evaluate,&evaluate_dither,s.evaluate,"EvaluateAllTouchedEntities",false);
-    if (s.m.push) hook(s.m.push,&push_state,s.push,"PushStateToUnityCamera",false);
-    if (s.frameCount && s.m.render) hook(s.m.render,&render,s.render,"HGRenderPipeline.Render",false);
-    hook(s.m.turn,&on_input,s.turn,"OnInput",true);
+    auto &p=s.probes;
+    if (s.m.zoom) hook(s.m.zoom,&on_zoom,s.zoom,p.zoom,"Zoom",false);
+    if (s.clear) hook(s.m.evaluate,&evaluate_dither,s.evaluate,p.evaluate,"EvaluateAllTouchedEntities",false);
+    if (s.m.push) hook(s.m.push,&push_state,s.push,p.push,"PushStateToUnityCamera",false);
+    if (s.frameCount && s.m.render) hook(s.m.render,&render,s.render,p.render,"HGRenderPipeline.Render",false);
+    hook(s.m.turn,&on_input,s.turn,p.turn,"OnInput",true);
     // The per-frame entry that reads input and drives the camera comes last,
     // and only once the camera input can be taken over.
-    if (s.turn) hook(s.m.tick,&tail_late_tick,s.tick,"TailLateTick",true);
+    if (s.turn) hook(s.m.tick,&tail_late_tick,s.tick,p.tick,"TailLateTick",true);
     return enabled;
 }
 
@@ -916,7 +934,9 @@ void configure(const std::filesystem::path &base,const Scripts &scripts,std::ost
 
 void on_frame() {
     auto &s=cam();
-    if (s.state.load()!=State::Pending || !s.needed.load()) return;
+    const auto state=s.state.load();
+    if (state==State::Ready) ++s.readyFrames;
+    if (state!=State::Pending || !s.needed.load()) return;
     // The device and the first frames can predate the managed game code.
     // Leave the launch handshake a few seconds, then retry with backoff.
     const auto now=GetTickCount64();
@@ -935,6 +955,15 @@ void on_frame() {
 
 void report(std::ostream &log) {
     auto &s=cam();
+    // The render pipeline runs on every frame, title and loading screens
+    // included. The other per-frame entries run only in the world, which
+    // calls to the camera manager and the dither evaluation attest.
+    auto &p=s.probes;
+    il2cpp::report_quiet(log,"Free camera",p.render,s.readyFrames,"frames");
+    il2cpp::report_quiet(log,"Free camera",p.tick,p.turn.count()+p.evaluate.count(),
+                         "calls of CameraManager.OnInput and CameraMono.EvaluateAllTouchedEntities");
+    il2cpp::report_quiet(log,"Free camera",p.push,p.tick.count()+p.evaluate.count(),
+                         "calls of CameraManager.TailLateTick and CameraMono.EvaluateAllTouchedEntities");
     const Cam::Snapshot now{s.state.load(),s.hooks.load(),s.on.load(),s.held.load(),s.blockActive.load(),s.yielded.load(),
         s.failures.load(),s.mouse.load(),s.wheel.load(),s.zooms.load(),s.reblocks.load(),s.clears.load(),s.yields.load()};
     if (now==s.reported) return;

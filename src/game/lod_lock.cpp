@@ -65,7 +65,20 @@ struct Lock {
     Object pipeline{};
     Ring models,parts,npcs;
     std::atomic<uint64_t> pinned{},refreshed{},kept{},failures{};
+    // Calls of each hook.
+    struct {
+        Probe modelSet{"BaseModelComponent.ForceSetLod"},partSet{"BaseModelViewPart.ForceSetLod"};
+        Probe npcSet{"NPCAvatar.ForceSetLod"},crowdSet{"NPCCrowdEntityComponent.ForceSetLod"};
+        Probe modelLoaded{"BaseModelComponent.OnModelLoaded"},partRecover{"BaseModelViewPart._RecoverRenderVisibility"};
+        Probe npcSetup{"NPCAvatar.SetUpLodConfig"},npcSync{"NPCAvatar.SyncLodSetting"};
+        Probe registerBias{"HGRenderPipeline.RegisterArtTagLODBias"},check{"HGRenderPipeline.CheckGloablSetting"};
+        Probe cloth{"NPCCrowdLOD.CanUpdateBeyondCloth"},face{"NPCCrowdLOD.CanUpdateFace"};
+    } probes;
+    // Hooked methods whose entry other methods share.
+    std::string shared;
     // Render thread only.
+    // Focused frames presented since the hooks are active.
+    uint64_t readyFrames{};
     State reported=State::Idle;
     unsigned reportedHooks{};
     uint64_t reportedPinned{},reportedRefreshed{},reportedFailures{};
@@ -153,29 +166,34 @@ void sync(Lock &s,Object pipeline) {
 // that finish loading are forced to LOD0 at once.
 void model_set(Object self,int32_t index,const void *method) {
     auto &s=lod();
+    s.probes.modelSet.hit();
     if (on_main(s)) track(s,s.models,self);
     if (on(s)) index=0;
     s.modelSet(self,index,method);
 }
 void part_set(Object self,int32_t index,const void *method) {
     auto &s=lod();
+    s.probes.partSet.hit();
     if (on_main(s)) track(s,s.parts,self);
     if (on(s)) index=0;
     s.partSet(self,index,method);
 }
 void npc_set(Object self,int32_t index,const void *method) {
     auto &s=lod();
+    s.probes.npcSet.hit();
     if (on_main(s)) track(s,s.npcs,self);
     if (on(s)) index=0;
     s.npcSet(self,index,method);
 }
 void crowd_set(Object self,int32_t index,const void *method) {
     auto &s=lod();
+    s.probes.crowdSet.hit();
     if (on(s)) index=0;
     s.crowdSet(self,index,method);
 }
 void model_loaded(Object self,const void *method) {
     auto &s=lod();
+    s.probes.modelLoaded.hit();
     s.modelLoaded(self,method);
     if (!self || !on_main(s)) return;
     track(s,s.models,self);
@@ -185,6 +203,7 @@ void model_loaded(Object self,const void *method) {
 }
 void part_recover(Object self,const void *method) {
     auto &s=lod();
+    s.probes.partRecover.hit();
     s.partRecover(self,method);
     if (!self || !on_main(s)) return;
     track(s,s.parts,self);
@@ -192,6 +211,7 @@ void part_recover(Object self,const void *method) {
 }
 void npc_setup(Object self,const void *method) {
     auto &s=lod();
+    s.probes.npcSetup.hit();
     s.npcSetup(self,method);
     if (!self || !on_main(s)) return;
     track(s,s.npcs,self);
@@ -201,6 +221,7 @@ void npc_setup(Object self,const void *method) {
 }
 void npc_sync(Object self,Object group,const void *method) {
     auto &s=lod();
+    s.probes.npcSync.hit();
     s.npcSync(self,group,method);
     if (!self || !on_main(s)) return;
     track(s,s.npcs,self);
@@ -210,12 +231,14 @@ void npc_sync(Object self,Object group,const void *method) {
 }
 bool check_setting(Object self,const void *method) {
     auto &s=lod();
+    s.probes.check.hit();
     const bool result=s.check(self,method);
     if (on_main(s) && !s.refreshing) sync(s,self);
     return result;
 }
 void register_bias(Object self,const void *method) {
     auto &s=lod();
+    s.probes.registerBias.hit();
     s.registerBias(self,method);
     if (!on_main(s) || s.refreshing || !on(s)) return;
     if (self) s.pipeline=self;
@@ -234,10 +257,12 @@ bool keep_moving(Lock &s,Object self) {
 }
 bool can_cloth(Object self,const void *method) {
     auto &s=lod();
+    s.probes.cloth.hit();
     return s.cloth(self,method) || keep_moving(s,self);
 }
 bool can_face(Object self,const void *method) {
     auto &s=lod();
+    s.probes.face.hit();
     return s.face(self,method) || keep_moving(s,self);
 }
 
@@ -326,46 +351,59 @@ bool discover(Lock &s,Object domain) {
 unsigned install(Lock &s,HMODULE game) {
     // Identical method bodies may share one entry: hook it once, and give
     // every method that shares it the same original.
-    std::vector<std::pair<void *,void *>> created;
-    std::vector<void *> enable;
-    auto hook=[&](Object method,auto detour,auto &original) {
+    struct Created {void *target,*next;Probe *probe;};
+    std::vector<Created> created;
+    s.shared.clear();
+    auto share=[&](const Probe &probe,const std::string &with) {
+        s.shared+=std::string(s.shared.empty()?"":",")+probe.name+'='+with;
+    };
+    auto hook=[&](Object method,auto detour,auto &original,Probe &probe) {
         auto target=entry(method,game);
         if (!target) return;
-        for (const auto &[address,next]:created)
-            if (address==target) {original=reinterpret_cast<std::remove_reference_t<decltype(original)>>(next);return;}
+        for (const auto &c:created)
+            if (c.target==target) {
+                original=reinterpret_cast<std::remove_reference_t<decltype(original)>>(c.next);
+                share(probe,c.probe->name);
+                return;
+            }
         void *next{};
         if (MH_CreateHook(target,reinterpret_cast<void *>(detour),&next)!=MH_OK) return;
         original=reinterpret_cast<std::remove_reference_t<decltype(original)>>(next);
-        created.emplace_back(target,next);
-        enable.push_back(target);
+        created.push_back({target,next,&probe});
+        if (const auto with=sharers(s.api,method,game);!with.empty()) share(probe,with);
     };
     auto &m=s.m;
-    hook(m.modelSet,&model_set,s.modelSet);
-    hook(m.partSet,&part_set,s.partSet);
-    hook(m.npcSet,&npc_set,s.npcSet);
-    hook(m.crowdSet,&crowd_set,s.crowdSet);
-    if (s.modelSet) hook(m.modelLoaded,&model_loaded,s.modelLoaded);
-    if (s.partSet) hook(m.partRecover,&part_recover,s.partRecover);
+    auto &p=s.probes;
+    hook(m.modelSet,&model_set,s.modelSet,p.modelSet);
+    hook(m.partSet,&part_set,s.partSet,p.partSet);
+    hook(m.npcSet,&npc_set,s.npcSet,p.npcSet);
+    hook(m.crowdSet,&crowd_set,s.crowdSet,p.crowdSet);
+    if (s.modelSet) hook(m.modelLoaded,&model_loaded,s.modelLoaded,p.modelLoaded);
+    if (s.partSet) hook(m.partRecover,&part_recover,s.partRecover,p.partRecover);
     if (s.npcSet) {
-        hook(m.npcSetup,&npc_setup,s.npcSetup);
-        hook(m.npcSync,&npc_sync,s.npcSync);
+        hook(m.npcSetup,&npc_setup,s.npcSetup,p.npcSetup);
+        hook(m.npcSync,&npc_sync,s.npcSync,p.npcSync);
     }
     if (m.bias && s.tagCount) {
         s.bias=reinterpret_cast<TagBias>(entry(m.bias,game));
         if (!s.bias) s.biasNote="entry outside GameAssembly";
-        hook(m.registerBias,&register_bias,s.registerBias);
+        hook(m.registerBias,&register_bias,s.registerBias,p.registerBias);
     }
     s.groupForce=reinterpret_cast<SetLod>(entry(m.groupForce,game));
     s.culled=reinterpret_cast<Bool0>(entry(m.culled,game));
     s.loaded=reinterpret_cast<Bool0>(entry(m.loaded,game));
     if (s.culled && s.loaded) {
-        hook(m.cloth,&can_cloth,s.cloth);
-        hook(m.face,&can_face,s.face);
+        hook(m.cloth,&can_cloth,s.cloth,p.cloth);
+        hook(m.face,&can_face,s.face,p.face);
     }
     // The per-frame entry that applies switches comes last.
-    hook(m.check,&check_setting,s.check);
+    hook(m.check,&check_setting,s.check,p.check);
     unsigned enabled=0;
-    for (auto target:enable) enabled+=MH_EnableHook(target)==MH_OK;
+    for (const auto &c:created) {
+        if (MH_EnableHook(c.target)!=MH_OK) continue;
+        ++enabled;
+        c.probe->hooked.store(true,std::memory_order_release);
+    }
     return enabled;
 }
 
@@ -406,7 +444,9 @@ void configure(bool enabled,std::ostream &log) {
 
 void on_frame() {
     auto &s=lod();
-    if (s.state.load()!=State::Pending || !on(s)) return;
+    const auto state=s.state.load();
+    if (state==State::Ready) ++s.readyFrames;
+    if (state!=State::Pending || !on(s)) return;
     // The device and the first frames can predate the managed game code.
     // Leave the launch handshake a few seconds, then retry with backoff.
     const auto now=GetTickCount64();
@@ -425,6 +465,9 @@ void on_frame() {
 
 void report(std::ostream &log) {
     auto &s=lod();
+    // The render pipeline checks its settings on every frame, title and
+    // loading screens included.
+    il2cpp::report_quiet(log,"LOD0 lock",s.probes.check,s.readyFrames,"frames");
     const auto state=s.state.load();
     const auto hooks=s.hooks.load();
     const auto pinned=s.pinned.load(),refreshed=s.refreshed.load(),failures=s.failures.load();
@@ -439,6 +482,7 @@ void report(std::ostream &log) {
         log<<" tags="<<s.tagCount<<" ("<<s.tagNote<<") distanceBias="<<bool(s.bias);
         if (!s.bias && !s.biasNote.empty()) log<<" ("<<s.biasNote<<')';
         log<<" frameEntry="<<bool(s.check);
+        if (!s.shared.empty()) log<<" shared=("<<s.shared<<')';
     }
     log<<" pinned="<<pinned<<" refreshed="<<refreshed<<" keptMoving="<<s.kept.load()<<" failures="<<failures<<std::endl;
 }

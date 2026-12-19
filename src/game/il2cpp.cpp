@@ -1,6 +1,7 @@
 #include "il2cpp.h"
 #include <cstring>
 #include <cwchar>
+#include <ostream>
 
 namespace ef::il2cpp {
 bool Fields::bind(HMODULE module) {
@@ -83,5 +84,30 @@ DWORD game_thread() {
         return FALSE;
     },reinterpret_cast<LPARAM>(&search));
     return search.thread;
+}
+
+// Reads only the declaring class, whose methods the lookup already set up.
+std::string sharers(const uid::UnityApi &api,Object method,HMODULE game) {
+    std::string out;
+    const auto owner=reinterpret_cast<Object (*)(Object)>(GetProcAddress(game,"il2cpp_method_get_class"));
+    if (!method || !owner) return out;
+    void *address{};
+    std::memcpy(&address,method,sizeof(address));
+    const auto klass=owner(method);
+    if (!address || !klass) return out;
+    Object iter{};
+    while (auto other=api.class_get_methods(klass,&iter)) {
+        void *at{};
+        std::memcpy(&at,other,sizeof(at));
+        if (other==method || at!=address) continue;
+        const auto name=api.method_get_name(other);
+        if (!out.empty()) out+='|';
+        out+=name?name:"?";
+    }
+    return out;
+}
+
+void report_quiet(std::ostream &log,const char *module,Probe &probe,uint64_t witness,const char *unit) {
+    if (probe.quiet(witness)) log<<module<<" hook never called: "<<probe.name<<" after "<<witness<<' '<<unit<<std::endl;
 }
 }

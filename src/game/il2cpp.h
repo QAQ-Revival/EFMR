@@ -1,8 +1,11 @@
 #pragma once
 #include "uid/unity.h"
 #include <windows.h>
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <initializer_list>
+#include <iosfwd>
 #include <string>
 
 // Shared by the engine-side modules that bind IL2CPP methods by name and
@@ -40,4 +43,38 @@ std::string signatures(const uid::UnityApi &api,Object klass,const char *name);
 void *entry(Object method,HMODULE game);
 // The thread that owns the visible Unity window of this process.
 DWORD game_thread();
+// The other methods of the method's own class that start at the same
+// generated entry, such as identical bodies folded by the linker, joined
+// by '|'. Empty if none, or if the class cannot be read.
+std::string sharers(const uid::UnityApi &api,Object method,HMODULE game);
+
+// A per-frame hook is reported once the witness of the code that calls it
+// reached this count without one call.
+inline constexpr uint64_t quietLimit=3600;
+constexpr bool never_called(uint64_t calls,uint64_t witness) {return !calls && witness>=quietLimit;}
+
+// Calls of one hooked entry. A game update can inline the method into its
+// callers or stop using it: the hook then stays installed but never runs.
+struct Probe {
+    // "Class.Method", for the log.
+    const char *name;
+    std::atomic<uint64_t> calls{};
+    // Set once the detour is enabled on this method's own entry.
+    std::atomic<bool> hooked{};
+    // Render thread only.
+    bool reported{};
+    explicit Probe(const char *method):name(method) {}
+    // First statement of the detour.
+    void hit() noexcept {calls.fetch_add(1,std::memory_order_relaxed);}
+    uint64_t count() const noexcept {return calls.load(std::memory_order_relaxed);}
+    // True once, when a hooked per-frame entry was never called although
+    // its witness reached the limit.
+    bool quiet(uint64_t witness) {
+        if (reported || !hooked.load(std::memory_order_acquire) || !never_called(count(),witness)) return false;
+        return reported=true;
+    }
+};
+// Logs a hooked per-frame entry once, if it is quiet. `unit` names what
+// the witness counts.
+void report_quiet(std::ostream &log,const char *module,Probe &probe,uint64_t witness,const char *unit);
 }

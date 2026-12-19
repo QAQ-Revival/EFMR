@@ -2,11 +2,13 @@
 #include "unity.h"
 #include "hud.h"
 #include "panels.h"
+#include "game/il2cpp.h"
 #include <MinHook.h>
 #include <atomic>
 #include <cstring>
 #include <ostream>
 #include <thread>
+#include <utility>
 
 namespace ef::uid {
 namespace {
@@ -27,6 +29,11 @@ struct Ui {
     std::atomic<uint64_t> lease{};
     std::atomic<DWORD> mainThread{};
     std::atomic<unsigned> hiddenPanels{};
+    // Calls of each hook.
+    il2cpp::Probe canvasProbe{"Canvas.SendWillRenderCanvases"},meshProbe{"TextMeshProUGUI.GenerateTextMesh"};
+    // Hooked methods whose entry other methods share. Written by the
+    // connecting thread before it publishes the state.
+    std::string shared;
     // Only accessed on the UI thread.
     ObservationWindow::Request applied;
     uint64_t nextFrame{};
@@ -35,6 +42,9 @@ struct Ui {
     State reported=State::Idle;
     ObservationWindow::Snapshot lastWindow;
     unsigned lastMask{},lastPanels{};
+    // Focused frames since the hooks are active.
+    uint64_t hookedFrames{};
+    bool sharedReported{};
     unsigned attempts{};
     uint64_t nextAttempt{};
 };
@@ -68,6 +78,7 @@ void tick(Ui &s) {
 
 void canvas_event(Object info) {
     auto &s=ui();
+    s.canvasProbe.hit();
     auto state=s.state.load(std::memory_order_acquire);
     if (state==State::Waiting) {
         DWORD process{};
@@ -91,6 +102,7 @@ void canvas_event(Object info) {
 
 void generate_mesh(Object label,Object info) {
     auto &s=ui();
+    s.meshProbe.hit();
     const auto request=s.window.request();
     if (s.mainThread.load()==GetCurrentThreadId() && !s.syncing && (request.settings() || s.applied.settings())) {
         s.syncing=true;
@@ -138,7 +150,16 @@ State connect(Ui &s) {
         MH_RemoveHook(canvas);
         return State::Unavailable;
     }
-    if (MH_EnableHook(mesh)==MH_OK && MH_EnableHook(canvas)==MH_OK) return State::Waiting;
+    if (MH_EnableHook(mesh)==MH_OK && MH_EnableHook(canvas)==MH_OK) {
+        s.shared.clear();
+        for (auto [method,probe]:{std::pair{s.scene.methods.canvasEvent,&s.canvasProbe},
+                                  std::pair{s.scene.methods.generateMesh,&s.meshProbe}}) {
+            probe->hooked.store(true,std::memory_order_release);
+            if (const auto with=il2cpp::sharers(api,method,game);!with.empty())
+                s.shared+=std::string(s.shared.empty()?"":",")+probe->name+'='+with;
+        }
+        return State::Waiting;
+    }
     MH_RemoveHook(mesh);
     MH_RemoveHook(canvas);
     return State::Unavailable;
@@ -192,7 +213,9 @@ bool hud_hidden() noexcept {return ui().hud.hiding();}
 
 void on_frame() {
     auto &s=ui();
-    if (s.state.load()!=State::Pending || !(s.window.request().settings() || s.hud.enabled())) return;
+    const auto state=s.state.load();
+    if (state==State::Waiting || state==State::Ready) ++s.hookedFrames;
+    if (state!=State::Pending || !(s.window.request().settings() || s.hud.enabled())) return;
     // The Vulkan device can predate the managed UI assemblies. Retry from
     // foreground frames only, with no sleeping worker during device shutdown.
     const auto now=GetTickCount64();
@@ -225,6 +248,13 @@ Settings confirmed() noexcept {
 void report(std::ostream &log) {
     auto &s=ui();
     const auto state=s.state.load();
+    // Unity sends the canvas event on every frame, title and loading
+    // screens included.
+    il2cpp::report_quiet(log,"UID controls",s.canvasProbe,s.hookedFrames,"frames");
+    if ((state==State::Waiting || state==State::Ready) && !s.shared.empty() && !s.sharedReported) {
+        s.sharedReported=true;
+        log<<"UID controls hook entry shared: "<<s.shared<<std::endl;
+    }
     s.hud.report(log,state==State::Unavailable || state==State::Conflict);
     report_window(s,log,s.window.snapshot(),confirmed().controlled);
 }
