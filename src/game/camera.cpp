@@ -1,6 +1,7 @@
 #include "camera.h"
 #include "camera_settings.h"
 #include "il2cpp.h"
+#include "world_tick.h"
 #include "script/scripts.h"
 #include <MinHook.h>
 #include <windows.h>
@@ -51,7 +52,6 @@ using PadKey=bool (*)(Object,int32_t,const void *);
 using Stick=Vec2 (*)(Object,bool,bool,const void *);
 using Trigger=float (*)(Object,bool,const void *);
 using Scroll=Vec2 (*)(const void *);
-using Tick=void (*)(Object,float,const void *);
 using Push=void (*)(Object,void *,const void *);
 using Turn=void (*)(Object,float,float,const void *);
 using Zoom=void (*)(Object,float,bool,const void *);
@@ -143,7 +143,8 @@ struct Cam {
     std::array<size_t,2+std::size(dofRangeNames)> dofFields;
     std::array<size_t,std::size(dofRangeNames)> dofData;
     // Originals, each stored before its hook is enabled.
-    Tick tick{};
+    // The shared world tick is hooked and calls this module.
+    bool ticking{};
     Push push{};
     Turn turn{};
     Zoom zoom{};
@@ -675,11 +676,12 @@ void frame(Cam &s,Object manager) {
 }
 
 // Hooks. TailLateTick and the brain hook run after the original, so the
-// free pose lands on what the game wrote last in either order.
-void tail_late_tick(Object self,float dt,const void *method) {
+// free pose lands on what the game wrote last in either order. The shared
+// world tick calls this after the game's TailLateTick, before any other
+// module.
+void tail_late_tick(Object self,float dt) {
     auto &s=cam();
     s.probes.tick.hit();
-    s.tick(self,dt,method);
     if (!self || !on_main(s) || s.busy) return;
     s.busy=true;
     // A managed exception must not unwind into the game's caller.
@@ -1059,7 +1061,17 @@ unsigned install(Cam &s,HMODULE game) {
     hook(s.m.turn,&on_input,s.turn,p.turn,"OnInput",true);
     // The per-frame entry that reads input and drives the camera comes last,
     // and only once the camera input can be taken over.
-    if (s.turn) hook(s.m.tick,&tail_late_tick,s.tick,p.tick,"TailLateTick",true);
+    if (s.turn) {
+        // Shared with other modules that work once per world frame.
+        s.ticking=world::attach(il2cpp::entry(s.m.tick,game),world::Camera,&tail_late_tick);
+        if (!s.ticking) s.missing+=std::string(s.missing.empty()?"":",")+"TailLateTick hook";
+        else {
+            ++enabled;
+            p.tick.hooked.store(true,std::memory_order_release);
+            if (const auto with=il2cpp::sharers(s.api,s.m.tick,game);!with.empty())
+                s.note+=std::string(s.note.empty()?"":",")+"TailLateTick entry shared with "+with;
+        }
+    }
     return enabled;
 }
 
@@ -1086,15 +1098,15 @@ State connect(Cam &s) {
     QueryPerformanceFrequency(&frequency);
     s.frequency=frequency.QuadPart;
     s.hooks.store(install(s,game));
-    return s.tick && s.turn?State::Ready:State::Unavailable;
+    return s.ticking && s.turn?State::Ready:State::Unavailable;
 }
 
-// A single-key script binding, the HUD shortcut or the mods shortcut takes
+// A single-key script binding, the HUD, mods or outline shortcut takes
 // precedence over a camera key.
 void claim(Settings &s,Key key,const std::string &name,const Scripts &scripts,std::ostream &log,const char *label) {
     if (!s.keys[key]) return;
     const auto &options=scripts.options();
-    if (scripts.uses_single_key(name) || options.hudKey==name || options.modsKey==name) {
+    if (scripts.uses_single_key(name) || options.hudKey==name || options.modsKey==name || (options.outline && options.outlineKey==name)) {
         log<<"Free camera "<<label<<" conflict key="<<name<<'\n';
         s.keys[key]=0;
     } else log<<"Free camera "<<label<<" key="<<name<<'\n';

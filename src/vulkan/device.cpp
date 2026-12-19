@@ -4,6 +4,7 @@
 #include "uid/service.h"
 #include "game/lod_lock.h"
 #include "game/camera.h"
+#include "game/squad_fx.h"
 #include "game/crash_upload.h"
 #include "frame/streamline.h"
 #include "frame/hdr_output.h"
@@ -107,6 +108,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         rt->mods.configure(rt->scripts,rt->log);
         lod::configure(rt->scripts.options().lod0,rt->log);
         camera::configure(rt->base,rt->scripts,rt->log);
+        squad::configure(rt->scripts,rt->log);
         crash_upload::configure(rt->scripts.options().blockLogUpload,rt->log);
         if (stats.uidLegacy || stats.uidConflicts) rt->log<<"UID scripts verified="<<stats.uidLegacy
             <<" unrecognised="<<stats.uidConflicts<<'\n';

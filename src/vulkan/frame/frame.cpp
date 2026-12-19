@@ -5,6 +5,7 @@
 #include "uid/service.h"
 #include "game/lod_lock.h"
 #include "game/camera.h"
+#include "game/squad_fx.h"
 #include "key_input.h"
 #include <algorithm>
 #include <cstring>
@@ -26,6 +27,7 @@ static void present_scripts() {
         uid::on_frame();
         lod::on_frame();
         camera::on_frame();
+        squad::on_frame();
     }
     const auto now=std::chrono::steady_clock::now();
     ef::Frame f;
@@ -54,6 +56,7 @@ static void present_scripts() {
     reload_scripts(reload,requested);
     uid::sample_hud(f);
     rt->mods.sample(f,rt->log);
+    squad::sample(f,rt->log);
     // Hidden mods keep running and saving, but their keys and menus see no
     // input, so nothing changes out of sight. Held keys release as on focus loss.
     const bool hidden=rt->mods.hidden();

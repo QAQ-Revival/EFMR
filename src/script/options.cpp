@@ -2,6 +2,7 @@
 #include "efmi/rules.h"
 #include "syntax.h"
 #include <array>
+#include <charconv>
 #include <fstream>
 #include <set>
 #include <windows.h>
@@ -49,6 +50,26 @@ NativeOptions read_options(const std::filesystem::path &base,const NativeOptions
             else return invalid();
             continue;
         }
+        if (key=="outline_key") {
+            if (value=="off") continue;
+            if (value!="f6" && value!="f7" && value!="f8" && value!="f9") return invalid();
+            selected.outlineKey=value;
+            continue;
+        }
+        if (key=="outline_color") {
+            uint32_t rgb{};
+            const auto [end,ec]=std::from_chars(value.data(),value.data()+value.size(),rgb,16);
+            if (value.size()!=6 || ec!=std::errc{} || end!=value.data()+value.size()) return invalid();
+            selected.outlineColor=rgb;
+            continue;
+        }
+        if (key=="outline_width") {
+            float width{};
+            const auto [end,ec]=std::from_chars(value.data(),value.data()+value.size(),width);
+            if (ec!=std::errc{} || end!=value.data()+value.size() || !(width>0 && width<=1)) return invalid();
+            selected.outlineWidth=width;
+            continue;
+        }
         if (key=="texture_max_size") {
             if (value=="off") selected.textureMaxSize=0;
             else if (value=="1024" || value=="2048" || value=="4096") selected.textureMaxSize=unsigned(std::stoul(std::string(value)));
@@ -67,6 +88,7 @@ NativeOptions read_options(const std::filesystem::path &base,const NativeOptions
         else if (key=="lod0") selected.lod0=enabled;
         else if (key=="block_log_upload") selected.blockLogUpload=enabled;
         else if (key=="menu_only") selected.menuOnly=enabled;
+        else if (key=="outline") selected.outline=enabled;
         else return invalid();
     }
     return seen.empty()?invalid():selected;

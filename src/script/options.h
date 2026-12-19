@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <filesystem>
 #include <string>
 
@@ -24,6 +25,13 @@ struct NativeOptions {
     // Script [Key] sections ignore input. Native menus, the control
     // channel and the runtime's own shortcuts still act.
     bool menuOnly{};
+    // Outline of the squad members with the game's own photo-mode effect
+    // (game/squad_fx.h): switch, shortcut that hides and shows it, RGB
+    // colour and width.
+    bool outline{};
+    std::string outlineKey;
+    uint32_t outlineColor=0xffffff;
+    float outlineWidth=0.06f;
     bool valid=true;
 };
 NativeOptions read_options(const std::filesystem::path &base,const NativeOptions &previous);

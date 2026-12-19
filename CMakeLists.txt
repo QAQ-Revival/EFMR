@@ -58,6 +58,8 @@ add_library(efrules STATIC
   src/uid/legacy.cpp src/uid/legacy.h
   src/game/camera_math.h
   src/game/camera_settings.cpp src/game/camera_settings.h
+  src/game/squad_shortcut.cpp src/game/squad_shortcut.h src/game/squad_slots.h
+  src/game/world_tick.h
   src/vulkan/frame/hdr_settings.cpp src/vulkan/frame/hdr_settings.h src/vulkan/frame/hdr_math.h
 
   src/efmi/core_kernels.cpp src/efmi/core_kernels.h
@@ -162,6 +164,8 @@ add_library(efruntime STATIC
   src/game/il2cpp.cpp src/game/il2cpp.h
   src/game/lod_lock.cpp src/game/lod_lock.h
   src/game/camera.cpp src/game/camera.h
+  src/game/squad_fx.cpp src/game/squad_fx.h
+  src/game/world_tick.cpp
   src/game/crash_upload.cpp src/game/crash_upload.h
 
   src/shader/cutout.cpp
@@ -342,7 +346,7 @@ foreach(lib IN ITEMS efrules efruntime efvulkan efmr_loader)
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup identity_components wide_identity instance_routes route_pose route_inline confirmed weighted_rig pose_status bind_correction shape_key sparse_shape quantized_shape proportions follow menu menu_state menu_pointer text_layout camera hdr_math key_latch unprovided)
+foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup identity_components wide_identity instance_routes route_pose route_inline confirmed weighted_rig pose_status bind_correction shape_key sparse_shape quantized_shape proportions follow menu menu_state menu_pointer text_layout camera squad_slots world_tick hdr_math key_latch unprovided)
   add_executable(${test}_tests tests/${test}.cpp)
   target_link_libraries(${test}_tests PRIVATE efrules)
   add_test(NAME ${test} COMMAND ${test}_tests)

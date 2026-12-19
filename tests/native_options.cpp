@@ -1,5 +1,6 @@
 #include "script/scripts.h"
 #include "script/mods_shortcut.h"
+#include "game/squad_shortcut.h"
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -137,9 +138,49 @@ material=textures
         mods.configure(vm,log);
         CHECK(mods.enabled());
     }
+    // The squad outline: off by default, white at the effect's own width.
+    CHECK(!vm.options().outline && vm.options().outlineKey.empty() && vm.options().outlineColor==0xffffff &&
+          vm.options().outlineWidth==0.06f);
+    load("[native]\noutline=on\noutline_key=f9\noutline_color=40c8FF\noutline_width=0.1\n");
+    CHECK(vm.options().valid && vm.options().outline && vm.options().outlineKey=="f9" &&
+          vm.options().outlineColor==0x40c8ff && vm.options().outlineWidth==0.1f && vm.options().glow);
+    load("[native]\noutline=off\noutline_key=off\noutline_width=1\n");
+    CHECK(vm.options().valid && !vm.options().outline && vm.options().outlineKey.empty() && vm.options().outlineWidth==1);
+    {
+        std::ostringstream log;
+        squad::Shortcut outline;
+        bool down=false;
+        Frame input;
+        input.pressed=[&](std::string_view key) {return (key=="f9" || key=="f9 no_modifiers") && down;};
+        auto press=[&](bool key) {down=key;outline.sample(input,log);return outline.hidden();};
+        // The key alone does nothing while the outline is off.
+        load("[native]\noutline_key=f9\n");
+        outline.configure(vm,log);
+        CHECK(!outline.enabled() && !press(true));
+        load("[native]\noutline=on\noutline_key=f9\n");
+        outline.configure(vm,log);
+        CHECK(outline.enabled() && log.str().find("Outline shortcut toggle key=f9")!=std::string::npos);
+        CHECK(!press(true) && !press(false) && press(true) && press(false) && !press(true));
+        CHECK(log.str().find("Outline hidden")!=std::string::npos && log.str().find("Outline shown")!=std::string::npos);
+        press(false);
+        press(true);
+        // A reload shows the outline again.
+        outline.configure(vm,log);
+        CHECK(!outline.hidden());
+        // Script bindings, the HUD and the mods shortcut take precedence.
+        for (const auto &taken:{"[native]\noutline=on\noutline_key=f8\n","[native]\noutline=on\noutline_key=f9\nhud_key=f9\n",
+                                "[native]\noutline=on\noutline_key=f9\nmods_key=f9\n"}) {
+            load(taken);
+            outline.configure(vm,log);
+            CHECK(!outline.enabled() && log.str().find("Outline shortcut conflict key=")!=std::string::npos);
+        }
+    }
     load("[native]\nglow=off\n");
     for (const auto &bad:{"[native]\nglow=on\nglow=off","[native]\nmenu=no","[native]\nhud_key=f10","[native]\nmods_key=f10",
-                         "[native]\ntexture_max_size=512","[native]\ninvalid=on","[native]\nmenu=off\n;\xff"}) {
+                         "[native]\ntexture_max_size=512","[native]\ninvalid=on","[native]\nmenu=off\n;\xff",
+                         "[native]\noutline=yes","[native]\noutline_key=f10","[native]\noutline_color=fff",
+                         "[native]\noutline_color=GG0000","[native]\noutline_color=0x1234","[native]\noutline_width=0",
+                         "[native]\noutline_width=1.5","[native]\noutline_width=wide","[native]\noutline=on\noutline=off"}) {
         load(bad);
         CHECK(!vm.options().valid && !vm.options().glow && vm.options().menu);
     }
