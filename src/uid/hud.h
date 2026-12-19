@@ -10,30 +10,28 @@ namespace uid {
 struct UnityScene;
 enum class HudStatus { Idle, Hidden, Unavailable, Restored, Pending };
 
-// Only the Unity thread can own or release a group's original opacity.
+// Only the Unity thread adds or removes the UI camera mask entry.
 class HudVisibility {
-    Weak handle{};
-    float saved{};
     std::uint64_t checkAt{};
-    bool owned{};
-    void forget(UnityScene &scene);
+    HudStatus state=HudStatus::Idle;
+    bool wanted{},added{};
 public:
-    HudStatus update(UnityScene &scene,bool held,std::uint64_t now);
-    bool tracking() const {return handle!=0;}
+    HudStatus update(UnityScene &scene,bool hide,std::uint64_t now);
+    bool owned() const {return added;}
 };
 
-// The renderer publishes short-lived requests. Unity never reads key state.
+// The renderer toggles the request. Unity never reads key state.
 class HudShortcut {
     std::string key;
-    bool blocked{};
-    std::atomic<std::uint64_t> until{};
+    bool held{};
+    std::atomic<bool> hide{};
     std::atomic<HudStatus> status{HudStatus::Idle};
     HudStatus reported=HudStatus::Idle;
     HudVisibility visibility;
 public:
     void configure(const Scripts &scripts,std::ostream &log);
-    void sample(const Frame &input,std::uint64_t now);
-    void cancel() {until.store(0);blocked=true;}
+    void sample(const Frame &input);
+    void cancel() {hide.store(false);held=true;}
     void canvas(UnityScene &scene,std::uint64_t now);
     void report(std::ostream &log,bool unavailable);
     bool enabled() const {return !key.empty();}

@@ -3,37 +3,34 @@ bool hud_visibility() {
     World w;
     auto &s=w.scene;
     CHECK(s.discover(&w));
-    Node parent{u"UINode"},root{u"UIRoot",&parent},other{u"UIRoot"},next{u"UIRoot",&parent};
-    other.hasGroup=next.hasGroup=true;
-    w.open={&other,&root};
+    CHECK(s.methods.addUiMask==&w.classes[9].methods[0]);
+    auto &list=w.manager.configs;
     HudVisibility hud;
-    CHECK(hud.update(s,true,1)==HudStatus::Unavailable && !w.writes);
-    root.hasGroup=true;
-    root.alpha=.55f;
-    CHECK(hud.update(s,true,280)==HudStatus::Hidden && !root.alpha && other.alpha==1);
-    CHECK(hud.update(s,true,281)==HudStatus::Hidden && w.writes==1);
-    root.alpha=.75f;
-    CHECK(hud.update(s,true,302)==HudStatus::Hidden && w.writes==2);
-    w.fault=s.methods.setAlpha;
-    CHECK(hud.update(s,false,303)==HudStatus::Pending && hud.tracking());
+    w.manager.alive=false;
+    CHECK(hud.update(s,true,1)==HudStatus::Unavailable && !hud.owned());
+    CHECK(hud.update(s,true,2)==HudStatus::Unavailable && w.manager.calls==1);
+    w.manager.alive=true;
+    list={"Cutscene"};
+    CHECK(hud.update(s,true,501)==HudStatus::Hidden && hud.owned());
+    CHECK((list==std::vector<std::string>{"Cutscene","EFMR.HideHUD"}));
+    // A later entry from the game takes precedence and stays in place.
+    list.push_back("Gacha");
+    CHECK(hud.update(s,true,1001)==HudStatus::Hidden && list.size()==3);
+    // A new session starts with an empty list.
+    list.clear();
+    CHECK(hud.update(s,true,1200)==HudStatus::Hidden && list.empty());
+    CHECK(hud.update(s,true,1501)==HudStatus::Hidden && list.size()==1);
+    list.insert(list.begin(),"Cutscene");
+    w.fault=s.methods.removeUiMask;
+    CHECK(hud.update(s,false,1502)==HudStatus::Pending && hud.owned());
     w.fault=nullptr;
-    CHECK(hud.update(s,false,304)==HudStatus::Restored && root.alpha==.75f && !hud.tracking());
-    CHECK(hud.update(s,true,310)==HudStatus::Hidden);
-    w.open={&next};
-    CHECK(hud.update(s,true,610)==HudStatus::Restored && root.alpha==.75f);
-    CHECK(hud.update(s,true,611)==HudStatus::Hidden && next.alpha==0);
-    next.alpha=.25f;
-    CHECK(hud.update(s,false,612)==HudStatus::Idle && next.alpha==.25f);
-    next.alpha=0;
-    CHECK(hud.update(s,true,620)==HudStatus::Unavailable);
-    CHECK(hud.update(s,false,621)==HudStatus::Idle && next.alpha==0);
-    next.alpha=1;
-    CHECK(hud.update(s,true,625)==HudStatus::Hidden);
-    next.alive=false;
-    CHECK(hud.update(s,false,626)==HudStatus::Idle && !hud.tracking() && w.handles.empty());
+    CHECK(hud.update(s,false,1600)==HudStatus::Pending && list.size()==2);
+    CHECK(hud.update(s,false,2002)==HudStatus::Restored && !hud.owned());
+    CHECK((list==std::vector<std::string>{"Cutscene"}));
     CHECK(!w.badCall);
-    w.classes[8].methods[0].result=Int;
-    CHECK(s.discover(&w) && !s.hud_group());
+    w.classes[9].methods[0].arg2=Float;
+    CHECK(s.discover(&w) && !s.methods.addUiMask);
+    CHECK(hud.update(s,true,2003)==HudStatus::Unavailable && !hud.owned());
     return true;
 }
 
@@ -76,37 +73,40 @@ $a=1
     std::ofstream(path)<<"[native]\nhud_key=f8\n";
     scripts.load(mods);
     hud.configure(scripts,log);
-    CHECK(hud.enabled());
+    CHECK(hud.enabled() && log.str().find("toggle key=f8")!=std::string::npos);
     World w;
     auto &s=w.scene;
     CHECK(s.discover(&w));
-    Node parent{u"UINode"},root{u"UIRoot",&parent};
-    root.hasGroup=true;
-    w.open={&root};
+    auto &list=w.manager.configs;
     ef::Frame frame;
-    bool down=true,cancel=false;
+    bool down=false,cancel=false,modifier=false;
     frame.pressed=[&](std::string_view key) {
-        return key=="f8"?down:key=="escape"?cancel:key=="no_modifiers";
+        return key=="f8"?down:key=="escape"?cancel:key=="no_modifiers"?!modifier:false;
     };
-    auto step=[&](unsigned t,bool hold) {
-        down=hold;
-        hud.sample(frame,t);
+    auto step=[&](unsigned t,bool press) {
+        down=press;
+        hud.sample(frame);
         hud.canvas(s,t);
-        return hud.hiding() && !root.alpha;
+        return hud.hiding() && list.size()==1;
     };
-    CHECK(!step(1,true) && !step(2,false) && step(3,true));
+    // Each press toggles once. Holding the key does not repeat.
+    CHECK(!step(1,false) && step(2,true) && step(3,true) && step(4,false));
+    CHECK(!step(5,true) && list.empty() && !step(6,false) && step(7,true));
+    // Focus loss keeps the selection and requires a fresh press afterwards.
     frame.focused=false;
-    CHECK(!step(4,true) && root.alpha==1);
+    CHECK(step(8,false) && step(9,true));
     frame.focused=true;
-    CHECK(!step(5,true) && !step(6,false) && step(7,true));
+    CHECK(step(10,true) && step(11,false) && !step(12,true));
+    CHECK(!step(13,false) && step(14,true));
+    // Escape restores the interface and never toggles it.
     cancel=true;
-    CHECK(!step(8,true) && root.alpha==1);
+    CHECK(!step(15,false) && list.empty() && !step(16,true));
     cancel=false;
-    CHECK(!step(9,false) && step(10,true));
-    hud.canvas(s,300);
-    CHECK(root.alpha==1 && !hud.hiding());
-    CHECK(step(301,true));
+    CHECK(!step(17,false) && step(18,true));
+    modifier=true;
+    CHECK(step(19,false) && step(20,true));
+    modifier=false;
     hud.configure(scripts,log);
-    CHECK(!step(302,true) && root.alpha==1 && !w.badCall && w.handles.empty());
+    CHECK(!step(21,true) && list.empty() && !w.badCall);
     return true;
 }

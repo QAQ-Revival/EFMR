@@ -34,16 +34,17 @@ bool UnityApi::bind(HMODULE module) {
 namespace {
 // IL2CPP metadata types used by the supported signatures.
 enum Type { None=0, Void=1, Boolean=2, Int32=8, Float=12, String=14, Class=18 };
-Object method(const UnityApi &api,Object klass,const char *name,Type result,Type arg=None,bool isStatic=false) {
+Object method(const UnityApi &api,Object klass,const char *name,Type result,Type arg=None,bool isStatic=false,Type arg2=None) {
+    const auto count=(arg==None?0u:1u)+(arg2==None?0u:1u);
     for (;klass;klass=api.class_get_parent(klass)) {
         Object iter{};
         while (auto m=api.class_get_methods(klass,&iter)) {
-            if (std::strcmp(api.method_get_name(m),name) ||
-                api.method_get_param_count(m)!=(arg==None?0u:1u)) continue;
+            if (std::strcmp(api.method_get_name(m),name) || api.method_get_param_count(m)!=count) continue;
             uint32_t implFlags{};
             if (bool(api.method_get_flags(m,&implFlags)&0x10)!=isStatic) continue;
             if (api.type_get_type(api.method_get_return_type(m))!=result) continue;
             if (arg!=None && api.type_get_type(api.method_get_param(m,0))!=arg) continue;
+            if (arg2!=None && api.type_get_type(api.method_get_param(m,1))!=arg2) continue;
             return m;
         }
     }
@@ -83,11 +84,13 @@ bool UnityScene::discover(Object domain) {
     m.component=method(api,go,"GetComponent",Class,String);
     m.canvasEvent=method(api,canvas,"SendWillRenderCanvases",Void,None,true);
     m.generateMesh=method(api,text,"GenerateTextMesh",Void);
-    // A missing or stripped CanvasGroup must not disable label controls.
-    auto group=type("UnityEngine","CanvasGroup");
-    m.alpha=method(api,group,"get_alpha",Float);
-    m.setAlpha=method(api,group,"set_alpha",Void,Float);
-    m.enabled=method(api,group,"get_isActiveAndEnabled",Boolean);
+    // The HUD and panel controls are optional and must not disable label controls.
+    auto utils=type("Beyond.Gameplay.View","CameraUtils"),manager=type("Beyond.Gameplay.View","CameraManager");
+    m.cameraManager=method(api,utils,"get_cameraManager",Class,None,true);
+    m.addUiMask=method(api,manager,"AddUICamCullingMaskConfig",Boolean,String,false,Int32);
+    m.removeUiMask=method(api,manager,"RemoveUICamCullingMaskConfig",Boolean,String);
+    m.activeSelf=method(api,go,"get_activeSelf",Boolean);
+    m.setActive=method(api,go,"SetActive",Void,Boolean);
     // Finding existing labels by name is optional. New meshes are identified
     // from their own component, including labels created by page changes.
     return m.gameObject && m.transform && m.parent && m.name && m.active && m.alive &&

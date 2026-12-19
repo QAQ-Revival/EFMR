@@ -29,6 +29,8 @@ The runtime identifies nicknames through their page hierarchy. A personal profil
 
 The numeric masks in `UID controls` assign 1 to the watermark, 2 to the pause menu UID, 4 to the card UID, 8 to the menu nickname and 16 to the card nickname. `confirmed` is the latest active set. `seen`, `hiddenReadback` and `restored` accumulate across page transitions with the same selection.
 
+Version 1.1.0.238 extends `watermark=hide` to the panels named `WaterMarkGridPanel`, `WaterMarkCell` and `BottomNodeWatermarkUI`. These panels repeat the UID and have no single label to hide, so the runtime deactivates the active panels with these names. It searches again every 2 seconds and hides a panel that a page has reactivated. `show`, `inherit` and reloading reactivate only the panels that the runtime deactivated. `panels` in `UID controls` is the number of panels currently held hidden.
+
 ## Native feature settings
 
 Version 0.1.0.206 reads the optional `efmr-options.ini` file at startup and F10. The same byte limit applies. These are its defaults. Keys can be omitted. An invalid file retains the previous selection.
@@ -42,9 +44,9 @@ rain=on
 translucency=on
 ```
 
-Choose `f6`, `f7`, `f8` or `f9` for a hold shortcut. A conflicting script or enabled menu takes precedence. Release the key to restore the game interface. Escape, focus loss and reloading also cancel the shortcut. Release the key before using it again.
+Choose `f6`, `f7`, `f8` or `f9` for the shortcut. A conflicting script or enabled menu takes precedence. Since version 1.1.0.238 a press hides the game interface and the next press restores it. Holding the key does not repeat, and a press with Shift, Ctrl or Alt is ignored. Escape and reloading restore the interface. Focus loss keeps the selection. After focus returns, release the key before using it again.
 
-This control requires an active [Canvas Group](https://docs.unity3d.com/2022.3/Documentation/Manual/class-CanvasGroup.html) at `UINode/UIRoot`. It applies to the group's opacity, including menus in that group. The runtime temporarily omits its own overlay after confirming the opacity change. Input is unchanged. Children that ignore parent groups and UI outside this hierarchy can remain visible. Missing groups and key conflicts appear in the runtime report. The runtime never creates a group or disables a game object.
+The runtime adds its own entry, `EFMR.HideHUD`, with an empty mask to the game's list of UI camera culling masks (`CameraManager.AddUICamCullingMaskConfig`) and removes it to restore the interface. The UI camera uses the mask of the most recent entry. An entry that the game adds later therefore takes precedence until the game removes it, and the game's own fades continue unchanged underneath. Menus opened while the interface is hidden are also invisible. Input is unchanged. While hidden, the runtime adds the entry again every 0.5 seconds, because a new game session starts with an empty list. The runtime omits its own overlay while the entry is applied. `HUD camera` in the runtime report shows `hidden`, `restored`, `pending` after a failed call, or `unavailable` before the game has created its camera manager.
 
 The other switches affect native commands. Turning off the menu also disables its shortcuts and palette. Glow and rain can be disabled independently. Turning off translucency keeps nonzero draws opaque and preserves material cutouts. Legacy material and menu scripts retain their own controls.
 

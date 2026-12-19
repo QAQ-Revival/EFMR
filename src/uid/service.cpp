@@ -1,6 +1,7 @@
 #include "service.h"
 #include "unity.h"
 #include "hud.h"
+#include "panels.h"
 #include <MinHook.h>
 #include <atomic>
 #include <cstring>
@@ -16,6 +17,7 @@ struct Ui {
     UnityScene scene;
     Controller controller;
     HudShortcut hud;
+    WatermarkPanels panels;
     using Canvas=void (*)(Object);
     using Mesh=void (*)(Object,Object);
     Canvas canvas{};
@@ -24,6 +26,7 @@ struct Ui {
     ObservationWindow window;
     std::atomic<uint64_t> lease{};
     std::atomic<DWORD> mainThread{};
+    std::atomic<unsigned> hiddenPanels{};
     // Only accessed on the UI thread.
     ObservationWindow::Request applied;
     uint64_t nextFrame{};
@@ -31,7 +34,7 @@ struct Ui {
     // Only accessed by the render thread, under the existing runtime lock.
     State reported=State::Idle;
     ObservationWindow::Snapshot lastWindow;
-    unsigned lastMask{};
+    unsigned lastMask{},lastPanels{};
     unsigned attempts{};
     uint64_t nextAttempt{};
 };
@@ -51,12 +54,15 @@ void publish(Ui &s,uint64_t now) {
 void tick(Ui &s) {
     const auto request=s.window.request();
     const auto desired=request.settings();
-    if (!desired && !s.controller.tracking()) {s.applied=request;return;}
+    if (!desired && !s.controller.tracking() && !s.panels.tracking()) {s.applied=request;return;}
     auto now=GetTickCount64();
     if (s.applied==request && now<s.nextFrame) return;
     s.nextFrame=now+125;
     s.applied=request;
-    s.controller.frame(s.scene,Settings::decode(desired),now);
+    const auto settings=Settings::decode(desired);
+    s.controller.frame(s.scene,settings,now);
+    s.panels.frame(s.scene,settings.hides(Target::Watermark),now);
+    s.hiddenPanels.store(s.panels.hidden());
     publish(s,now);
 }
 
@@ -140,11 +146,12 @@ State connect(Ui &s) {
 
 void report_window(Ui &s,std::ostream &log,ObservationWindow::Snapshot window,unsigned mask) {
     auto state=window.request.settings()?s.state.load():State::Idle;
-    if (s.reported==state && s.lastMask==mask && s.lastWindow==window) return;
-    s.reported=state;s.lastMask=mask;s.lastWindow=window;
+    const auto panels=s.hiddenPanels.load();
+    if (s.reported==state && s.lastMask==mask && s.lastWindow==window && s.lastPanels==panels) return;
+    s.reported=state;s.lastMask=mask;s.lastWindow=window;s.lastPanels=panels;
     const auto &m=window.masks;
     log<<"UID controls "<<labels[unsigned(state)]<<" confirmed="<<mask
-       <<" seen="<<m.seen<<" hiddenReadback="<<m.hidden<<" restored="<<m.restored<<std::endl;
+       <<" seen="<<m.seen<<" hiddenReadback="<<m.hidden<<" restored="<<m.restored<<" panels="<<panels<<std::endl;
 }
 }
 
@@ -179,7 +186,7 @@ void configure(const std::filesystem::path &base,const Scripts &scripts,std::ost
 
 void sample_hud(const Frame &input) {
     auto &s=ui();
-    if (s.hud.enabled()) s.hud.sample(input,GetTickCount64());
+    if (s.hud.enabled()) s.hud.sample(input);
 }
 bool hud_hidden() noexcept {return ui().hud.hiding();}
 

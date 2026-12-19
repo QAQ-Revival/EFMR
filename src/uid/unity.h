@@ -31,6 +31,8 @@ struct UnityApi {
     bool bind(HMODULE module);
 };
 
+enum class CameraMask { Missing, Failed, Applied };
+
 struct UnityScene final : Scene {
     UnityApi api;
     struct Methods {
@@ -38,13 +40,15 @@ struct UnityScene final : Scene {
         Object limit{},setLimit{},renderer{},cull{},setCull{};
         Object find{},component{};
         Object canvasEvent{},generateMesh{};
-        Object alpha{},setAlpha{},enabled{};
+        Object cameraManager{},addUiMask{},removeUiMask{};
+        Object activeSelf{},setActive{};
     } methods;
     bool discover(Object domain);
     Object find(Target target) override;
-    Object hud_group();
-    bool group_opacity(Object group,float &alpha);
-    bool set_opacity(Object group,float alpha);
+    // Adds or removes the runtime's own entry in the game's UI camera mask list.
+    CameraMask ui_camera_mask(bool hide);
+    Object find_object(const char *name);
+    bool set_active(Object gameObject,bool value);
     Target identify_object(Object object) override;
     Weak watch(Object object) override;
     bool resolve(Weak handle,Object &result) override;
