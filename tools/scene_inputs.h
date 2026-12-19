@@ -70,15 +70,16 @@ struct SceneInput {
 
 struct SceneGroup {
     std::vector<Selector> draws;
-    // --vertices: a separate, stable game VB0 window for each selector, as
-    // each native mesh has its own bind-space buffer in the game.
+    // --vertices[=16|40]: a separate, stable game VB0 window for each selector,
+    // as each native mesh has its own buffer in the game. 40 bytes is the
+    // layout of CPU-posed parts such as brows.
     std::vector<View> vertices;
     SceneInput regular,reversed;
-    void add_vertices() {
+    void add_vertices(u32 stride) {
         for (const auto &[hash,count,first]:draws) {
             View v{std::make_shared<Data>(),0,0,0};
-            v.data->stride=16;
-            v.data->bytes=std::make_shared<Bytes>(size_t(4096)*16);
+            v.data->stride=stride;
+            v.data->bytes=std::make_shared<Bytes>(size_t(4096)*stride);
             auto bytes=v.write();
             for (size_t i=0;i<bytes.size()/4;++i) {
                 const float x=float((i*2654435761u+hash)%1000)/1000;

@@ -9,6 +9,7 @@
 #include "reload_report.h"
 #include "scene_report.h"
 #include "text_report.h"
+#include "brow_report.h"
 struct Probe {
     VkInstance instance{};
     VkDevice d{};
@@ -68,10 +69,11 @@ int wmain(int argc, wchar_t **argv) {
     }
     if (mode==L"--shader-probe") return ef::audit::shader_report(std::filesystem::absolute(argv[1]));
 #ifdef EF_GPU_TEST
-    if (mode==L"--reload-probe" || mode==L"--text-probe" || scene) {
+    if (mode==L"--reload-probe" || mode==L"--text-probe" || mode==L"--brow-probe" || scene) {
         Probe probe;
         if (!probe.start()) return 3;
         if (mode==L"--text-probe") return ef::audit::text_report(argv[1],probe.kernels);
+        if (mode==L"--brow-probe") return ef::audit::brow_report(argv[1],probe.kernels);
         if (scene) return ef::audit::scene_report(argv[1],probe.kernels,{argv+3,size_t(argc-3)});
         return ef::audit::reload_report(argv[1],probe.kernels);
     }
@@ -79,7 +81,7 @@ int wmain(int argc, wchar_t **argv) {
     const bool shadow=mode==L"--shadow-probe";
     const bool inspect=shadow || mode==L"--material-probe";
 #ifndef EF_GPU_TEST
-    if (inspect || scene || mode==L"--text-probe" || mode==L"--warm-probe" || mode==L"--gpu-probe" || mode==L"--reload-probe") {
+    if (inspect || scene || mode==L"--text-probe" || mode==L"--brow-probe" || mode==L"--warm-probe" || mode==L"--gpu-probe" || mode==L"--reload-probe") {
         std::cerr<<"Build ef_audit with EF_GPU_TEST=ON for GPU replay.\n";
         return 3;
     }

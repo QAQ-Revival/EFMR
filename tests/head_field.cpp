@@ -65,4 +65,46 @@ int main() {
         v=buffer(4097,stride);
         CHECK(!ef::run_small(kernel,cs));
     }
+    // Mimino's brow programs. A zero head weight leaves the neck offset of
+    // the mapped body triangle, exact for these binary fractions.
+    for (auto kernel:{Brow16,Brow40}) {
+        const unsigned stride=kernel==Brow16?16:40;
+        ef::Compute cs;
+        cs.groups={1,1,1};
+        cs.params[0]=1;cs.params[1]=0;cs.params[2]=1;cs.params[3]=1;
+        cs.cb[0]=buffer(16,16);
+        const ef::u32 skinned=33;
+        std::memcpy(cs.cb[0].write().data()+76,&skinned,4);
+        cs.inputs[1]=buffer(3,16);cs.inputs[2]=buffer(3,16);
+        put(cs.inputs[1],0,{1.25f,0,0,0});put(cs.inputs[1],1,{0,.5f,0,0});put(cs.inputs[1],2,{0,0,2,0});
+        put(cs.inputs[2],0,{1,0,0,0});put(cs.inputs[2],2,{0,0,1,0});
+        cs.inputs[3]=buffer(1,64);
+        const ef::u32 tri[3]{0,1,2};
+        const float bary[3]{.5f,.25f,.25f};
+        std::memcpy(cs.inputs[3].write().data(),tri,12);
+        std::memcpy(cs.inputs[3].write().data()+16,bary,12);
+        auto &v=cs.uav[5];
+        v=buffer(3,stride);
+        std::fill(v.data->bytes->begin(),v.data->bytes->end(),0x55);
+        put(v,0,{.1f,-.05f,1.5f,7});put(v,2,{0,0,0,9});
+        const auto before=v.record();
+        CHECK(ef::run_small(kernel,cs));
+        CHECK((get(v,0)==Point{.1f+.125f,-.05f+.125f,1.5f+.25f,7}));
+        CHECK((get(v,2)==Point{.125f,.125f,.25f,9}));
+        for (size_t i=0;i<3;++i)
+            CHECK(!std::memcmp(v.read().data()+i*stride+12,before.read().data()+i*stride+12,stride-12));
+        // A posed brow without a head pose this frame stays as it is.
+        cs.params[2]=0;cs.params[3]=0;
+        const ef::u32 posed=0;
+        std::memcpy(cs.cb[0].write().data()+76,&posed,4);
+        auto saved=*v.data->bytes;
+        CHECK(ef::run_small(kernel,cs) && *v.data->bytes==saved);
+        // The packed frame is re-encoded under a head weight: Vulkan only.
+        cs.params[1]=1.2f;
+        CHECK(ef::run_small(kernel,cs)==(kernel==Brow40) && *v.data->bytes==saved);
+        cs.params[1]=0;
+        const ef::u32 outside[3]{0,1,3};
+        std::memcpy(cs.inputs[3].write().data(),outside,12);
+        CHECK(!ef::run_small(kernel,cs) && *v.data->bytes==saved);
+    }
 }

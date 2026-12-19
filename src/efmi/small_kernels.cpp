@@ -1,5 +1,6 @@
 #include "small_kernels.h"
 #include "head_field.h"
+#include "brow_field.h"
 #include "shape_key.h"
 #include "weighted_bones.h"
 #include <algorithm>
@@ -49,6 +50,11 @@ SmallKernel recognize_kernel(std::string_view s) {
     case 0x2baa1e1140801927ull: return SmallKernel::HeadHigh16;
     case 0xfc620b41d9eb35f9ull:
     case 0xac23c485e9e0293full: return SmallKernel::HeadHigh40;
+    // Mimino's BrowDeform with its analytic head field (16 and 40 bytes).
+    // Brow.hlsl (24 bytes) stays on Vulkan: its {float3,float3} record is 32
+    // bytes there and the runtime does not repack an interior padding.
+    case 0xf43289acabcee899ull: return SmallKernel::Brow16;
+    case 0x82af6e3ede3e492full: return SmallKernel::Brow40;
     default:return SmallKernel::None;
     }
 }
@@ -102,6 +108,8 @@ bool run_small(SmallKernel kernel,Compute &cs) {
     if (kernel==SmallKernel::Head40) return transform_head(HeadLayout::Packed40,cs);
     if (kernel==SmallKernel::HeadHigh16) return transform_head(HeadLayout::HighSlots16,cs);
     if (kernel==SmallKernel::HeadHigh40) return transform_head(HeadLayout::HighSlots40,cs);
+    if (kernel==SmallKernel::Brow16) return deform_brow(BrowLayout::Frame16,cs);
+    if (kernel==SmallKernel::Brow40) return deform_brow(BrowLayout::Config40,cs);
     if (kernel==SmallKernel::OwnerSelect) return select_owner(cs);
     if (kernel==SmallKernel::SelectedMorph) {
         // Only the shader's no-op branch is specialized. Keep the complete

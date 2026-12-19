@@ -127,11 +127,12 @@ inline SceneResult scene_step(Scripts &scripts,const std::vector<SceneGroup> &gr
 // persistence target. Compare packets, not the driver's timing or object IDs.
 inline int scene_report(const std::filesystem::path &mods,Kernels &kernels,std::span<wchar_t *> paths) {
     u32 steady=0;
-    bool indirect=false,moving=false,every=false,vertices=false;
+    bool indirect=false,moving=false,every=false;
+    u32 vertices=0;
     while (!paths.empty()) {
         const std::wstring_view option=paths.front();
-        if (option==L"--vertices" && !vertices) {
-            vertices=true;
+        if ((option==L"--vertices" || option==L"--vertices=16" || option==L"--vertices=40") && !vertices) {
+            vertices=option.ends_with(L"40")?40:16;
             paths=paths.subspan(1);
             continue;
         }
@@ -159,7 +160,7 @@ inline int scene_report(const std::filesystem::path &mods,Kernels &kernels,std::
             std::find(relative.begin(),relative.end(),"..")!=relative.end() ||
             !std::filesystem::is_directory(mods/relative)) return 2;
         auto &g=groups.emplace_back(mods/relative,u32(groups.size()));
-        if (vertices) g.add_vertices();
+        if (vertices) g.add_vertices(vertices);
         std::cout<<"Group "<<groups.size()-1<<" selectors="<<g.draws.size()<<'\n';
         if (g.draws.empty()) return 2;
     }
