@@ -194,14 +194,21 @@ DWORD start_game(const fs::path &game, const std::wstring &line, Parent *parent,
     return error;
 }
 
+// Started from Steam, this process carries Steam's overlay, which patches the
+// kernel32!CreateProcessW stub to follow child processes. The stand-in is
+// created through the KernelBase implementation behind that stub so that
+// Steam never takes it for the game; the game itself still goes through
+// kernel32 so the overlay follows it.
 DWORD start_parent(const fs::path &launcher, Parent &parent) {
     stop_running(launcher);
+    const auto create = reinterpret_cast<decltype(&CreateProcessW)>(
+        GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "CreateProcessW"));
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     std::wstring command;
     append_argument(command, launcher.wstring());
-    return CreateProcessW(launcher.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW,
-                          nullptr, launcher.parent_path().c_str(), &startup, &parent.info) ? ERROR_SUCCESS : GetLastError();
+    return create(launcher.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW,
+                  nullptr, launcher.parent_path().c_str(), &startup, &parent.info) ? ERROR_SUCCESS : GetLastError();
 }
 
 struct Options {
