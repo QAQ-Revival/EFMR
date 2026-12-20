@@ -160,6 +160,7 @@ class Controller {
 public:
     explicit Controller(Definition definition);
     const auto &bindings() const {return model.bindings;}
+    void release_toggle_alias(std::string_view key);
     const Definition &definition() const {return model;}
     Id current_page() const noexcept {return page;}
     void hide(Focus &focus) noexcept;

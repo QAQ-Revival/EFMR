@@ -1,4 +1,5 @@
 #include "machine.h"
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <windows.h>
@@ -35,6 +36,16 @@ std::optional<script::Machine::LegacyValues> script::Machine::preload_legacy(con
 }
 
 void script::Machine::initialize(const fs::path &root,const LegacyValues *legacy) {
+    // A secondary menu alias must not disable the user's HUD shortcut.
+    // Rebuilt from the original bindings on each load, including F10.
+    if (!options.hudKey.empty() && options.hudKey!=options.reloadKey)
+        for (auto &panel:program.menus) panel.controller.release_toggle_alias(options.hudKey);
+    // EFMI Core duplicates the native temporary toggle. Only retire that
+    // exact stock F11 chord, keeping other scripts and custom keys intact.
+    if (options.modsKey=="f11" && options.hudKey!="f11" && options.reloadKey!="f11")
+        for (auto &key:program.keys)
+            if (key.scope=="efmiv1" && key.section=="keytogglemods")
+                std::erase(key.forward.chords,"no_modifiers vk_f11");
     for (auto id:program.constants) {
         budget=500000;
         try { run(id); } catch (const Fault &e) {record_fault(e.what);}

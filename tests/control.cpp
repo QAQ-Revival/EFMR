@@ -252,6 +252,32 @@ int large_library() {
     return 0;
 }
 
+int reserved_keys() {
+    const auto root=fs::absolute("reserved-keys-case"),mods=root/"Mods",pack=mods/"Role"/"Pack";
+    fs::create_directories(pack);
+    std::ofstream(pack/"ef-vulkan.mod")<<"version=1\nrequires=base-textures,menu,menu-input\nentry=main.ini\n";
+    std::ofstream(pack/"main.ini")<<"[Constants]\n";
+    std::ofstream(pack/"main.efvk")<<R"(namespace=EFMIv1
+[KeyToggleMods]
+Key = no_modifiers VK_F11
+[NativeMenuOne]
+active=1
+character=0
+opener=10,10,30,30,none
+toggle=/,f6,xb_guide
+panel=*,0,0,10,10,none
+)";
+    std::ofstream(root/"efmr-options.ini")<<"[native]\nhud_key=f6\n";
+    Scripts vm;
+    vm.load(mods);
+    CHECK(!vm.stats().fallbackPacks && vm.uses_single_key("/") && vm.uses_single_key("xb_guide"));
+    CHECK(!vm.uses_single_key("f6") && !vm.uses_single_key("f11"));
+    std::ofstream(root/"efmr-options.ini")<<"[native]\nmods_key=f9\n";
+    vm.load(mods);
+    CHECK(vm.uses_single_key("f6") && vm.uses_single_key("f11"));
+    return 0;
+}
+
 int hotkeys() {
     const auto root=fs::absolute("hotkeys-case"),mods=root/"Mods",pack=mods/"Role"/"Pack";
     fs::create_directories(pack);
@@ -662,6 +688,7 @@ int main() {
     if (const int failed=protocol()) return failed;
     if (const int failed=files()) return failed;
     if (const int failed=hotkeys()) return failed;
+    if (const int failed=reserved_keys()) return failed;
     if (const int failed=large_library()) return failed;
     if (const int failed=scripts()) return failed;
     if (const int failed=pipe_pair()) return failed;
