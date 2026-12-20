@@ -1,6 +1,6 @@
 #pragma once
 #include "efmi/resources.h"
-#include <map>
+#include <unordered_map>
 
 namespace ef {
 // The active generation follows the immutable file lifetime in the VM.
@@ -12,7 +12,9 @@ class FileMeshes {
         std::shared_ptr<const Bytes> source;
         std::shared_ptr<Upload> gpu;
     };
-    using Table=std::map<std::filesystem::path,Entry>;
+    // Many meshes share a long directory prefix. Hash the path once on
+    // a resident lookup instead of comparing its components at each level.
+    using Table=std::unordered_map<std::filesystem::path,Entry>;
     Table current,previous;
     u32 reloadFrame{};
 public:

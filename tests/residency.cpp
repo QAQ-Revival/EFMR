@@ -30,7 +30,10 @@ int reload_meshes() {
     write("abc");
     const auto stamp=fs::last_write_time(path);
     Data first,alias,again,updated,missing;
-    first.file=alias.file=again.file=updated.file=missing.file=path;
+    first.file=updated.file=missing.file=path;
+    // Equivalent separators must find the same resident mesh and bounds,
+    // including the first lookup after a reload.
+    alias.file=again.file=fs::path(dir.native()+L"//mesh.vb");
     auto pinned=files.get(first,create);
     CHECK(pinned && files.get(alias,create)==pinned && !alias.bytes);
     pinned->maximum=42;

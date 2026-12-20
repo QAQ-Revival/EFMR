@@ -7,6 +7,7 @@
 #include "vulkan/slot.h"
 #include <algorithm>
 #include <cstring>
+#include <memory_resource>
 
 namespace ef::vk {
 ef::View binding_view(const CommandState &s,const GraphicsPipeline &layout,std::string_view name) {
@@ -62,9 +63,10 @@ struct NewBinding {
     // A Mod texture bound to the game's own pixel shader as a material.
     bool material{};
 };
-using SetChanges=std::map<u32,std::map<u32,NewBinding>>;
+using BindingChanges=std::pmr::map<u32,NewBinding>;
+using SetChanges=std::pmr::map<u32,BindingChanges>;
 
-static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const std::map<u32,NewBinding> &changes,
+static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const BindingChanges &changes,
                      BatchDraw &draw,VkPipelineLayout extended,PoseUploads *poses,u32 textureLimit) {
     if (index>=s.sets.size()) return false;
     auto &use=s.sets[index];
@@ -83,12 +85,12 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
         auto reject=[&] {draw.rejectedSlot=change.reg;return false;};
         auto b=set.shape->find(slot);
         if (!b || b->descriptorCount!=1) return reject();
-        auto v=*change.view;
+        const auto &source=*change.view;
         auto &entry=resolved.emplace_back(slot,b->descriptorType);
         if (change.texel) {
             if (b->descriptorType!=VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) return reject();
             entry.texel=change.texel;
-            entry.gameSerial=v.data->texelViewSerial;
+            entry.gameSerial=source.data->texelViewSerial;
             continue;
         }
         if (b->descriptorType==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || b->descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
@@ -96,12 +98,12 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
             if (donor==set.values.end()) return reject();
             if (change.gameImage) {
                 entry.image=*change.gameImage;
-                entry.gameSerial=v.data->imageViewSerial;
+                entry.gameSerial=source.data->imageViewSerial;
             } else {
-                auto texture=rt->kernels.image(v,change.material?textureLimit:0);
+                auto texture=rt->kernels.image(source,change.material?textureLimit:0);
                 const auto *r=change.reg;
                 if (!texture || !r || !r->sampled2D || !texture->compatible(r->uintImage,r->sintImage)) return reject();
-                entry.image.imageView=texture->sampled(v.viewFormat);
+                entry.image.imageView=texture->sampled(source.viewFormat);
                 if (!entry.image.imageView) return reject();
                 entry.image.imageLayout=VK_IMAGE_LAYOUT_GENERAL;
                 if (replay) replay->images.try_emplace(entry.image.imageView,texture);
@@ -112,6 +114,7 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
             continue;
         }
         if (!buffer_type(b->descriptorType)) return reject();
+        auto v=source;
         const bool uniform=b->descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
             b->descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
         if (uniform && change.minimum && v.size()>change.minimum) v.length=change.minimum;
@@ -164,8 +167,11 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
     alloc.pSetLayouts=&set.shape->replica;
     if (api.AllocateDescriptorSets(rt->device,&alloc,&made.replacement)!=VK_SUCCESS) return false;
     --bank.remaining;
-    std::vector<VkCopyDescriptorSet> copies;
-    std::vector<VkWriteDescriptorSet> writes;
+    // Only the update call reads these arrays. Larger layouts spill to the heap.
+    alignas(std::max_align_t) std::byte scratch[1536];
+    std::pmr::monotonic_buffer_resource arena(scratch,sizeof scratch);
+    std::pmr::vector<VkCopyDescriptorSet> copies(&arena);
+    std::pmr::vector<VkWriteDescriptorSet> writes(&arena);
     copies.reserve(set.shape->bindings.size()-resolved.size());
     writes.reserve(resolved.size());
     auto next=resolved.begin();
@@ -197,7 +203,11 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
 }
 bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeline &layout,const ef::DrawSlots &slots,
                   BatchDraw &draw,PoseUploads *poses,u32 textureLimit) {
-    SetChanges changes;
+    // Keep the ordered set/binding maps local to this packet. Both levels
+    // use the same arena. No resource pins or replacement records live here.
+    alignas(std::max_align_t) std::byte scratch[1536];
+    std::pmr::monotonic_buffer_resource arena(scratch,sizeof scratch);
+    SetChanges changes(&arena);
     for (const auto &[stage,i,v]:slots.bindings) {
         if (!ef::DrawSlots::changed(v,stage,i)) continue;
         const auto &regs=stage==ef::DrawSlots::VertexConstants?layout.vs.cb:
@@ -257,15 +267,17 @@ bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeli
             if (it==rt->desc.imageViews.end() || it->second.serial!=v.data->imageViewSerial) continue;
             gameImage=&entry->image;
         }
-        bindings[r.binding]={r.size,&v,gameImage,r.readOnly};
-        bindings[r.binding].reg=&r;
-        bindings[r.binding].material=stage==ef::DrawSlots::PixelViews;
+        auto &change=bindings[r.binding];
+        change={r.size,&v,gameImage,r.readOnly};
+        change.reg=&r;
+        change.material=stage==ef::DrawSlots::PixelViews;
         if (v.data->bufferSerial && v.original>=0)
-            bindings[r.binding].gameBuffer=buffer_ref(s,layout,stage,r,v);
+            change.gameBuffer=buffer_ref(s,layout,stage,r,v);
     }
     if (changes.empty()) return true;
     if (!layout.layout) return false;
     rt->recordings[cmd].pins.push_back(layout.layout);
+    draw.sets.reserve(draw.sets.size()+changes.size());
     for(auto &[index,bindings]:changes)
         if (!make_set(cmd,s,index,bindings,draw,layout.layout->extended,poses,textureLimit)) return false;
     return true;
