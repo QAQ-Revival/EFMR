@@ -722,12 +722,13 @@ drawindexed=3,0,0
     auto missing=vm.execute(in);
     CHECK(!missing.failed && missing.missingTexture && missing.draws.size()==1);
     CHECK(missing.draws[0].slots.vb[0].read()[0]==77 && !missing.draws[0].slots.get(ef::DrawSlots::PixelViews,0).data);
-    CHECK(vm.value("$\\state\\built")==0 && attempts==1);
+    CHECK(vm.value("$\\state\\built")==0 && attempts==0);
+    for (int n=0;n<140;++n) CHECK(vm.execute(in).missingTexture && !attempts);
     readable=true;
     auto rebuilt=vm.execute(in);
     CHECK(!rebuilt.failed && !rebuilt.missingTexture && rebuilt.draws.size()==1);
     CHECK(rebuilt.draws[0].slots.get(ef::DrawSlots::PixelViews,0).data);
-    CHECK(vm.value("$\\state\\built")==1 && !vm.execute(in).failed && attempts==2);
+    CHECK(vm.value("$\\state\\built")==1 && !vm.execute(in).failed && attempts==1);
     fs::create_directories("text-case/Core/EFMI");
     fs::create_directories("text-case/Mods");
     std::ofstream("text-case/Core/EFMI/text.ini") << R"(namespace=TextChecks

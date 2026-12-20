@@ -18,6 +18,10 @@ void Machine::dispatch_shader(const List &list,const Instruction &i) {
         for (size_t j=0;j<3;++j) cs.groups[j]=positive(eval(values[j]));
     }
     const auto &path=list.shader;
+    // A streamed game texture can arrive after the first mesh draw. Avoid
+    // submitting a known-incomplete copy_desc, but keep the rollback below
+    // for a staging range whose checksum changes during the real read.
+    if (!imageCopies.empty() && !list.core && !list.textLayout && omit_unavailable_texture()) return;
     ++program.stats.dispatches;
     std::string_view coreReason;
     if (list.core) {

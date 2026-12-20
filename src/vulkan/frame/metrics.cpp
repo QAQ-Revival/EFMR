@@ -219,11 +219,15 @@ void log_frame() {
     if (rt->metrics.textureHashBytes || rt->metrics.gameImagesRead)
         rt->log<<"texture uploads KB="<<std::exchange(rt->metrics.textureHashBytes,0ull)/1024
                <<" hash ms="<<rt->metrics.textureHashCost.per(1)<<" restored views="<<std::exchange(rt->metrics.gameImagesRead,0ull)<<'\n';
-    if (rt->desc.retainedUploads || rt->desc.retainedHits || rt->desc.staleUploads)
+    if (rt->desc.retainedUploads || rt->desc.retainedHits || rt->desc.staleUploads ||
+        rt->desc.pendingSources || rt->desc.missingStaging || rt->desc.reclaimedBytes)
         rt->log<<"texture sources retainedKB="<<rt->desc.retainedBytes/1024
                <<" saved="<<std::exchange(rt->desc.retainedUploads,0ull)
                <<" hits="<<std::exchange(rt->desc.retainedHits,0ull)
-               <<" stale="<<std::exchange(rt->desc.staleUploads,0ull)<<'\n';
+               <<" stale="<<std::exchange(rt->desc.staleUploads,0ull)
+               <<" pending="<<std::exchange(rt->desc.pendingSources,0ull)
+               <<" stagingGone="<<std::exchange(rt->desc.missingStaging,0ull)
+               <<" reclaimedKB="<<std::exchange(rt->desc.reclaimedBytes,0ull)/1024<<'\n';
     if (rt->metrics.checkedWindows || rt->metrics.unavailableWindows)
         rt->log<<"instance windows checked="<<std::exchange(rt->metrics.checkedWindows,0u)
             <<" changed="<<std::exchange(rt->metrics.changedWindows,0u)<<" unavailable="<<std::exchange(rt->metrics.unavailableWindows,0u)<<'\n';

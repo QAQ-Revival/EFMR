@@ -127,8 +127,14 @@ struct DescriptorState {
         std::vector<Level> uploads;
     };
     std::unordered_map<VkImage,ImageInfo> images;
-    std::deque<std::shared_ptr<const ef::Bytes>> retained;
-    size_t retainedBytes{};
+    struct Retained {
+        VkImage image;
+        u32 mip;
+        std::shared_ptr<const ef::Bytes> bytes;
+    };
+    std::deque<Retained> retained;
+    size_t retainedBytes{},obsoleteBytes{};
+    uint64_t reclaimedBytes{},pendingSources{},missingStaging{};
     uint64_t retainedHits{},retainedUploads{},staleUploads{};
     struct ViewInfo {
         VkImage image;

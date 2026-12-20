@@ -34,8 +34,18 @@ VkResult VKAPI_CALL onCreateImageView(VkDevice d,const VkImageViewCreateInfo *in
     }
     return r;
 }
+static void invalidate(DescriptorState::ImageInfo::Level &level) {
+    if (const auto saved=level.retained.lock()) rt->desc.obsoleteBytes+=saved->size();
+    level={};
+}
 void VKAPI_CALL onDestroyImage(VkDevice d,VkImage img,const VkAllocationCallbacks *a) {
-    if (d==active.load()) {std::unique_lock lock(rt->guard);rt->desc.images.erase(img);}
+    if (d==active.load()) {
+        std::unique_lock lock(rt->guard);
+        if (auto it=rt->desc.images.find(img);it!=rt->desc.images.end()) {
+            for (auto &level:it->second.uploads) invalidate(level);
+            rt->desc.images.erase(it);
+        }
+    }
     api.DestroyImage(d,img,a);
 }
 void VKAPI_CALL onDestroyImageView(VkDevice d,VkImageView v,const VkAllocationCallbacks *a) {
@@ -45,15 +55,28 @@ void VKAPI_CALL onDestroyImageView(VkDevice d,VkImageView v,const VkAllocationCa
 // Most uploads need only a location and checksum. Retain a bounded window
 // of data for extents that active compute scripts capture from the game.
 static constexpr size_t retentionBudget=128ull<<20;
-static void retain_upload(DescriptorState::ImageInfo::Level &level,std::shared_ptr<const ef::Bytes> bytes) {
+static void retain_upload(VkImage image,u32 mip,DescriptorState::ImageInfo::Level &level,std::shared_ptr<const ef::Bytes> bytes) {
     auto &cache=rt->desc;
+    // Reclaim overwritten/destroyed entries before evicting a live source.
+    // Compare ownership as handles can be recycled between streaming bursts.
+    if (cache.obsoleteBytes && cache.retainedBytes+bytes->size()>retentionBudget) {
+        std::erase_if(cache.retained,[&](const auto &item) {
+            const auto it=cache.images.find(item.image);
+            if (it!=cache.images.end() && item.mip<it->second.uploads.size() &&
+                it->second.uploads[item.mip].retained.lock()==item.bytes) return false;
+            cache.retainedBytes-=item.bytes->size();
+            cache.reclaimedBytes+=item.bytes->size();
+            return true;
+        });
+        cache.obsoleteBytes=0;
+    }
     while (!cache.retained.empty() && cache.retainedBytes+bytes->size()>retentionBudget) {
-        cache.retainedBytes-=cache.retained.front()->size();
+        cache.retainedBytes-=cache.retained.front().bytes->size();
         cache.retained.pop_front();
     }
     level.retained=bytes;
     cache.retainedBytes+=bytes->size();
-    cache.retained.push_back(std::move(bytes));
+    cache.retained.push_back({image,mip,std::move(bytes)});
     ++cache.retainedUploads;
 }
 bool original_pixels(VkImageView handle,uint64_t serial,uint64_t revision,ef::ImagePixels *out) {
@@ -63,13 +86,15 @@ bool original_pixels(VkImageView handle,uint64_t serial,uint64_t revision,ef::Im
     auto meta=rt->desc.images.find(view.image);
     if (meta==rt->desc.images.end()) return false;
     const auto &im=meta->second;
-    if (im.revision!=revision || !im.sampledUpload || im.uploads.empty() || view.level>=im.mips) return false;
+    if (im.revision!=revision || !im.sampledUpload || view.level>=im.mips) return false;
+    if (im.uploads.empty()) {++rt->desc.pendingSources;return false;}
     const auto levels=std::min(view.levels,im.mips-view.level);
     for (u32 j=0;j<levels;++j) {
         const auto &level=im.uploads[view.level+j];
         if (!level.retained.expired()) continue;
+        if (!level.buffer) {++rt->desc.pendingSources;return false;}
         auto src=rt->buffers.find(level.buffer);
-        if (src==rt->buffers.end() || src->second.serial!=level.serial) return false;
+        if (src==rt->buffers.end() || src->second.serial!=level.serial) {++rt->desc.missingStaging;return false;}
     }
     if (!out) return true;
     out->format=ef::image_format(view.format?view.format:im.format);
@@ -109,13 +134,21 @@ static void track_texture_upload(VkBuffer buffer,VkImage image,u32 count,const a
     auto &im=found->second;
     auto source=rt->buffers.find(buffer);
     ++im.revision;
-    const bool keep=im.sampledUpload && rt->scripts.reads_game_texture(im.width,im.height);
+    // A streamed view can start at a matching sublevel. Retain that level
+    // and its tail, without copying the larger levels of the backing image.
+    u32 keepFrom=im.mips;
+    if (im.sampledUpload) for (u32 i=0;i<im.mips;++i) {
+        if (rt->scripts.reads_game_texture(std::max(1u,im.width>>i),std::max(1u,im.height>>i))) {
+            keepFrom=i;
+            break;
+        }
+    }
     for(u32 i=0;i<count;++i) {
         const auto &c=copies[i];
         const auto level=c.imageSubresource.mipLevel;
         if (level>=im.mips) continue;
         if (!level) im.hash=0;
-        if (!im.uploads.empty()) im.uploads[level]={};
+        if (!im.uploads.empty()) invalidate(im.uploads[level]);
         if (level && !im.sampledUpload) continue;
         const auto width=std::max(1u,im.width>>level),height=std::max(1u,im.height>>level);
         if (c.imageOffset.x || c.imageOffset.y || c.imageOffset.z ||
@@ -131,7 +164,7 @@ static void track_texture_upload(VkBuffer buffer,VkImage image,u32 count,const a
         const auto prefix=level?size:std::min<size_t>(size_t(width)*height,size);
         rt->metrics.textureHashBytes+=im.sampledUpload?size:prefix;
         std::shared_ptr<ef::Bytes> saved;
-        if (keep && size<=retentionBudget) {
+        if (level>=keepFrom && size<=retentionBudget) {
             saved=std::make_shared<ef::Bytes>(size);
             ef::copy_mapped(saved->data(),data.data(),size);
         }
@@ -146,7 +179,7 @@ static void track_texture_upload(VkBuffer buffer,VkImage image,u32 count,const a
         if (im.uploads.empty()) im.uploads.resize(im.mips);
         auto &upload=im.uploads[level];
         upload={buffer,source->second.serial,c.bufferOffset,crc};
-        if (saved) retain_upload(upload,std::move(saved));
+        if (saved) retain_upload(image,level,upload,std::move(saved));
     }
 }
 void VKAPI_CALL onCmdCopyBufferToImage(VkCommandBuffer cmd,VkBuffer buffer,VkImage image,VkImageLayout layout,
@@ -176,7 +209,7 @@ static void discard_image_upload(VkImage image,u32 count,const auto *regions) {
         if (!first) im.hash=0;
         if (first>=im.uploads.size()) continue;
         levels=std::min(levels,u32(im.uploads.size())-first);
-        for (u32 j=0;j<levels;++j) im.uploads[first+j]={};
+        for (u32 j=0;j<levels;++j) invalidate(im.uploads[first+j]);
     }
 }
 void onCmdClearColorImage(PFN_vkCmdClearColorImage next,VkCommandBuffer cmd,VkImage image,VkImageLayout layout,
