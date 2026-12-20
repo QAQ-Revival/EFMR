@@ -10,6 +10,26 @@
 #include <cstring>
 
 namespace ef::vk {
+namespace {
+bool rolling_auxiliary(const GraphicsPipeline &g,const Input &in) {
+    // The rolling palette is common to colour and auxiliary draws. Only
+    // accept the observed stencil pass with known, read-only depth state.
+    if (!in.depth || g.dynamicDepth || !g.depthTest || g.depthWrite || !g.stencil ||
+        g.depthCompare!=VK_COMPARE_OP_GREATER_OR_EQUAL || g.vs.t.empty()) return false;
+    const auto &bones=g.vs.t.front();
+    if (bones.type!=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || bones.stride!=16 ||
+        bones.descriptors!=1 || !bones.readOnly) return false;
+    // EFMI's instance window can occupy CB2, CB1 or CB3. The shader may
+    // access only part of the last record (e.g. 4091 of 4096 rows).
+    for (auto slot:{2u,1u,3u}) {
+        if (slot>=g.vs.cb.size()) continue;
+        const auto &cb=g.vs.cb[slot];
+        if (cb.size==65536 && cb.descriptors==1 && cb.indexed) return true;
+    }
+    return false;
+}
+}
+
 void route_glow(const GraphicsPipeline &g,Input &in) {
     in.auxiliaryGlow=false;
     in.allowImplicitGlow=true;
@@ -23,10 +43,9 @@ void route_glow(const GraphicsPipeline &g,Input &in) {
     if (!source.glowInput) source.glowInput=glow_input(source.original,g.ps);
     if (!source.glowInput->noSurface || in.allowImplicitGlow || in.singleRainSample || in.rainSlot>=0 ||
         std::any_of(in.materials.begin(),in.materials.end(),[](int slot){return slot>=0;})) return;
-    // EFMI also draws the same mesh in effects passes whose bones are
-    // supplied via a full constant buffer. A material pass can use this
-    // layout too, so require the independent fragment evidence above.
-    in.auxiliaryGlow=!in.vertex.stride[0] && (in.vsSize[3]==4096 || in.vsSize[4]==4096);
+    // Both bone sources require the independent fragment evidence above.
+    in.auxiliaryGlow=in.vertex.stride[0]?rolling_auxiliary(g,in):
+        (in.vsSize[3]==4096 || in.vsSize[4]==4096);
 }
 
 namespace {

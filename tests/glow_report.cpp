@@ -98,7 +98,41 @@ filename=light.dds
     input.materials[0]=-1;
     input.vertex.stride[0]=16;
     CHECK(probe().find("no-uv0")!=std::string::npos);
-    input.vertex.stride[0]=0;
+    // Rolling bones use a separate palette and an indexed 64 KiB CB.
+    // Reflect a real partial final instance, as in the stencil pass.
+    std::string error;
+    layout.vs=ef::reflect(ef::compile_hlsl(R"(
+        cbuffer Scene : register(b0) { float4 scene[82]; }
+        cbuffer Camera : register(b1) { float4 camera[20]; }
+        struct Instance { float4 row[16]; };
+        cbuffer Objects : register(b2) { Instance items[256]; }
+        cbuffer Effect : register(b3) { float4 effect[3]; }
+        StructuredBuffer<float4> bones : register(t0);
+        float4 main(uint id:SV_InstanceID, [[vk::location(4)]] out float3 pos:TEXCOORD4) : SV_Position {
+            float4 p=scene[81]+camera[19]+items[id].row[10]+effect[2];
+            pos=bones[asuint(items[id].row[5].x)].xyz;
+            return p+float4(pos,0);
+        }
+    )",VK_SHADER_STAGE_VERTEX_BIT,error));
+    CHECK(layout.vs.cb.size()==4 && layout.vs.t.size()==1);
+    for (size_t i=0;i<4;++i) input.vsSize[i]=(layout.vs.cb[i].used+15)/16;
+    CHECK(input.vsSize[2]==4091 && layout.vs.cb[2].indexed);
+    input.depth=true;
+    layout.depthTest=layout.stencil=true;
+    layout.depthCompare=VK_COMPARE_OP_GREATER_OR_EQUAL;
+    CHECK(probe()==" glowAuxiliary=1 glowAuxPS=12/1");
+    layout.depthWrite=true;
+    CHECK(probe().find("no-uv0")!=std::string::npos);
+    layout.depthWrite=false;
+    layout.dynamicDepth=1u<<ef::SampledDepth::Stencil;
+    CHECK(probe().find("no-uv0")!=std::string::npos);
+    layout.dynamicDepth=0;
+    layout.vs.cb[2].indexed=false;
+    CHECK(probe().find("no-uv0")!=std::string::npos);
+    layout.vs.cb[2].indexed=true;
+    input.materials[0]=14;
+    CHECK(probe().find("no-uv0")!=std::string::npos);
+    input.materials[0]=-1;
     layout.vs.outputFormat[4]=VK_FORMAT_UNDEFINED;
     CHECK(probe().find("no-uv0")!=std::string::npos);
     CHECK(fragment(R"(
@@ -134,7 +168,6 @@ filename=light.dds
     CHECK(input.allowImplicitGlow && !input.auxiliaryGlow);
     result=rt->scripts.execute(input);
     CHECK(result.draws.size()==2 && result.draws[1].glow && !result.draws[1].auxiliaryGlow);
-    std::string error;
     CHECK(ef::material_fragment(layout.pixelSource->original,4,ef::FragmentMode::Glow,error).glow);
     input.start=2;input.pixelViews=1;input.materials[0]=0;
     result=rt->scripts.execute(input);
