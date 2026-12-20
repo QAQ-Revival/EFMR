@@ -89,7 +89,7 @@ struct Cam {
         Object transform{},getPose{},setPose{},getPos{},setPos{},getRot{},setRot{};
         Object getFov{},setFov{},mainCamera{},tick{},push{},turn{},zoom{};
         Object controller{},block{},blocked{},padKey{},stick{},trigger{},scroll{},axis{},player{},snapshot{};
-        Object evaluate{},clear{};
+        Object evaluate{},clear{},forceClear{};
         Object getNear{},setNear{},getPhysical{},setPhysical{},frameCount{},render{};
         Object instance{},loading{},loadingCg{},fmv{},timeline{},before{},after{};
         Object mainChar{},entityPos{},setDither{};
@@ -116,7 +116,7 @@ struct Cam {
     GetFloat axis{};
     Weak (*gchandle_new)(Object,bool){};
     Weak mouseX{},mouseY{};
-    Clear clear{};
+    Clear clear{},forceClear{};
     GetFloat getNear{};
     SetFloat setNear{};
     GetBool getPhysical{};
@@ -197,7 +197,8 @@ struct Cam {
     int32_t driven{},ticked{};
     bool busy{},swallow{},resetHeld{};
     // The field of view goes into the game's camera state on each push.
-    bool fovLive{};
+    bool fovLive{},closeLive{};
+    std::atomic<uint64_t> nearWrites{},gameClears{};
     // Counters for the report.
     std::atomic<bool> on{},held{},blockActive{};
     std::atomic<int> yielded{};
@@ -235,6 +236,7 @@ struct Cam {
         unsigned pathKeys{};
         bool pathPlaying{};
         uint64_t pathPlays{},pathJumps{},dollyStops{};
+        bool nearSeen{},gameFadeSeen{};
         bool operator==(const Snapshot &) const=default;
     } reported;
     unsigned attempts{};
@@ -272,14 +274,24 @@ void write(const Cam &s,Object camera,Object transform,const Pose &target,const 
     if (!same_fov(target.fov,current.fov)) s.setFov(camera,target.fov,s.m.setFov);
 }
 
-// The game sets both on each push. Close to a face its near plane cuts in,
-// and a physical lens would refit the field of view the free camera sets.
-void lens(Cam &s,Object camera) {
-    if (s.getNear) {
-        const float current=s.getNear(camera,s.m.getNear);
-        const float value=std::min(s.clip.game(current),freeNear);
-        if (s.clip.want(current,value)) s.setNear(camera,value,s.m.setNear);
+void near_plane(Cam &s,Object camera,bool active) {
+    if (!camera || !s.getNear || (!active && !s.clip.valid)) return;
+    const float current=s.getNear(camera,s.m.getNear);
+    float value{};
+    if (active) {
+        if (!(current>0 && std::isfinite(current))) return;
+        value=close_plane(s.clip.game(current));
+        if (!s.clip.want(current,value)) return;
+        s.nearWrites.fetch_add(1,std::memory_order_relaxed);
+    } else if (!s.clip.restore(current,value)) {
+        return;
     }
+    s.setNear(camera,value,s.m.setNear);
+}
+
+// Only a free lens owns physical-camera properties.
+void lens(Cam &s,Object camera) {
+    near_plane(s,camera,true);
     if (s.getPhysical) {
         const bool current=s.getPhysical(camera,s.m.getPhysical);
         s.physical.game(current);
@@ -310,10 +322,7 @@ void hand_back(Cam &s,Object camera) {
     Pose current,target;
     read(s,camera,transform,current);
     if (s.overlay.restore(current,target)) write(s,camera,transform,target,current);
-    if (s.getNear) {
-        float clip{};
-        if (s.clip.restore(s.getNear(camera,s.m.getNear),clip)) s.setNear(camera,clip,s.m.setNear);
-    }
+    near_plane(s,camera,s.closeLive);
     if (s.getPhysical) {
         bool physical{};
         if (s.physical.restore(s.getPhysical(camera,s.m.getPhysical),physical)) s.setPhysical(camera,physical,s.m.setPhysical);
@@ -379,6 +388,7 @@ unsigned keys(const Cam &s) {
     unsigned pressed{};
     for (unsigned k=0;k<KeyCount;++k)
         if (const int key=s.active.keys[k];key && (GetAsyncKeyState(key)&0x8000)) pressed|=1u<<k;
+    if (s.active.autoHold && (GetAsyncKeyState(VK_CONTROL)&0x8000)) pressed&=~(1u<<Hold);
     return pressed;
 }
 
@@ -548,7 +558,10 @@ void frame(Cam &s,Object manager) {
     }
     const bool wanted=s.wanted.load(std::memory_order_relaxed);
     const bool fov=s.active.global_fov()>0;
-    if (!wanted && !s.mode.on && !fov) {
+    const bool close=s.active.closeUp;
+    if (!wanted && !s.mode.on && !fov && !close) {
+        if (s.closeLive) near_plane(s,last_camera(s),false);
+        s.closeLive=false;
         s.swallow=false;
         s.fovLive=false;
         s.cleared=nullptr;
@@ -581,8 +594,8 @@ void frame(Cam &s,Object manager) {
     // field of view must leave the game's cutscenes alone.
     Scene shown=Scene::None;
     try {
-        if (s.mode.on || switches || fov) shown=scene(s);
-    } catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
+        if (s.mode.on || switches || fov || close) shown=scene(s);
+    } catch (...) {snapshot=true;s.failures.fetch_add(1,std::memory_order_relaxed);}
     const bool blocked=snapshot || shown!=Scene::None;
     const unsigned events=!wanted?s.mode.stop():camera?s.mode.step(switches,blocked):NoEvent;
     if ((events&TurnedOff) && shown!=Scene::None) {
@@ -590,6 +603,7 @@ void frame(Cam &s,Object manager) {
         s.yielded.store(int(shown),std::memory_order_relaxed);
     }
     s.fovLive=fov && !blocked;
+    s.closeLive=close && camera && !blocked;
     const bool driving=s.mode.driving() && camera;
     // Control goes back to the character first, whatever follows throws.
     if (!driving) release(s);
@@ -688,6 +702,7 @@ void frame(Cam &s,Object manager) {
         s.focusNow=s.focus.step(axis(FocusFarther,FocusCloser),axis(BlurMore,BlurLess),dt,target);
     } else dof_release(s);
     if (s.mode.on && camera) overlay(s,camera);
+    else near_plane(s,camera,s.closeLive);
     s.on.store(s.mode.on,std::memory_order_relaxed);
     s.held.store(s.mode.held,std::memory_order_relaxed);
 }
@@ -718,7 +733,7 @@ struct LensFov {
 void push_state(Object self,void *state,const void *method) {
     auto &s=cam();
     s.probes.push.hit();
-    const bool ours=self && on_main(s) && !s.busy && s.camera && (s.mode.on || s.fovLive);
+    const bool ours=self && on_main(s) && !s.busy && s.camera && (s.mode.on || s.fovLive || s.closeLive);
     const auto camera=ours?output(s,self):nullptr;
     LensFov fov;
     if (camera && state && s.fovLive && s.lensFov!=SIZE_MAX) {
@@ -728,11 +743,13 @@ void push_state(Object self,void *state,const void *method) {
         s.fovPushes.fetch_add(1,std::memory_order_relaxed);
     }
     s.push(self,state,method);
-    if (!camera || !s.mode.on) return;
+    if (!camera) return;
     s.busy=true;
     try {
-        overlay(s,camera);
-        if (s.active.dof && s.dofCalc) depth_of_field(s,self,camera);
+        if (s.mode.on) {
+            overlay(s,camera);
+            if (s.active.dof && s.dofCalc) depth_of_field(s,self,camera);
+        } else near_plane(s,camera,s.closeLive);
     } catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
     s.busy=false;
 }
@@ -787,11 +804,23 @@ void clear_pitch(Cam &s,Object dither) {
 void evaluate_dither(Object self,Object camera,const void *method) {
     auto &s=cam();
     s.probes.evaluate.hit();
-    if (!self || !on_main(s) || !s.mode.on) {s.evaluate(self,camera,method);return;}
+    if (!self || !on_main(s) || !s.mode.on) {
+        s.evaluate(self,camera,method);
+        // Preserve the ordinary game camera evaluation. Only clear its
+        // distance/pitch fade on the active world camera, never a preview.
+        if (self && camera && on_main(s) && s.closeLive && s.forceClear && camera==s.cameraSeen) {
+            try {
+                s.forceClear(self,s.m.forceClear);
+                s.gameClears.fetch_add(1,std::memory_order_relaxed);
+            } catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
+        }
+        return;
+    }
     if (self==s.cleared) return;
     s.cleared=self;
     try {
-        s.clear(self,s.m.clear);
+        if (s.forceClear) s.forceClear(self,s.m.forceClear);
+        else s.clear(self,s.m.clear);
         clear_pitch(s,self);
     } catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
     s.clears.fetch_add(1,std::memory_order_relaxed);
@@ -899,6 +928,7 @@ bool discover(Cam &s,Object domain) {
     want(m.snapshot,snapshot,"SnapshotSystem","get_isInSnapshotMode",Boolean,{});
     want(m.evaluate,dither,"CameraMono","EvaluateAllTouchedEntities",Void,{{Class}});
     want(m.clear,dither,"CameraMono","_ClearDither",Void,{});
+    want(m.forceClear,dither,"CameraMono","ForceClearDither",Void,{});
     if (!m.evaluate || !m.clear) m.evaluate=m.clear=nullptr;
     m.padKey=pad_key(s,input,padCode);
     if (!m.padKey) add(s.note,"no InputManager.GetKey(GamepadKeyCode)");
@@ -1023,6 +1053,7 @@ bool link(Cam &s,HMODULE game) {
     bind(m.player,s.player,"get_player",false);
     bind(m.snapshot,s.snapshot,"get_isInSnapshotMode",false);
     bind(m.clear,s.clear,"_ClearDither",false);
+    bind(m.forceClear,s.forceClear,"ForceClearDither",false);
     bind(m.getNear,s.getNear,"get_nearClipPlane",false);
     bind(m.setNear,s.setNear,"set_nearClipPlane",false);
     if (!s.getNear || !s.setNear) s.getNear=nullptr;
@@ -1072,7 +1103,7 @@ unsigned install(Cam &s,HMODULE game) {
     };
     auto &p=s.probes;
     if (s.m.zoom) hook(s.m.zoom,&on_zoom,s.zoom,p.zoom,"Zoom",false);
-    if (s.clear) hook(s.m.evaluate,&evaluate_dither,s.evaluate,p.evaluate,"EvaluateAllTouchedEntities",false);
+    if (s.clear || s.forceClear) hook(s.m.evaluate,&evaluate_dither,s.evaluate,p.evaluate,"EvaluateAllTouchedEntities",false);
     if (s.m.push) hook(s.m.push,&push_state,s.push,p.push,"PushStateToUnityCamera",false);
     if (s.frameCount && s.m.render) hook(s.m.render,&render,s.render,p.render,"HGRenderPipeline.Render",false);
     hook(s.m.turn,&on_input,s.turn,p.turn,"OnInput",true);
@@ -1136,8 +1167,22 @@ void configure(const std::filesystem::path &base,const Scripts &scripts,std::ost
     auto next=read_settings(base,s.chosen);
     if (!next.valid) log<<"Camera settings unrecognised, keeping previous selection\n";
     s.chosen=next;
+    next.closeUp=next.present && next.enabled && scripts.options().noFade;
     if (next.present) {
         claim(next,Toggle,next.toggle,scripts,log,"toggle");
+        const auto &o=scripts.options();
+        if (!next.holdExplicit && next.hold==o.hudKey) {
+            for (const auto name:{"f8","f9"}) {
+                const int code=name[1]=='8'?VK_F8:VK_F9;
+                if (std::find(next.keys.begin(),next.keys.end(),code)!=next.keys.end() ||
+                    scripts.uses_single_key(name) || o.modsKey==name || o.reloadKey==name ||
+                    o.captureKey==name || o.skipKey==name || (o.outline && o.outlineKey==name)) continue;
+                next.keys[Hold]=code;
+                next.hold=next.names[Hold]=name;
+                next.autoHold=true;
+                break;
+            }
+        }
         claim(next,Hold,next.hold,scripts,log,"hold");
         constexpr const char *dofLabels[]={"focus_closer","focus_farther","blur_less","blur_more"};
         for (size_t i=0;i<std::size(dofKeys);++i) claim(next,dofKeys[i],next.names[dofKeys[i]],scripts,log,dofLabels[i]);
@@ -1151,11 +1196,9 @@ void configure(const std::filesystem::path &base,const Scripts &scripts,std::ost
         s.published=next;
     }
     s.revision.fetch_add(1,std::memory_order_release);
-    // Without a way to switch the free camera on and without a field of
-    // view, stay disconnected.
     const bool wanted=next.free_camera();
     const float fov=next.global_fov();
-    const bool needed=wanted || fov>0;
+    const bool needed=wanted || fov>0 || next.closeUp;
     if (s.wanted.exchange(wanted)!=wanted) log<<"Free camera "<<(wanted?"requested":"released")<<'\n';
     if (fov!=s.loggedFov) {
         s.loggedFov=fov;
@@ -1209,14 +1252,16 @@ void report(std::ostream &log) {
     const Cam::Snapshot now{s.state.load(),s.hooks.load(),s.on.load(),s.held.load(),s.blockActive.load(),s.yielded.load(),
         s.failures.load(),s.mouse.load(),s.wheel.load(),s.zooms.load(),s.reblocks.load(),s.clears.load(),s.yields.load(),
         s.dofRewrites.load(),s.dofIsActive.load(),s.dofIsManual.load(),s.dofQuality.load(),
-        s.pathKeys.load(),s.pathPlaying.load(),s.pathPlays.load(),s.pathJumps.load(),s.dollyStops.load()};
+        s.pathKeys.load(),s.pathPlaying.load(),s.pathPlays.load(),s.pathJumps.load(),s.dollyStops.load(),
+        s.nearWrites.load()!=0,s.gameClears.load()!=0};
     if (now==s.reported) return;
     s.reported=now;
     log<<"Free camera "<<labels[unsigned(now.state)]<<(s.wanted.load()?"":" (switched off)")<<" hooks="<<now.hooks
        <<" on="<<now.on<<" mode="<<(now.held?"held":"free")<<" blocked="<<now.blocked<<" reblocks="<<now.reblocks
        <<" mouseFrames="<<now.mouse<<" wheelFrames="<<now.wheel<<" zooms="<<now.zooms<<" fadeClears="<<now.clears
        <<" yields="<<now.yields<<" lastYield="<<scenes[now.yielded]<<" untickedFrames="<<s.untickedFrames.load()
-       <<" fovPushes="<<s.fovPushes.load()<<" overlays="<<s.overlays.load()<<" failures="<<now.failures;
+       <<" fovPushes="<<s.fovPushes.load()<<" overlays="<<s.overlays.load()<<" failures="<<now.failures
+       <<" nearWrites="<<s.nearWrites.load()<<" gameFadeClears="<<s.gameClears.load();
     if (s.chosen.dof) {
         auto reading=[](int v) {return v<0?"unread":v?"1":"0";};
         auto shown=[&](size_t i) {return s.dofShown[i].load(std::memory_order_relaxed);};

@@ -204,9 +204,10 @@ struct Overlay {
     }
 };
 
-// Near plane of the free camera in metres, so close views do not cut into
-// faces. A game value below it is kept.
-inline constexpr float freeNear=0.04f;
+// A centimetre leaves room for eyelashes in front of the eyes. Never move
+// a nearer game plane away from the lens.
+inline constexpr float freeNear=0.01f;
+inline float close_plane(float game) {return std::min(game,freeNear);}
 
 // One camera property the free camera overrides, such as the near plane.
 // The game's latest value is kept apart from what this module wrote, so the

@@ -21,6 +21,9 @@ struct Settings {
     // The file exists. Without it the module stays disconnected.
     bool present{};
     bool enabled=true;
+    // Derived from the native no_fade preference on publication.
+    bool closeUp{};
+    bool holdExplicit{},autoHold{};
     // The chord can be disabled independently of the other pad controls.
     bool padToggle=true;
     pad::Bindings pad;

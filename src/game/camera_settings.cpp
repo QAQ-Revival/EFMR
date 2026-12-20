@@ -160,7 +160,7 @@ Settings parse_settings(std::string_view text) {
             const auto name=value.starts_with("vk_")?value.substr(3):value;
             s.names[k]=s.keys[k]?name:"";
             if (k==Toggle) s.toggle=s.names[k];
-            if (k==Hold) s.hold=s.names[k];
+            if (k==Hold) {s.hold=s.names[k];s.holdExplicit=true;}
         }
         if (!ok || (seen&bit)) return invalid;
         seen|=bit;

@@ -153,7 +153,8 @@ int overlay() {
 int lens() {
     // The near plane: the game's 0.3 is lowered, written once, handed back once.
     Override<float> clip;
-    float value=std::min(clip.game(0.3f),freeNear);
+    if (close_plane(0.1f)!=0.01f || close_plane(0.005f)!=0.005f) return 76;
+    float value=close_plane(clip.game(0.3f));
     if (value!=freeNear || !clip.want(0.3f,value)) return 70;
     for (int i=0;i<2;++i)
         if (clip.game(freeNear)!=0.3f || clip.want(freeNear,freeNear)) return 71;
