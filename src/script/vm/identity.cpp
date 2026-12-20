@@ -54,6 +54,50 @@ View Machine::identity_source(const Address &a,const std::optional<RoutedInstanc
     return source(a);
 }
 
+// Single-instance draws need only one observation and one result. Both
+// sizes still resolve the entire draw against the same pre-draw snapshot.
+template<size_t Capacity>
+static std::optional<u32> identify_batch(Machine &vm,Machine::IdentityState &state,Id id,
+                                         const rig::Input &event,std::span<const unsigned char> roots) {
+    const auto count=vm.input->instances;
+    std::array<rig::Observation,Capacity> observations{};
+    std::array<rig::Identity,Capacity> results{};
+    for (u32 i=0;i<count;++i) {
+        auto &value=observations[i];
+        value.component=event.component;
+        value.owner=id;
+        auto &xyz=value.position.emplace();
+        copy_mapped(xyz.data(),roots.data()+i*InstanceWindow::size,sizeof(xyz));
+    }
+    if (!state.pool.resolve(vm.frameNo,std::span(observations).first(count),
+                            std::span(results).first(count),vm.frameScale)) return {};
+    // Never emit only the known half of an instanced game draw. A single
+    // ambiguous or pending actor leaves the batch on the original path.
+    bool complete=true,ambiguous=false;
+    for (u32 i=0;i<count;++i) {
+        auto &item=results[i];
+        if (!item.slot) {
+            complete=false;
+            if (item.reason==rig::IdentityReason::Ambiguous || item.reason==rig::IdentityReason::OwnerConflict)
+                ambiguous=true;
+        }
+    }
+    if (ambiguous) ++vm.program.stats.identityAmbiguous;
+    if (!complete) return {};
+    // A snapshot contains the whole palette. Clear all recycled slots
+    // before the first draw of the batch can pin any old pose.
+    for (u32 i=0;i<count;++i) {
+        const auto &item=results[i];
+        auto &generation=state.generations[*item.slot];
+        if (generation && generation!=item.generation) {
+            if (auto rig=vm.rigs.find(id);rig!=vm.rigs.end()) rig->second.clear_slot(*item.slot);
+            ++vm.program.stats.identityRecycled;
+        }
+        generation=item.generation;
+    }
+    return results[event.drawIndex].slot;
+}
+
 std::optional<u32> Machine::identify(const SkeletonImport &op,const rig::Input &event) {
     const auto id=op.layout;
     const auto &layout=program.skeletons.at(id);
@@ -99,46 +143,13 @@ std::optional<u32> Machine::identify(const SkeletonImport &op,const rig::Input &
     }
     const auto needed=(count-1)*stride+position+3*sizeof(float);
     if (config.size()<needed) return {};
-    std::array<rig::Observation,rig::IdentityPool::limit> observations{};
-    std::array<rig::Identity,rig::IdentityPool::limit> results{};
-    // Use the original root position before any height or pose replacement.
-    // The owner is the namespace-qualified layout, never the draw order.
-    for (u32 i=0;i<count;++i) {
-        auto &value=observations[i];
-        value.component=event.component;
-        value.owner=id;
-        auto &xyz=value.position.emplace();
-        copy_mapped(xyz.data(),config.data()+i*stride+position,sizeof(xyz));
-    }
     auto [entry,created]=identities.try_emplace(id);
     auto &state=entry->second;
     if (created && !state.pool.reset(*layout.identification)) throw Fault{"invalid identity pool"};
-    if (!state.pool.resolve(frameNo,std::span(observations).first(count),
-                            std::span(results).first(count),frameScale)) return {};
-    // Never emit only the known half of an instanced game draw. A single
-    // ambiguous or pending actor leaves the batch on the original path.
-    bool complete=true,ambiguous=false;
-    for (u32 i=0;i<count;++i) {
-        auto &item=results[i];
-        if (!item.slot) {
-            complete=false;
-            if (item.reason==rig::IdentityReason::Ambiguous || item.reason==rig::IdentityReason::OwnerConflict)
-                ambiguous=true;
-        }
-    }
-    if (ambiguous) ++program.stats.identityAmbiguous;
-    if (!complete) return {};
-    // A snapshot contains the whole palette. Clear all recycled slots
-    // before the first draw of the batch can pin any old pose.
-    for (u32 i=0;i<count;++i) {
-        const auto &item=results[i];
-        auto &generation=state.generations[*item.slot];
-        if (generation && generation!=item.generation) {
-            if (auto rig=rigs.find(id);rig!=rigs.end()) rig->second.clear_slot(*item.slot);
-            ++program.stats.identityRecycled;
-        }
-        generation=item.generation;
-    }
-    return results[event.drawIndex].slot;
+    // Use the original root position before any height or pose replacement.
+    // The owner is the namespace-qualified layout, never the draw order.
+    const auto roots=config.subspan(position);
+    if (count==1) return identify_batch<1>(*this,state,id,event,roots);
+    return identify_batch<rig::IdentityPool::limit>(*this,state,id,event,roots);
 }
 } // namespace ef::script

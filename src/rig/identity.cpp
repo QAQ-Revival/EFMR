@@ -32,25 +32,27 @@ u32 distance(const Cell &a,const Cell &b) {
 }
 
 struct Match {
-    Cell cell{};
-    u32 slot=IdentityPool::limit;
-    u64 nearest{};
-    bool valid{},conflict{};
+    Cell cell;
+    u32 slot;
+    u64 nearest;
+    bool valid,conflict;
 };
 
-void locate(const IdentityConfig &config,const auto &tracks,u64 frame,std::span<const Observation> input,
+void locate(const IdentityConfig &config,const auto &tracks,u64 active,u64 frame,std::span<const Observation> input,
             u32 radius,std::span<Match> matches,bool lookup) {
     // Resolve against the same pre-draw snapshot. A single-pass update would
     // let an earlier observation move the centre or consume another's slot.
     for (size_t i=0;i<input.size();++i) {
         auto &m=matches[i];
+        m={{},IdentityPool::limit,0,false,false};
         if (!lookup && config.wide && (!input[i].component || *input[i].component>=config.component_bits())) continue;
         if (!quantize(input[i],config.cellSize,m.cell)) continue;
         m.valid=true;
         u32 best=UINT32_MAX;
-        for (u32 j=0;j<config.slots;++j) {
+        for (auto bits=active;bits;bits&=bits-1) {
+            const u32 j=std::countr_zero(bits);
             const auto &t=tracks[j];
-            if (!t.active || frame-t.last>config.expiryFrames) continue;
+            if (lookup && frame-t.last>config.expiryFrames) continue;
             const auto d=distance(m.cell,t.cell);
             if (d>radius) continue;
             if (d<best) {
@@ -59,7 +61,7 @@ void locate(const IdentityConfig &config,const auto &tracks,u64 frame,std::span<
                 m.slot=j;
             } else if (d==best) m.nearest|=u64{1}<<j;
         }
-        m.conflict=std::popcount(m.nearest)>1;
+        m.conflict=(m.nearest&(m.nearest-1))!=0;
         for (size_t j=0;j<i;++j) {
             auto &prior=matches[j];
             if (!prior.valid) continue;
@@ -78,8 +80,8 @@ bool IdentityPool::lookup(u64 frame,std::span<const Observation> input,
     const auto scaled=std::ceil(float(config.radius)*frameScale);
     if (!configured || frame<lastFrame || input.size()!=output.size() || input.size()>config.slot_limit() ||
         !(scaled>0 && scaled<4294967296.f)) return false;
-    std::array<Match,limit> matches{};
-    locate(config,tracks,frame,input,u32(scaled),matches,true);
+    std::array<Match,limit> matches;
+    locate(config,tracks,active,frame,input,u32(scaled),matches,true);
     for (size_t i=0;i<input.size();++i) {
         const auto &m=matches[i];
         if (!m.valid || !input[i].owner) continue;
@@ -94,7 +96,7 @@ bool IdentityPool::lookup(u64 frame,std::span<const Observation> input,
 
 bool IdentityPool::reset(IdentityConfig next) noexcept {
     tracks={};
-    lastFrame=0;
+    active=lastFrame=0;
     config=next;
     configured=config.slots && config.slots<=config.slot_limit() &&
         config.minComponents && config.minComponents<=config.component_bits() &&
@@ -114,17 +116,18 @@ bool IdentityPool::resolve(u64 frame,std::span<const Observation> input,
         return false;
     }
     const auto radius=u32(scaled);
-    lastFrame=frame;
-    std::array<u32,limit> vacant;
-    u32 freeCount=0;
-    for (u32 i=0;i<config.slots;++i) {
-        auto &t=tracks[i];
-        if (t.active && frame-t.last>config.expiryFrames) t.active=false;
-        if (!t.active) vacant[freeCount++]=i;
+    // Only the frame clock can expire tracks. Lookups may peek ahead
+    // without advancing that clock or changing the live set.
+    if (frame!=lastFrame) {
+        for (auto bits=active;bits;bits&=bits-1) {
+            const u32 i=std::countr_zero(bits);
+            if (frame-tracks[i].last>config.expiryFrames) active&=~(u64{1}<<i);
+        }
+        lastFrame=frame;
     }
 
-    std::array<Match,limit> matches{};
-    locate(config,tracks,frame,input,radius,matches,false);
+    std::array<Match,limit> matches;
+    locate(config,tracks,active,frame,input,radius,matches,false);
 
     u32 pending=0;
     for (size_t i=0;i<input.size();++i) {
@@ -140,7 +143,8 @@ bool IdentityPool::resolve(u64 frame,std::span<const Observation> input,
         if (m.slot==limit) ++pending;
     }
 
-    u32 cursor=0;
+    auto vacant=(UINT64_MAX>>(64-config.slots))&~active;
+    if (pending && pending>u32(std::popcount(vacant))) vacant=0;
     for (size_t i=0;i<input.size();++i) {
         auto &result=output[i];
         if (result.reason!=Pending) continue;
@@ -149,12 +153,13 @@ bool IdentityPool::resolve(u64 frame,std::span<const Observation> input,
         if (m.slot==limit) {
             // Never replace a live occupant. If not all new claims fit,
             // selecting an arbitrary prefix would make order significant.
-            if (pending>freeCount) {result.reason=Full;continue;}
-            m.slot=vacant[cursor++];
+            if (!vacant) {result.reason=Full;continue;}
+            m.slot=std::countr_zero(vacant);
+            vacant&=vacant-1;
+            active|=u64{1}<<m.slot;
             auto &fresh=tracks[m.slot];
             if (fresh.generation) result.reason=Expired;
             fresh={};
-            fresh.active=true;
             fresh.first=fresh.last=frame;
             fresh.generation=++serial;
             fresh.owner=*in.owner;

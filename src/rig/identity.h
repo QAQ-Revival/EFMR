@@ -59,11 +59,11 @@ private:
         std::array<std::int32_t,3> cell{};
         std::uint64_t owner{},first{},last{},generation{};
         std::uint64_t components{};
-        bool active{},confirmed{},timedOut{};
+        bool confirmed{},timedOut{};
     };
     std::array<Track,limit> tracks{};
     IdentityConfig config;
-    std::uint64_t lastFrame{},serial{};
+    std::uint64_t active{},lastFrame{},serial{};
     bool configured{};
 };
 }
