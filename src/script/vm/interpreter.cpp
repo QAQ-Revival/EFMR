@@ -113,6 +113,17 @@ void Machine::run(Id id,unsigned depth) {
             if (i.c) throw Fault{program.symbols[i.c].name};
             if (!eval(i.a)) pc=i.b;
             break;
+        case Op::BranchInstances: {
+            const float count=input?float(input->instances):0.f;
+            if (count>program.exprs[i.a].value) break;
+            // Charge the skipped comparisons just as individual branches.
+            const auto skipped=std::min<size_t>(i.c,budget);
+            budget-=skipped;
+            program.stats.instructions+=skipped;
+            if (skipped!=i.c) throw Fault{"command limit"};
+            pc=i.b;
+            break;
+        }
         case Op::Jump: pc=i.a;break;
         case Op::Set:
             set(i.a,eval(i.b));
@@ -136,9 +147,20 @@ void Machine::run(Id id,unsigned depth) {
             break;
         case Op::Call: {
             const auto &name=program.symbols[i.a].name;
-            if (name=="snapshotinitialtextures") { snapshots.push_back(slots.ps);break; }
+            if (name=="snapshotinitialtextures") {
+                snapshots.emplace_back();
+                slots.ps.each([&](u32 slot,const View &v){snapshots.push_back({slot,v});});
+                break;
+            }
             if (name=="restoreinitialtextures") {
-                if (!snapshots.empty()) { slots.ps=std::move(snapshots.back());snapshots.pop_back(); }
+                if (snapshots.empty()) break;
+                slots.ps.clear();
+                while (snapshots.back().slot<slots.ps.size()) {
+                    auto &saved=snapshots.back();
+                    slots.ps[saved.slot]=std::move(saved.view);
+                    snapshots.pop_back();
+                }
+                snapshots.pop_back();
                 break;
             }
             if (name=="builtincommandlistunbindallrendertargets") {

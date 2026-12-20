@@ -116,6 +116,19 @@ else
     $active=ps-t127->size
     drawindexed=3,0,0
 endif
+[TextureOverrideEmptySnapshot]
+hash=1234abd1
+match_index_count=3
+handling=skip
+run=SnapshotInitialTextures
+ps-t127=null
+run=SnapshotInitialTextures
+ps-t127=ref ResourceA
+run=RestoreInitialTextures
+$cleared=ps-t127->size
+run=RestoreInitialTextures
+$unresolved=ps-t127->size
+drawindexed=3,0,0
 )";
     Scripts vm;
     vm.load(dir);
@@ -173,4 +186,10 @@ endif
     CHECK(last.draws[0].slots.bindings.size()==1 && last.draws[0].slots.bindings[0].slot==127);
     CHECK(vm.value("$\\range\\active")==73 && vm.value("$\\range\\compute_empty")==1);
     CHECK(value(c.vb[15])==33 && value(c.get(DrawSlots::VertexConstants,15))==11);
+    // Explicit null must suppress lazy resolution. Restoring the empty
+    // outer snapshot makes the caller's original slot visible again.
+    next.hash=0x1234abd1;
+    const auto empty=vm.execute(next);
+    CHECK(!empty.failed && empty.draws.size()==1);
+    CHECK(vm.value("$\\range\\cleared")==-2 && vm.value("$\\range\\unresolved")==73);
 }

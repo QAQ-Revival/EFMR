@@ -1,4 +1,5 @@
 #include "script/scripts.h"
+#include <bit>
 #include <fstream>
 #include <iostream>
 
@@ -121,6 +122,28 @@ else
     ResourceTemp=ref ResourceB
 endif
 drawindexed=3,ResourceTemp->Size,0
+
+[TextureOverrideInstances]
+hash=12345680
+match_index_count=3
+handling=skip
+local $bits=0
+if instance_count > 1
+    $bits=$bits+1
+endif
+if instance_count > 2
+    $bits=$bits+2
+endif
+if instance_count > 3
+    $bits=$bits+4
+endif
+if instance_count > 1.5
+    $bits=$bits+8
+endif
+if instance_count > $bits
+    $bits=$bits+16
+endif
+drawindexed=3,$bits,0
 )";
     std::ofstream(mods/"z.ini")<<R"(namespace=Phase
 [CommandListInner]
@@ -176,4 +199,14 @@ post $trace=$trace*10+4
     vm.present();
     CHECK(draw(0x1234567f,1,8,132));
     CHECK(vm.value("$\\phase\\stored")==5656 && !vm.stats().errors);
+    // False edges can skip increasing thresholds, never a lower or live one.
+    // Count comparisons towards the same command limit even when skipped.
+    Input batch{0x12345680,3};
+    for (auto [instances,bits]:{std::pair{1u,16u},{4u,15u},{2u,9u},{1u,16u}}) {
+        batch.instances=instances;
+        const auto before=vm.stats().instructions;
+        const auto o=vm.execute(batch);
+        CHECK(!o.failed && o.draws.size()==1 && o.draws.front().draw.first==bits);
+        CHECK(vm.stats().instructions-before==8u+std::popcount(bits));
+    }
 }

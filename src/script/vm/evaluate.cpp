@@ -228,6 +228,7 @@ float Machine::eval(Id id) {
     const auto &e=program.exprs[id];
     switch(e.op) {
     case Code::Num: return e.value;
+    case Code::Scalar: return program.symbols[e.a].val;
     case Code::Value: return read(e.a);
     case Code::Identity: {
         if (program.symbols[e.a].name.starts_with("commandlist")) return target(e.a)!=e.a || (program.lists.contains(e.a) && !program.lists.at(e.a).code.empty());

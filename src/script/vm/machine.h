@@ -144,7 +144,10 @@ struct Machine {
     const List *drawing{};
     std::map<std::pair<const GraphicsPass *,u32>,std::shared_ptr<const GraphicsPass>> rebound;
     std::shared_ptr<const GraphicsPass> active_graphics(const GraphicsPass &pass,const DrawSlots &bindings);
-    std::vector<SlotTable<128>> snapshots;
+    // One marker per snapshot, followed by the touched pixel slots. An empty
+    // snapshot must still undo bindings introduced by a nested command.
+    struct SavedTexture { u32 slot=SlotTable<128>::size(); View view; };
+    std::vector<SavedTexture> snapshots;
     bool computeTouched{};
     Compute cs;
     InstanceWindow instance;

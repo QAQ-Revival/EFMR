@@ -239,6 +239,38 @@ void Compiler::check_reads() {
     program.stats.unprovided=program.unprovided.size();
 }
 
+// Only specialize after resolving pass IDs and projecting the post lists.
+// Keep variable IDs live so writes and per-expression proportion defaults
+// are visible without classifying each operand by name on every read.
+static void specialize_reads(Program &p) {
+    for (auto &e:p.exprs) if (e.op==Code::Value) {
+        const auto &s=p.symbols[e.a];
+        if (!s.passId && (s.name.starts_with('$') || s.name.starts_with('#'))) e.op=Code::Scalar;
+    }
+    // Unrolled instance loops test "instance_count > N" before each body.
+    // Follow only false edges to equal or larger literal thresholds. Keep
+    // every true path and independent entry point intact.
+    for (auto &[_,list]:p.lists) {
+        auto &code=list.code;
+        for (size_t pc=code.size();pc>0;) {
+            auto &i=code[--pc];
+            if (i.op!=Op::Branch || i.c || i.b<=pc) continue;
+            const auto &e=p.exprs[i.a];
+            if (e.op!=Code::Gt || p.exprs[e.b].op!=Code::Num) continue;
+            const auto &lhs=p.exprs[e.a];
+            if (lhs.op!=Code::Value || p.symbols[lhs.a].name!="instance_count") continue;
+            i.op=Op::BranchInstances;
+            i.a=e.b;
+            if (i.b>=code.size()) continue;
+            const auto &next=code[i.b];
+            if (next.op==Op::BranchInstances && p.exprs[next.a].value>=p.exprs[i.a].value) {
+                i.b=next.b;
+                i.c=next.c+1;
+            }
+        }
+    }
+}
+
 void Compiler::load(const fs::path &mods,std::stop_token stop) {
     root=fs::absolute(mods).parent_path();
     RecursiveIncludes search(fs::absolute(mods));
@@ -255,6 +287,7 @@ void Compiler::load(const fs::path &mods,std::stop_token stop) {
     find_compute_inputs();
     find_iterations();
     check_reads();
+    specialize_reads(program);
     if (program.bufferCommands) {
         program.stats.shaderPredicates+=indexChecks.size();
         for (auto &rule:indexChecks) program.predicates.push_back(std::move(rule));
