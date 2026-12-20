@@ -66,6 +66,19 @@ int main() {
         CHECK(near(gain(lut,colour,sdr,0.5f),std::sqrt(g),g*1e-4f));
     }
 
+    // Compare skipped lookups against the previous two-LUT calculation,
+    // including the onset of the shoulder and zero highlight strength.
+    for (int i=0;i<=1024;++i) {
+        const float t=float(i)/512;
+        const Float3 c{t,t*0.5f,t*0.8f};
+        const auto sdr=grade(lut,c);
+        const float v=max3(sdr),m=std::min(1.f,0.5f/std::max(max3(c),1e-6f));
+        const float direct=tone_inverse(v),bracket=tone_inverse(max3(grade(lut,c*m)))/m;
+        const float x=direct+(bracket-direct)*smoothstep(0.55f,0.8f,v);
+        const float original=v>1e-5f?std::max(1.f,extended(x)/v):1.f;
+        for (float strength:{0.f,0.5f,1.f,2.f})
+            CHECK(near(gain(lut,c,sdr,strength),std::pow(original,strength*0.5f),1e-6f));
+    }
     const Params params;
     // SDR white at 203 nits: PQ 0.5807.
     {

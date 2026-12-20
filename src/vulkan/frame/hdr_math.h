@@ -84,11 +84,14 @@ struct Pixel {
 // Highlight gain for one graded pixel.
 inline float gain(const Lut &lut,Float3 c,Float3 sdr,float highlights) {
     const float v=max3(sdr);
-    const float direct=tone_inverse(v);
-    const float m=std::min(1.f,0.5f/std::max(max3(c),1e-6f));
-    const float bracket=tone_inverse(max3(grade(lut,c*m)))/m;
-    const float x=direct+(bracket-direct)*smoothstep(0.55f,0.8f,v);
-    const float g=v>1e-5f?std::max(extended(x)/v,1.f):1.f;
+    if (v<=1e-5f || highlights==0) return 1;
+    float x=tone_inverse(v);
+    if (v>0.55f && max3(c)>0.5f) {
+        const float m=0.5f/max3(c);
+        const float bracket=tone_inverse(max3(grade(lut,c*m)))/m;
+        x+=(bracket-x)*smoothstep(0.55f,0.8f,v);
+    }
+    const float g=std::max(extended(x)/v,1.f);
     // The reconstructed values are scene-referred, not display light.
     // Expand half as many stops at the default strength.
     return std::pow(g,0.5f*highlights);
@@ -98,14 +101,15 @@ inline float gain(const Lut &lut,Float3 c,Float3 sdr,float highlights) {
 inline Float3 compose(const Lut &lut,const Pixel &p,float highlights,float *sceneWeight=nullptr) {
     const auto base=p.standIn.map(srgb_decode);
     if (sceneWeight) *sceneWeight=1-p.coverage;
-    if (!p.scene) return base;
+    if (!p.scene || p.coverage==1) return base;
     const auto sdr=grade(lut,p.colour);
-    const auto h=sdr*gain(lut,p.colour,sdr,highlights);
     const auto pred=sdr.map(srgb_encode);
     const auto diff=(p.standIn-pred).map([](float v){return std::abs(v);});
     const float w=p.coverage<1/255.f?1-smoothstep(2/255.f,8/255.f,max3(diff)):1;
     const float k=(1-p.coverage)*w;
     if (sceneWeight) *sceneWeight=k;
+    if (k==0) return base;
+    const auto h=sdr*gain(lut,p.colour,sdr,highlights);
     return base+(h-sdr)*k+(sdr-base)*smoothstep(0.98f,1.f,k);
 }
 

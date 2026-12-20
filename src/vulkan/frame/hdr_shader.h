@@ -74,25 +74,32 @@ float4 main(float4 position : SV_Position) : SV_Target0 {
     float3 base = srgbDecode(C.rgb);
     float3 result = base;
     float sceneWeight = 1.0 - C.a;
-    if ((config.flags & 1u) != 0u) {
+    // Opaque UI has no scene contribution, even over a bright effect.
+    [branch] if ((config.flags & 1u) != 0u && C.a < 1.0) {
         float2 uv = position.xy / config.extent * config.scaleBias.xy + config.scaleBias.zw;
         float3 c = scene.SampleLevel(linearClamp, uv, 0).rgb;
         float3 sdr = grade(c);
         // Per-channel curve: the largest channel tells how far into the shoulder it went.
         float v = max3(sdr);
-        float direct = toneInverse(v);
-        float m = min(1.0, 0.5 / max(max3(c), 1e-6));
-        float bracket = toneInverse(max3(grade(c * m))) / m;
-        float x = lerp(direct, bracket, smoothstep(0.55, 0.8, v));
-        float g = v > 1e-5 ? max(extended(x) / v, 1.0) : 1.0;
-        g = pow(g, 0.5 * config.highlights);
-        float3 h = sdr * g;
         // A pixel without screen interface must match the predicted scene,
         // otherwise world-space interface or a misalignment is on top.
         float d = max3(abs(C.rgb - srgbEncode(sdr)));
         float w = C.a < 1.0 / 255.0 ? 1.0 - smoothstep(2.0 / 255.0, 8.0 / 255.0, d) : 1.0;
         float k = (1.0 - C.a) * w;
         sceneWeight = k;
+        float g = 1.0;
+        if (k > 0.0 && v > 1e-5 && config.highlights > 0.0) {
+            float x = toneInverse(v);
+            // The second LUT lookup has zero weight below the shoulder
+            // and is identical to the first for an unscaled input.
+            [branch] if (v > 0.55 && max3(c) > 0.5) {
+                float m = 0.5 / max3(c);
+                float bracket = toneInverse(max3(grade(c * m))) / m;
+                x = lerp(x, bracket, smoothstep(0.55, 0.8, v));
+            }
+            g = pow(max(extended(x) / v, 1.0), 0.5 * config.highlights);
+        }
+        float3 h = sdr * g;
         // Pure scene pixels take the unquantised result.
         result = base + (h - sdr) * k + (sdr - base) * smoothstep(0.98, 1.0, k);
     }
