@@ -60,7 +60,8 @@ int main() {
         const auto sdr=grade(lut,colour);
         const float g=gain(lut,colour,sdr,1);
         CHECK(max3(sdr)>0.9f);
-        CHECK(near(g*max3(sdr),extended(40),extended(40)*0.05f));
+        CHECK(near(g*g*max3(sdr),extended(40),extended(40)*0.05f));
+        CHECK(near(gain(lut,colour,sdr,2),g*g,g*g*1e-4f));
         CHECK(near(gain(lut,colour,sdr,0),1,0));
         CHECK(near(gain(lut,colour,sdr,0.5f),std::sqrt(g),g*1e-4f));
     }
@@ -116,20 +117,37 @@ int main() {
     {
         float last=0;
         for (float nits=0;nits<100000;nits+=nits<1000?1:97) {
-            const float out=compress({nits,nits*0.5f,0},1000).r;
+            const float out=compress({nits,nits*0.5f,0},1000,280).r;
             // One rounding step of the channel scale is allowed.
             CHECK(out>=last*(1-1e-6f) && out<=1000*(1+1e-6f));
-            if (nits<=500) CHECK(out==nits);
+            if (nits<=280) CHECK(out==nits);
             last=out;
         }
-        const auto ratio=compress({4000,2000,1000},1000);
+        const auto ratio=compress({4000,2000,1000},1000,280);
         CHECK(near(ratio.g/ratio.r,0.5f,1e-6f) && near(ratio.b/ratio.r,0.25f,1e-6f));
     }
 
+    // The UI and the scene each have their own reference white. Bright
+    // effects must retain separation on the calibrated high-peak display.
+    {
+        Params p{280,1970,1,true,320};
+        CHECK(near(encode(lut,{{1,1,1},1,true,{40,40,40}},p).r,pq_reference(320),2e-5f));
+        CHECK(near(encode(lut,{{1,1,1},0,false,{}},p).r,pq_reference(280),2e-5f));
+        float last=0;
+        for (float x : {2.f,10.f,40.f,100.f}) {
+            const Float3 c{x,x,x};
+            const auto y=encode(lut,{grade(lut,c).map(srgb_encode),0,true,c},p).r;
+            CHECK(y>last && y<pq_reference(1700));
+            last=y;
+        }
+    }
     // Settings.
     {
         const auto d=parse_settings("[hdr]\n");
-        CHECK(d.valid && d.present && !d.enabled && d.paperWhite==203 && d.peak==0 && d.highlights==1 && d.curve==Curve::Gamma22);
+        CHECK(d.valid && d.present && !d.enabled && !d.paperWhite && !d.uiWhite && d.peak==0 && d.highlights==1 && d.curve==Curve::Gamma22);
+        const auto a=parse_settings("[hdr]\npaper_white=auto\nui_white=280\n");
+        CHECK(a.valid && !a.paperWhite && a.uiWhite==280);
+        CHECK(!parse_settings("[hdr]\nui_white=501\n").valid);
         const auto s=parse_settings("\xef\xbb\xbf; comment\n[hdr]\nenabled=on\npaper_white=250\npeak=1400\nhighlights=0.5\ncurve=srgb\n");
         CHECK(s.valid && s.enabled && s.paperWhite==250 && s.peak==1400 && s.highlights==0.5f && s.curve==Curve::Srgb);
         CHECK(parse_settings("[hdr]\npeak=auto\n").peak==0);

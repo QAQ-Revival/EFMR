@@ -42,14 +42,15 @@ Settings parse_settings(std::string_view text) {
         const auto eq=line.find('=');
         if (!section || eq==line.npos) return invalid;
         const auto key=trim(line.substr(0,eq)),value=trim(line.substr(eq+1));
-        constexpr std::string_view keys[]={"enabled","paper_white","peak","highlights","curve"};
+        constexpr std::string_view keys[]={"enabled","paper_white","peak","highlights","curve","ui_white"};
         const auto k=unsigned(std::find(std::begin(keys),std::end(keys),key)-keys);
         if (k==std::size(keys) || (seen&1u<<k)) return invalid;
         seen|=1u<<k;
         bool ok=true;
         switch (k) {
         case 0: ok=value=="on" || value=="off"; s.enabled=value=="on"; break;
-        case 1: ok=number(value,80,500,s.paperWhite); break;
+        case 1: ok=value=="auto" || number(value,80,500,s.paperWhite); break;
+        case 5: ok=value=="auto" || number(value,80,500,s.uiWhite); break;
         case 2: if (value=="auto") s.peak=0; else ok=number(value,400,10000,s.peak); break;
         case 3: ok=number(value,0,2,s.highlights); break;
         default: ok=value=="gamma22" || value=="srgb"; s.curve=value=="srgb"?Curve::Srgb:Curve::Gamma22; break;

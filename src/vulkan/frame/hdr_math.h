@@ -72,6 +72,7 @@ inline Float3 grade(const Lut &lut,Float3 c) {
 struct Params {
     float paperWhite=203,peak=1000,highlights=1;
     bool gamma22=true;
+    float uiWhite{};
 };
 struct Pixel {
     Float3 standIn;   // sRGB-encoded SDR picture
@@ -88,12 +89,15 @@ inline float gain(const Lut &lut,Float3 c,Float3 sdr,float highlights) {
     const float bracket=tone_inverse(max3(grade(lut,c*m)))/m;
     const float x=direct+(bracket-direct)*smoothstep(0.55f,0.8f,v);
     const float g=v>1e-5f?std::max(extended(x)/v,1.f):1.f;
-    return std::pow(g,highlights);
+    // The reconstructed values are scene-referred, not display light.
+    // Expand half as many stops at the default strength.
+    return std::pow(g,0.5f*highlights);
 }
 
 // Linear BT.709, SDR white = 1, before the curve choice.
-inline Float3 compose(const Lut &lut,const Pixel &p,float highlights) {
+inline Float3 compose(const Lut &lut,const Pixel &p,float highlights,float *sceneWeight=nullptr) {
     const auto base=p.standIn.map(srgb_decode);
+    if (sceneWeight) *sceneWeight=1-p.coverage;
     if (!p.scene) return base;
     const auto sdr=grade(lut,p.colour);
     const auto h=sdr*gain(lut,p.colour,sdr,highlights);
@@ -101,6 +105,7 @@ inline Float3 compose(const Lut &lut,const Pixel &p,float highlights) {
     const auto diff=(p.standIn-pred).map([](float v){return std::abs(v);});
     const float w=p.coverage<1/255.f?1-smoothstep(2/255.f,8/255.f,max3(diff)):1;
     const float k=(1-p.coverage)*w;
+    if (sceneWeight) *sceneWeight=k;
     return base+(h-sdr)*k+(sdr-base)*smoothstep(0.98f,1.f,k);
 }
 
@@ -108,12 +113,15 @@ inline float gamma22(float v) {
     v=std::max(v,0.f);
     return v<=1?std::pow(srgb_encode(v),2.2f):v;
 }
-// Soft shoulder on the largest channel from half the peak, approaching the peak.
-inline Float3 compress(Float3 nits,float peak) {
-    const float mx=max3(nits),ks=0.5f*peak;
+// Maximum-channel Hermite shoulder in stops, with unit slope at diffuse
+// white and zero slope at the peak. Scale RGB together to retain hue.
+inline Float3 compress(Float3 nits,float peak,float white) {
+    const float mx=max3(nits),ks=std::min(white,0.75f*peak);
     if (mx<=ks) return nits;
-    const float span=peak-ks;
-    return nits*((ks+span*(1-std::exp(-(mx-ks)/span)))/mx);
+    const float span=std::log2(peak/ks);
+    const float t=std::min(std::log2(mx/ks)/(3*span),1.f);
+    const float stops=span*t*(3+t*(t-3));
+    return nits*(std::min(ks*std::exp2(stops),peak)/mx);
 }
 inline Float3 bt2020(Float3 c) {
     return {0.627403896f*c.r+0.329283039f*c.g+0.0433130657f*c.b,
@@ -127,9 +135,12 @@ inline float pq(float y) {
 }
 // Normalised PQ code values written to the HDR10 image.
 inline Float3 encode(const Lut &lut,const Pixel &p,const Params &params) {
-    auto out=compose(lut,p,params.highlights);
+    float sceneWeight{};
+    auto out=compose(lut,p,params.highlights,&sceneWeight);
     if (params.gamma22) out=out.map(gamma22);
-    const auto nits=compress(out*params.paperWhite,params.peak);
+    const float ui=params.uiWhite>0?params.uiWhite:params.paperWhite;
+    const float white=ui+(params.paperWhite-ui)*sceneWeight;
+    const auto nits=compress(out*white,params.peak,white);
     return (bt2020(nits)*(1/10000.f)).map(pq);
 }
 }

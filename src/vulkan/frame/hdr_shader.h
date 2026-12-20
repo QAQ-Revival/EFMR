@@ -26,6 +26,7 @@ struct Settings {
     float peak;
     float highlights;
     uint flags;  // 1 = scene valid this frame, 2 = gamma 2.2 for SDR content
+    float uiWhite;
 };
 [[vk::push_constant]] ConstantBuffer<Settings> config;
 
@@ -72,6 +73,7 @@ float4 main(float4 position : SV_Position) : SV_Target0 {
     float4 C = standIn.Load(int3(int2(position.xy), 0));
     float3 base = srgbDecode(C.rgb);
     float3 result = base;
+    float sceneWeight = 1.0 - C.a;
     if ((config.flags & 1u) != 0u) {
         float2 uv = position.xy / config.extent * config.scaleBias.xy + config.scaleBias.zw;
         float3 c = scene.SampleLevel(linearClamp, uv, 0).rgb;
@@ -83,22 +85,26 @@ float4 main(float4 position : SV_Position) : SV_Target0 {
         float bracket = toneInverse(max3(grade(c * m))) / m;
         float x = lerp(direct, bracket, smoothstep(0.55, 0.8, v));
         float g = v > 1e-5 ? max(extended(x) / v, 1.0) : 1.0;
-        g = pow(g, config.highlights);
+        g = pow(g, 0.5 * config.highlights);
         float3 h = sdr * g;
         // A pixel without screen interface must match the predicted scene,
         // otherwise world-space interface or a misalignment is on top.
         float d = max3(abs(C.rgb - srgbEncode(sdr)));
         float w = C.a < 1.0 / 255.0 ? 1.0 - smoothstep(2.0 / 255.0, 8.0 / 255.0, d) : 1.0;
         float k = (1.0 - C.a) * w;
+        sceneWeight = k;
         // Pure scene pixels take the unquantised result.
         result = base + (h - sdr) * k + (sdr - base) * smoothstep(0.98, 1.0, k);
     }
     if ((config.flags & 2u) != 0u) result = float3(gamma22(result.x), gamma22(result.y), gamma22(result.z));
-    float3 nits = result * config.paperWhite;
-    float mx = max3(nits), ks = 0.5 * config.peak;
+    float white = lerp(config.uiWhite, config.paperWhite, sceneWeight);
+    float3 nits = result * white;
+    float mx = max3(nits), ks = min(white, 0.75 * config.peak);
     if (mx > ks) {
-        float span = config.peak - ks;
-        nits *= (ks + span * (1.0 - exp(-(mx - ks) / span))) / mx;
+        float span = log2(config.peak / ks);
+        float t = min(log2(mx / ks) / (3.0 * span), 1.0);
+        float stops = span * t * (3.0 + t * (t - 3.0));
+        nits *= min(ks * exp2(stops), config.peak) / mx;
     }
     float3x3 toBt2020 = float3x3(
         0.627403896, 0.329283039, 0.0433130657,

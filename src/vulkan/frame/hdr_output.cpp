@@ -33,6 +33,7 @@ struct Chain {
     Layer layer{};
     VkExtent2D extent{};
     float displayPeak=1000;
+    float displayWhite=203;
     uint32_t family=UINT32_MAX;
     VkRenderPass pass{};
     VkPipeline pipeline{};
@@ -44,8 +45,9 @@ struct Push {
     float extent[2],lutSize[2];
     float paperWhite,peak,highlights;
     uint32_t flags;
+    float uiWhite;
 };
-static_assert(sizeof(Push)==48);
+static_assert(sizeof(Push)==52);
 
 // Guarded by rt->guard.
 struct State {
@@ -100,7 +102,27 @@ HMONITOR game_monitor() {
     return best.window?MonitorFromWindow(best.window,MONITOR_DEFAULTTOPRIMARY):MonitorFromPoint({0,0},MONITOR_DEFAULTTOPRIMARY);
 }
 
-struct Display {float peak{};bool windowsHdr{};};
+// Use the same active display as DXGI, including when HDR profiles differ
+// across outputs. Query on swapchain creation, never from a per-frame path.
+float desktop_white(const wchar_t *name) {
+    UINT32 paths{},modes{};
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS,&paths,&modes)!=ERROR_SUCCESS) return 203;
+    std::vector<DISPLAYCONFIG_PATH_INFO> entries(paths);
+    std::vector<DISPLAYCONFIG_MODE_INFO> data(modes);
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS,&paths,entries.data(),&modes,data.data(),nullptr)!=ERROR_SUCCESS) return 203;
+    for (UINT32 i=0;i<paths;++i) {
+        const auto &path=entries[i];
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
+        source.header={DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,sizeof(source),path.sourceInfo.adapterId,path.sourceInfo.id};
+        if (DisplayConfigGetDeviceInfo(&source.header)!=ERROR_SUCCESS || _wcsicmp(name,source.viewGdiDeviceName)) continue;
+        DISPLAYCONFIG_SDR_WHITE_LEVEL value{};
+        value.header={DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,sizeof(value),path.targetInfo.adapterId,path.targetInfo.id};
+        if (DisplayConfigGetDeviceInfo(&value.header)==ERROR_SUCCESS && value.SDRWhiteLevel>=1000)
+            return std::min(500.f,80.f*value.SDRWhiteLevel/1000.f);
+    }
+    return 203;
+}
+struct Display {float peak{};bool windowsHdr{};float white=203;};
 // IDXGIOutput6::GetDesc1 of the display showing the game. Zero peak if unknown.
 Display query_display() {
     Display result;
@@ -121,6 +143,7 @@ Display query_display() {
                     SUCCEEDED(output6->GetDesc1(&desc)) && desc.Monitor==monitor) {
                     result.peak=desc.MaxLuminance;
                     result.windowsHdr=desc.ColorSpace==DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+                    if (result.windowsHdr) result.white=desktop_white(desc.DeviceName);
                 }
                 if (output6) output6->Release();
                 output->Release();
@@ -148,6 +171,7 @@ struct Request {
     bool hdr{};
     VkSwapchainCreateInfoKHR info{};
     float displayPeak=1000;
+    float displayWhite=203;
 };
 // Every reason to stay SDR keeps the game's request unchanged for this swapchain.
 Request decide(Layer layer,const VkSwapchainCreateInfoKHR &ci,const char *caller) {
@@ -182,12 +206,13 @@ Request decide(Layer layer,const VkSwapchainCreateInfoKHR &ci,const char *caller
     }
     r.hdr=true;
     r.displayPeak=display.peak>0?display.peak:1000;
+    r.displayWhite=display.white;
     r.info=ci;
     r.info.imageFormat=hdrFormat;
     r.info.imageColorSpace=hdrSpace;
     rt->log<<"HDR output on layer="<<name(layer)<<" displayPeak="<<display.peak<<(display.peak>0?"":" (default 1000)")
            <<" windowsHdr="<<(display.windowsHdr?"on":"off")<<" game format="<<ci.imageFormat<<" colorSpace="<<ci.imageColorSpace
-           <<std::endl;
+           <<" desktopWhite="<<display.white<<std::endl;
     return r;
 }
 
@@ -439,6 +464,7 @@ VkResult create(Layer layer,const HdrNext &next,VkDevice d,const VkSwapchainCrea
         c.layer=layer;
         c.extent=ci.imageExtent;
         c.displayPeak=request.displayPeak;
+        c.displayWhite=request.displayWhite;
         if (build(c,ci,lower)) {
             rt->log<<"HDR swapchain layer="<<name(layer)<<" images="<<lower.size()<<" extent="<<c.extent.width<<'x'
                    <<c.extent.height<<" stand-in format="<<ci.imageFormat<<std::endl;
@@ -493,7 +519,11 @@ void hdr_configure() {
     state.settings=read;
     refresh();
     if (!read.present) return;
-    rt->log<<"HDR settings enabled="<<(read.enabled?"on":"off")<<" paper_white="<<read.paperWhite<<" peak=";
+    rt->log<<"HDR settings enabled="<<(read.enabled?"on":"off")<<" paper_white=";
+    if (read.paperWhite>0) rt->log<<read.paperWhite; else rt->log<<"auto";
+    rt->log<<" ui_white=";
+    if (read.uiWhite>0) rt->log<<read.uiWhite; else rt->log<<"auto";
+    rt->log<<" peak=";
     if (read.peak>0) rt->log<<read.peak; else rt->log<<"auto";
     rt->log<<" highlights="<<read.highlights<<" curve="<<(read.curve==hdr::Curve::Srgb?"srgb":"gamma22")<<std::endl;
     if (read.enabled && !state.interposerHooks) state.interposerHooks=hook_streamline_swapchain();
@@ -675,8 +705,10 @@ VkSemaphore hdr_encode(VkQueue queue,const VkPresentInfoKHR &info) {
     }
     api.UpdateDescriptorSets(d,3,writes,0,nullptr);
     const auto &settings=state.settings;
-    Push push{{1,1,0,0},{float(c.extent.width),float(c.extent.height)},{1,1},settings.paperWhite,
-              settings.peak>0?settings.peak:c.displayPeak,settings.highlights,settings.curve==hdr::Curve::Gamma22?2u:0u};
+    const float white=settings.paperWhite>0?settings.paperWhite:c.displayWhite;
+    Push push{{1,1,0,0},{float(c.extent.width),float(c.extent.height)},{1,1},white,
+              settings.peak>0?settings.peak:c.displayPeak,settings.highlights,settings.curve==hdr::Curve::Gamma22?2u:0u,
+              settings.uiWhite>0?settings.uiWhite:white};
     if (scene) {
         std::copy(std::begin(scene->scaleBias),std::end(scene->scaleBias),push.scaleBias);
         push.lutSize[0]=float(scene->lutWidth);push.lutSize[1]=float(scene->lutHeight);

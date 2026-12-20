@@ -9,7 +9,8 @@ struct Settings {
     bool present{};
     // Read at each swapchain creation only. The rest apply at the next present.
     bool enabled{};
-    float paperWhite=203;
+    // Missing/auto tracks Windows SDR white. UI follows it unless overridden.
+    float paperWhite{},uiWhite{};
     // 0 selects the display's reported peak.
     float peak{};
     float highlights=1;
