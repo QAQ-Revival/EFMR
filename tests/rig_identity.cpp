@@ -145,7 +145,7 @@ bool missing_and_timeout() {
     CHECK(!one(pool,0,point(0)).slot);
     CHECK(!one(pool,1,point(0)).slot);
     CHECK(one(pool,2,point(0)).reason==TimedOut);
-    CHECK(one(pool,3,point(0,1)).reason==TimedOut);
+    CHECK(one(pool,3,point(0,1)).reason==Pending);
     CHECK(one(pool,5,point(0)).reason==Expired);
     CHECK(!one(pool,6,point(0)).slot);
     CHECK(one(pool,7,point(0,1)).reason==Confirmed); // threshold before timeout
@@ -153,7 +153,7 @@ bool missing_and_timeout() {
     CHECK(!one(pool,255,point(0)).slot);
     CHECK(one(pool,509,point(0)).reason==Pending);
     CHECK(one(pool,510,point(0)).reason==TimedOut);
-    CHECK(one(pool,511,point(0,1)).reason==TimedOut);
+    CHECK(one(pool,511,point(0,1)).reason==Pending);
     Identity invalidResult{0,Reused,1};
     CHECK(!pool.resolve(7,{},std::span(&invalidResult,1)));
     CHECK(!invalidResult.slot);
@@ -164,7 +164,21 @@ bool missing_and_timeout() {
     CHECK(one(pool,4,point(0)).reason==Expired);
     return true;
 }
+
+bool partly_visible_teammate() {
+    IdentityPool pool;
+    CHECK(pool.reset({.minComponents=3}));
+    for (Frame f=0;f<2000;++f) CHECK(!one(pool,f,point(0,4)).slot);
+    CHECK(one(pool,2000,point(0,4)).reason==TimedOut);
+    CHECK(one(pool,2000,point(0,0,2)).reason==OwnerConflict);
+    CHECK(one(pool,2000,point(0,0)).reason==Pending);
+    CHECK(!one(pool,2000,point(0,1)).slot);
+    CHECK(!one(pool,2001,point(0,1)).slot); // old face bit was discarded
+    CHECK(one(pool,2001,point(0,2)).reason==Confirmed);
+    CHECK(one(pool,2002,point(0,4)).reason==Reused);
+    return true;
+}
 }
 int main() {
-    return read_only_batch() && threshold_and_expiry() && movement_and_owner() && batch_order_and_conflicts() && live_capacity() && missing_and_timeout()?0:1;
+    return read_only_batch() && threshold_and_expiry() && movement_and_owner() && batch_order_and_conflicts() && live_capacity() && missing_and_timeout() && partly_visible_teammate()?0:1;
 }

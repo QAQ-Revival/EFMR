@@ -168,8 +168,16 @@ bool IdentityPool::resolve(u64 frame,std::span<const Observation> input,
             result.reason=Reused;
             continue;
         }
-        if (t.timedOut) {result.reason=TimedOut;continue;}
         const auto bit=u64{1}<<(config.wide?*in.component:(*in.component&15u));
+        if (t.timedOut) {
+            // A shadow-only part can keep the track alive indefinitely.
+            // A newly visible part starts a fresh evidence window. Never
+            // promote it using old bits, or during the first frame.
+            if (t.components&bit) {result.reason=TimedOut;continue;}
+            t.timedOut=false;
+            t.components=0;
+            t.first=frame;
+        }
         if (!(t.components&bit)) {
             t.components|=bit;
             t.last=frame;
