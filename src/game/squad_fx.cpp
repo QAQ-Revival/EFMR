@@ -67,8 +67,10 @@ using Remove=void (*)(Object,int32_t,const void *);
 using Destroy=void (*)(Object,const void *);
 using SetPerDraw=void (*)(Object,int32_t,float,int32_t,const void *);
 
-// Names of EntityRenderHelperCustomPerDrawType for Wet, Rain and Snow.
-constexpr const char *kindNames[]={"WetEffectIntensity","RainEffectIntensity","SnowEffectIntensity"};
+constexpr const char *kindNames[]={"RainEffectIntensity","WetEffectIntensity","WetEffectGlobalIntensity","SnowEffectIntensity"};
+constexpr const char *channelNames[]={"CHARACTER_RAIN_EFFECT_INTENSITY_CHANNEL_BIT","CHARACTER_WET_EFFECT_INTENSITY_CHANNEL_BIT",
+                                      "CHARACTER_WET_EFFECT_GLOBAL_INTENSITY_CHANNEL_BIT","CHARACTER_SNOW_EFFECT_INTENSITY_CHANNEL_BIT"};
+constexpr const char *wetLabels[]={"rain","wet","wetGlobal","snow"};
 
 struct Settings {
     bool outline{};
@@ -88,15 +90,6 @@ struct Ops {
     bool attach(size_t index,const void *controller,Slot &slot);
     void detach(Slot &slot);
 };
-// Wetness: a slot only watches its member's EntityRenderHelper; the
-// strengths are pushed on every scan and handed back on detach.
-struct WetOps {
-    Fx &s;
-    const std::array<Object,slotCount> *helpers{};
-    bool attach(size_t index,const void *helper,Slot &slot);
-    void detach(Slot &slot);
-};
-
 struct Fx {
     uid::UnityApi api;
     Fields fields;
@@ -147,9 +140,10 @@ struct Fx {
     // RootCategory.Main.
     uint8_t mainCategory{};
     // EntityRenderHelperCustomPerDrawType of each Kind, EntityVFXRendererMask.All,
-    // and for the report EntityRenderHelperMaterialController.m_customPerDrawDataController
+    // and the readable EntityRenderHelperMaterialController.m_customPerDrawDataController
     // and its m_characterEnvironmentEffectPackedValue.
     std::array<int32_t,KindCount> kinds{};
+    unsigned available{};
     int32_t allRenderers{};
     size_t perDraw=SIZE_MAX,packed=SIZE_MAX;
     // Written by the connecting thread before it publishes the state: what
@@ -172,20 +166,21 @@ struct Fx {
     Weak source{};
     int32_t rendererMask{};
     Roster<Ops> roster;
-    Roster<WetOps> wet;
-    // The member's packed environment value read after the last push.
-    std::array<uint32_t,slotCount> pushedPacked{};
-    std::array<bool,slotCount> pushedSeen{};
+    WetTeam wet;
     // Report.
     std::atomic<int> assetState{};
     std::atomic<const char *> failure{};
     std::array<std::atomic<int32_t>,slotCount> handles{};
     std::atomic<uint64_t> loads{},attaches{},removals{},refusals{},failures{};
-    // Wetness: pushes, members whose packed value the game changed since the
-    // last push, members handed back, and per slot the packed value after
-    // the last push (-1 for none).
+    // Count member updates as before, plus separate channel outcomes.
     std::atomic<uint64_t> pushes{},rewrites{},returns{};
     std::array<std::atomic<int64_t>,slotCount> packedShown{};
+    struct Counters {
+        std::atomic<unsigned> drift{},restored{},kept{},missed{};
+    };
+    std::array<Counters,KindCount> counters{};
+    // Four slot bits per channel.
+    std::atomic<unsigned> matched{},unavailable{};
     // Render thread only.
     struct Snapshot {
         State state=State::Idle;
@@ -200,8 +195,15 @@ struct Fx {
         State state=State::Idle;
         std::array<int64_t,slotCount> packed{-1,-1,-1,-1};
         uint64_t pushes{},rewrites{},returns{},failures{};
+        unsigned requested{},matched{},unavailable{};
+        struct Channel {
+            unsigned drift{},restored{},kept{},missed{};
+            bool operator==(const Channel &) const=default;
+        };
+        std::array<Channel,KindCount> channels{};
         bool operator==(const WetSnapshot &) const=default;
     } wetReported;
+    unsigned requested{};
     bool outlineReported{},wetReportedOnce{};
     unsigned attempts{};
     uint64_t nextAttempt{};
@@ -290,71 +292,106 @@ void clear(Fx &s) {
     for (auto &h:s.handles) h.store(-1,std::memory_order_relaxed);
 }
 
-// The game's SetFloatToCustomPerDraw of the helper's own class, which may
-// override the base method.
-void set_per_draw(Fx &s,Object helper,Kind kind,float value) {
-    const auto method=s.object_get_virtual_method(helper,s.m.setPerDraw);
-    const auto set=reinterpret_cast<SetPerDraw>(entry(method,s.game));
-    if (!set) {
-        s.failures.fetch_add(1,std::memory_order_relaxed);
-        return;
-    }
-    set(helper,s.kinds[kind],value,s.allRenderers,method);
-}
-// The member's packed environment value, as the game's controller holds it.
-bool read_packed(const Fx &s,Object helper,uint32_t &bits) {
-    if (s.perDraw==SIZE_MAX) return false;
-    const auto perDraw=field(field(helper,s.controller),s.perDraw);
-    if (!perDraw) return false;
-    std::memcpy(&bits,static_cast<char *>(perDraw)+s.packed,sizeof(bits));
-    return true;
+// The environment float is a container for four bytes. Always compare
+// the original controller as a helper can outlive its material state.
+Object per_draw(const Fx &s,Object helper) {
+    return field(field(helper,s.controller),s.perDraw);
 }
 
-bool WetOps::attach(size_t index,const void *,Slot &slot) {
-    slot.helper=s.api.gchandle_new_weakref((*helpers)[index],false);
-    return true;
-}
-// A member that leaves gets zero for every effect this module set, unless
-// its renderers are gone already.
-void WetOps::detach(Slot &slot) {
-    const auto helper=s.api.gchandle_get_target(slot.helper);
-    if (alive(s,helper)) {
+WetResult apply_wet(Fx &s,WetMember &member,const Wetness &want,std::optional<uint32_t> &word) {
+    const auto helper=s.api.gchandle_get_target(member.helper);
+    const auto controller=s.api.gchandle_get_target(member.perDraw);
+    auto read=[&]() -> std::optional<uint32_t> {
+        if (!controller || !alive(s,helper) || per_draw(s,helper)!=controller) return {};
+        uint32_t bits;
+        std::memcpy(&bits,static_cast<char *>(controller)+s.packed,sizeof(bits));
+        return bits;
+    };
+    word=read();
+    auto set=[&](Kind kind,float value) -> std::optional<uint32_t> {
         try {
-            s.active.wetness.hand_back([&](Kind k,float v) {set_per_draw(s,helper,k,v);});
-            s.returns.fetch_add(1,std::memory_order_relaxed);
-        } catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
+            const auto method=s.object_get_virtual_method(helper,s.m.setPerDraw);
+            if (auto write=reinterpret_cast<SetPerDraw>(entry(method,s.game))) {
+                write(helper,s.kinds[kind],value,s.allRenderers,method);
+                return read();
+            }
+        } catch (...) {}
+        s.failures.fetch_add(1,std::memory_order_relaxed);
+        return {};
+    };
+    const auto owned=member.state.owned();
+    const auto releasing=owned&~want.mask();
+    const auto result=member.state.apply(want,s.available,word,set);
+    if (result.written) ++s.pushes;
+    if (result.drift) ++s.rewrites;
+    if (result.restored || result.kept) ++s.returns;
+    for (unsigned k=0;k<KindCount;++k) {
+        auto &c=s.counters[k];
+        const auto bit=channel(Kind(k));
+        if (result.drift&bit) ++c.drift;
+        if (result.restored&bit) ++c.restored;
+        if (result.kept&bit) ++c.kept;
+        if (result.unavailable&releasing&bit) ++c.missed;
     }
-    s.api.gchandle_free(slot.helper);
+    return result;
+}
+
+void release_wet(Fx &s,WetMember &member) {
+    if (member.state.owned()) {
+        std::optional<uint32_t> word;
+        try {apply_wet(s,member,{},word);}
+        catch (...) {++s.failures;}
+    }
+    s.api.gchandle_free(member.helper);
+    s.api.gchandle_free(member.perDraw);
+    member={};
 }
 
 void clear_wet(Fx &s) {
-    if (s.wet.empty()) return;
-    WetOps ops{s};
-    s.wet.clear(ops);
-    s.pushedSeen={};
+    if (s.wet.empty() && !s.unavailable.load(std::memory_order_relaxed)) return;
+    for (auto &member:s.wet.slots) if (member.helper) release_wet(s,member);
     for (auto &p:s.packedShown) p.store(-1,std::memory_order_relaxed);
+    s.matched.store(0,std::memory_order_relaxed);
+    s.unavailable.store(0,std::memory_order_relaxed);
 }
 
-// Pushes the strengths to every watched member. The packed value read
-// before the push tells whether the game changed it since the last one.
-void push_wet(Fx &s) {
+void update_wet(Fx &s,const std::array<Object,slotCount> &helpers) {
+    std::array<Object,slotCount> controllers{};
+    for (size_t i=0;i<slotCount;++i) if (helpers[i]) controllers[i]=per_draw(s,helpers[i]);
+    s.wet.sync([&](const WetMember &old,size_t i) {
+        // A temporarily unreadable controller does not erase this member's
+        // observations. A replacement controller must start from scratch.
+        return helpers[i] && s.api.gchandle_get_target(old.helper)==helpers[i] &&
+               (!controllers[i] || s.api.gchandle_get_target(old.perDraw)==controllers[i]);
+    },[&](WetMember &old){release_wet(s,old);});
+
+    unsigned matched{},unavailable{};
     for (size_t i=0;i<slotCount;++i) {
-        const auto &slot=s.wet.slots[i];
-        if (!slot.controller) continue;
-        const auto helper=const_cast<void *>(slot.controller);
-        try {
-            uint32_t bits{};
-            if (read_packed(s,helper,bits) && s.pushedSeen[i] && bits!=s.pushedPacked[i])
-                s.rewrites.fetch_add(1,std::memory_order_relaxed);
-            s.active.wetness.push([&](Kind k,float v) {set_per_draw(s,helper,k,v);});
-            s.pushes.fetch_add(1,std::memory_order_relaxed);
-            if (read_packed(s,helper,bits)) {
-                s.pushedPacked[i]=bits;
-                s.pushedSeen[i]=true;
-                s.packedShown[i].store(bits,std::memory_order_relaxed);
+        auto &member=s.wet.slots[i];
+        std::optional<uint32_t> word;
+        if (helpers[i]) {
+            if (!member.helper && controllers[i]) {
+                const auto h=s.api.gchandle_new_weakref(helpers[i],false);
+                const auto p=s.api.gchandle_new_weakref(controllers[i],false);
+                if (h && p) member={h,p};
+                else {
+                    if (h) s.api.gchandle_free(h);
+                    if (p) s.api.gchandle_free(p);
+                }
             }
-        } catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
+            WetResult result;
+            if (member.helper) result=apply_wet(s,member,s.active.wetness,word);
+            else result.unavailable=s.active.wetness.mask();
+            for (unsigned k=0;k<KindCount;++k) {
+                const auto bit=1u<<(k*slotCount+i);
+                if (result.matched&channel(Kind(k))) matched|=bit;
+                if (result.unavailable&channel(Kind(k))) unavailable|=bit;
+            }
+        }
+        s.packedShown[i].store(word?int64_t(*word):-1,std::memory_order_relaxed);
     }
+    s.matched.store(matched,std::memory_order_relaxed);
+    s.unavailable.store(unavailable,std::memory_order_relaxed);
 }
 
 void release_asset(Fx &s,Asset next) {
@@ -445,7 +482,7 @@ bool members(Fx &s,std::array<const void *,slotCount> &out,std::array<Object,slo
 
 void scan(Fx &s,uint64_t now) {
     const bool outline=s.active.outline && s.outlineReady && !s.shortcut.hidden();
-    const bool wet=s.active.wetness.any() && s.wetReady;
+    const bool wet=s.wetReady && (s.active.wetness.mask()&s.available);
     if (!outline) {
         clear(s);
         if (!s.active.outline) release_asset(s,s.asset==Asset::Failed?Asset::Failed:Asset::None);
@@ -468,19 +505,7 @@ void scan(Fx &s,uint64_t now) {
             s.roster.sync(wanted,ops);
         } else clear(s);
     }
-    if (wet) {
-        std::array<const void *,slotCount> keys;
-        for (size_t i=0;i<slotCount;++i) {
-            keys[i]=helpers[i];
-            if (s.wet.slots[i].controller!=keys[i]) {
-                s.pushedSeen[i]=false;
-                s.packedShown[i].store(-1,std::memory_order_relaxed);
-            }
-        }
-        WetOps ops{s,&helpers};
-        s.wet.sync(keys,ops);
-        push_wet(s);
-    }
+    if (wet) update_wet(s,helpers);
 }
 
 // Runs after the game's TailLateTick and the free camera.
@@ -494,11 +519,9 @@ void tick(void *,float) {
         s.asset!=Asset::Ready) return;
     try {
         if (revision!=s.applied) {
-            // Detach with the settings that attached: a member gets zero
-            // for the effects this module set until now. New colour, width
-            // or strengths attach again; a failed load is tried again.
+            // Keep weather ownership across reloads. The next scan releases
+            // only channels that were turned off or members that left.
             clear(s);
-            clear_wet(s);
             release_asset(s,Asset::None);
             {
                 std::lock_guard lock(s.guard);
@@ -626,18 +649,34 @@ bool discover(Fx &s,Object domain) {
     // Wetness: the helper's own setter, the effect types and every renderer.
     list=&s.wetMissing;
     need(m.setPerDraw,helper,"EntityRenderHelper","SetFloatToCustomPerDraw",Void,{integer,{Float},integer});
-    for (unsigned k=0;k<KindCount;++k)
-        if (int64_t value{};member(perDrawType,"EntityRenderHelperCustomPerDrawType",kindNames[k],value)) s.kinds[k]=int32_t(value);
     if (int64_t all{};member(rendererMask,"EntityVFXRendererMask","All",all)) s.allRenderers=int32_t(all);
-    // Only for the report: the packed value the game's controller holds.
-    list=&s.wetNote;
+    // Without a readable pre-write value there is no safe hand-back.
     size_t perDraw=SIZE_MAX;
     const auto perDrawField=controller?s.fields.class_get_field_from_name(controller,"m_customPerDrawDataController"):nullptr;
     if (perDrawField) perDraw=s.fields.field_get_offset(perDrawField);
     const auto perDrawClass=perDrawField?s.class_from_type(s.fields.field_get_type(perDrawField)):nullptr;
-    offset(s.packed,perDrawClass,"CustomPerDrawDataController","m_characterEnvironmentEffectPackedValue");
+    constexpr const char *packedName="m_characterEnvironmentEffectPackedValue";
+    const auto packedField=perDrawClass?s.fields.class_get_field_from_name(perDrawClass,packedName):nullptr;
+    if (packedField && api.type_get_type(s.fields.field_get_type(packedField))==Float)
+        offset(s.packed,perDrawClass,"CustomPerDrawDataController",packedName);
+    else {s.packed=SIZE_MAX;add(packedName);}
     if (perDraw==SIZE_MAX) add("EntityRenderHelperMaterialController.m_customPerDrawDataController");
     s.perDraw=s.packed==SIZE_MAX?SIZE_MAX:perDraw;
+    // Optional channels fail independently. In particular the global
+    // wetness field may be missing on a game with the original three.
+    const auto utils=type("Beyond.Rendering","CustomPerDrawDataChannelUtils");
+    int64_t bias{};
+    member(utils,"CustomPerDrawDataChannelUtils","CHARACTER_PARAMS_CHANNEL_BIT_BIAS",bias);
+    list=&s.wetNote;
+    s.available=0;
+    for (unsigned k=0;k<KindCount;++k) {
+        int64_t value{},bit{};
+        if (!member(perDrawType,"EntityRenderHelperCustomPerDrawType",kindNames[k],value) ||
+            !member(utils,"CustomPerDrawDataChannelUtils",channelNames[k],bit)) continue;
+        if (!known_channel(Kind(k),value,bit,bias)) {add(std::string(wetLabels[k])+" layout");continue;}
+        s.kinds[k]=int32_t(value);
+        s.available|=channel(Kind(k));
+    }
     return s.missing.empty();
 }
 
@@ -716,6 +755,8 @@ State connect(Fx &s) {
 void configure(const Scripts &scripts,std::ostream &log) {
     auto &s=fx();
     const auto &options=scripts.options();
+    const Wetness strengths{{options.squadRain,options.squadWet,options.squadWetGlobal,options.squadSnow}};
+    s.requested=strengths.mask();
     s.shortcut.configure(scripts,log);
     {
         std::lock_guard lock(s.guard);
@@ -723,10 +764,10 @@ void configure(const Scripts &scripts,std::ostream &log) {
         static_assert(slotCount==std::tuple_size_v<decltype(options.outlineSlots)>);
         for (size_t i=0;i<slotCount;++i)
             s.published.styles[i]={options.outline_color(i),options.outline_width(i)};
-        s.published.wetness={{options.squadWet,options.squadRain,options.squadSnow}};
+        s.published.wetness=strengths;
     }
     s.revision.fetch_add(1,std::memory_order_release);
-    const bool outline=options.outline,wet=options.squadWet>=0 || options.squadRain>=0 || options.squadSnow>=0;
+    const bool outline=options.outline,wet=s.requested!=0;
     if (s.outlineWanted.exchange(outline)!=outline) log<<"Squad outline "<<(outline?"requested":"released")<<'\n';
     if (s.wetWanted.exchange(wet)!=wet) log<<"Squad wetness "<<(wet?"requested":"released")<<'\n';
     const bool wanted=outline || wet;
@@ -790,6 +831,13 @@ void report(std::ostream &log) {
     }
     Fx::WetSnapshot wet{state,{},s.pushes.load(),s.rewrites.load(),s.returns.load(),s.failures.load()};
     for (size_t i=0;i<slotCount;++i) wet.packed[i]=s.packedShown[i].load();
+    wet.requested=s.requested;
+    wet.matched=s.matched.load();
+    wet.unavailable=s.unavailable.load();
+    for (unsigned k=0;k<KindCount;++k) {
+        const auto &c=s.counters[k];
+        wet.channels[k]={c.drift.load(),c.restored.load(),c.kept.load(),c.missed.load()};
+    }
     s.wetReportedOnce|=s.wetWanted.load();
     if (s.wetReportedOnce && !(wet==s.wetReported)) {
         s.wetReported=wet;
@@ -800,9 +848,19 @@ void report(std::ostream &log) {
             else log<<std::hex<<wet.packed[i]<<std::dec;
         }
         log<<" pushes="<<wet.pushes<<" rewrites="<<wet.rewrites<<" returns="<<wet.returns<<" failures="<<wet.failures;
+        for (unsigned k=0;k<KindCount;++k) {
+            const auto &c=wet.channels[k];
+            const auto bit=channel(Kind(k));
+            log<<' '<<wetLabels[k]<<'=';
+            if (!(wet.requested&bit)) log<<"off";
+            else if (!written) log<<"pending";
+            else if (state!=State::Ready || !s.wetReady || !(s.available&bit)) log<<"unavailable";
+            else log<<"slots:"<<((wet.matched>>(k*slotCount))&15)<<" unavailable:"<<((wet.unavailable>>(k*slotCount))&15);
+            log<<" drift:"<<c.drift<<" restored:"<<c.restored<<" kept:"<<c.kept<<" missed:"<<c.missed;
+        }
         if (wet.state==State::Unavailable && !s.missing.empty()) log<<" missing="<<s.missing;
         else if (written && !s.wetMissing.empty()) log<<" missing="<<s.wetMissing;
-        if (written && !s.wetNote.empty()) log<<" (no readback: "<<s.wetNote<<')';
+        if (written && !s.wetNote.empty()) log<<" (unavailable channels: "<<s.wetNote<<')';
         log<<std::endl;
     }
 }

@@ -42,10 +42,10 @@ struct NativeOptions {
     std::array<Outline,4> outlineSlots;
     uint32_t outline_color(size_t i) const {return outlineSlots[i].color.value_or(outlineColor);}
     float outline_width(size_t i) const {return outlineSlots[i].width.value_or(outlineWidth);}
-    // Wet, rain and snow effects of the squad members, 0 to 1, pushed by
+    // Four material channels on squad members only, 0 to 1, pushed by
     // game/squad_fx.h; negative (off) leaves each to the game. Unrelated to
     // rain, which switches the rain maps of Mod materials.
-    float squadWet=-1,squadRain=-1,squadSnow=-1;
+    float squadRain=-1,squadWet=-1,squadWetGlobal=-1,squadSnow=-1;
     bool valid=true;
 };
 NativeOptions read_options(const std::filesystem::path &base,const NativeOptions &previous);

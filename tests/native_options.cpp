@@ -201,7 +201,18 @@ material=textures
     CHECK(vm.options().valid && !vm.options().outline && vm.options().outline_color(3)==0xabcdef &&
           vm.options().outline_width(3)==0.7f && vm.options().outline_color(2)==0xffffff && vm.options().outline_width(1)==0.06f);
     // Squad wetness: off by default, each strength on its own, apart from the rain maps.
-    CHECK(vm.options().squadWet<0 && vm.options().squadRain<0 && vm.options().squadSnow<0);
+    CHECK(vm.options().squadWet<0 && vm.options().squadRain<0 && vm.options().squadWetGlobal<0 && vm.options().squadSnow<0);
+    load("[native]\nsquad_rain=1\nsquad_wet=off\nsquad_wet_global=0\nsquad_snow=0.5\n");
+    CHECK(vm.options().valid && vm.options().squadRain==1 && vm.options().squadWet<0 &&
+          vm.options().squadWetGlobal==0 && vm.options().squadSnow==0.5f);
+    load("[native]\nsquad_wet_global=0.75\n");
+    CHECK(vm.options().valid && vm.options().squadWetGlobal==0.75f && vm.options().squadWet<0);
+    for (auto value:{"1.1","-1","nan","on","0.3\nsquad_wet_global=off"}) {
+        load(std::string("[native]\nsquad_wet_global=")+value+"\n");
+        CHECK(!vm.options().valid && vm.options().squadWetGlobal==0.75f);
+    }
+    load("[native]\nsquad_wet_global=off\n");
+    CHECK(vm.options().valid && vm.options().squadWetGlobal<0);
     load("[native]\nsquad_wet=1\nsquad_snow=0\nrain=off\n");
     CHECK(vm.options().valid && vm.options().squadWet==1 && vm.options().squadRain<0 && vm.options().squadSnow==0 &&
           !vm.options().rain);

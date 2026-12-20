@@ -91,13 +91,14 @@ NativeOptions read_options(const std::filesystem::path &base,const NativeOptions
             }
             continue;
         }
-        if (key=="squad_wet" || key=="squad_rain" || key=="squad_snow") {
+        if (key=="squad_rain" || key=="squad_wet" || key=="squad_wet_global" || key=="squad_snow") {
             float strength=-1;
             if (value!="off") {
                 const auto [end,ec]=std::from_chars(value.data(),value.data()+value.size(),strength);
                 if (ec!=std::errc{} || end!=value.data()+value.size() || !(strength>=0 && strength<=1)) return invalid();
             }
-            (key=="squad_wet"?selected.squadWet:key=="squad_rain"?selected.squadRain:selected.squadSnow)=strength;
+            (key=="squad_rain"?selected.squadRain:key=="squad_wet"?selected.squadWet:
+             key=="squad_wet_global"?selected.squadWetGlobal:selected.squadSnow)=strength;
             continue;
         }
         if (key=="texture_max_size") {

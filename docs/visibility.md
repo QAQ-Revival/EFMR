@@ -85,4 +85,4 @@ From version 1.1.0.244, `texture_max_size` accepts `off` (default), `1024`, `204
 
 From version 1.1.0.256, `outline`, `outline_key`, `outline_color` and `outline_width` outline the squad with the game's own photo-mode effect. See [Squad outline](squad-outline.md).
 
-From version 1.1.0.257, `squad_wet`, `squad_rain` and `squad_snow` set the wet, rain and snow effects of the squad members in any weather. They are unrelated to `rain`, which switches the rain maps of Mod materials. See [Squad wetness](squad-wetness.md).
+From version 1.1.0.257, `squad_rain`, `squad_wet` and `squad_snow` control material effects on the four squad members. Version 1.1.0.263 adds `squad_wet_global`, a separate wetness channel on those same materials. Each defaults to `off`. The separate `rain` switch controls Mod rain maps. See [Squad material weather](squad-wetness.md).
