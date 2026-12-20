@@ -46,7 +46,10 @@ static void present_scripts() {
     f.width=rt->windowW; f.height=rt->windowH;
     // Every chord this frame reads the same latched inputs.
     auto &shortcuts=rt->shortcuts;
-    auto &keys=sample_keys(hwnd,focused,shortcuts,rt->log);
+    auto &keys=[&]() -> KeyFrame & {
+        Timing::Measure timer{rt->metrics.inputCost};
+        return sample_keys(hwnd,focused,shortcuts,rt->log);
+    }();
     const bool menuEdge=keys.fresh[VK_OEM_2];
     f.pressed=[&keys](std::string_view chord) {return keys.chord(chord);};
     const bool reload=shortcuts.reload.down(keys);
@@ -73,7 +76,10 @@ static void present_scripts() {
     if (hidden) f.pressed=[](std::string_view) {return false;};
     f.actions=control_actions(hidden);
     const auto before=rt->scripts.stats().keyActivations;
-    rt->scripts.present(f);
+    {
+        Timing::Measure timer{rt->metrics.presentScriptCost};
+        rt->scripts.present(f);
+    }
     if (!f.actions.empty()) finish_control();
     static std::vector<menu::Rect> widgets;
     widgets.clear();

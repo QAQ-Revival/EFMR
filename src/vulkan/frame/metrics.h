@@ -52,6 +52,9 @@ struct Metrics {
     uint64_t rainSamples{},rainMaps{},unavailableRain{};
     uint64_t nativeDraws{},emissions{},unavailableGlow{};
     Timing hashCost,scriptCost,bindCost,gpuCost,uiCost,menuCost;
+    Timing inputCost,presentScriptCost;
+    uint64_t driverNs{},driverEditedNs{},driverMaxNs{};
+    u32 driverFrames{},driverSlowFrames{};
     Timing lockWait,graphicsSetup,patchCost,textureHashCost;
     Timing variantCost,variantFirstUse,variantPatch;
     struct PipelineFrame {
@@ -73,6 +76,13 @@ struct Metrics {
         }
     } currentPipelines,slowestPipelines;
     void finish_pipelines(u32 frame,uint64_t interval) {
+        if (currentPipelines.calls) {
+            ++driverFrames;
+            if (currentPipelines.longest>=16000000) ++driverSlowFrames;
+            driverNs+=currentPipelines.original;
+            driverEditedNs+=currentPipelines.editedOnly;
+            driverMaxNs=std::max(driverMaxNs,currentPipelines.longest);
+        }
         if (interval>slowestPipelines.interval) {
             slowestPipelines=currentPipelines;
             slowestPipelines.frame=frame;

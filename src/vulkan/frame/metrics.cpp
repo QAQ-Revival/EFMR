@@ -43,7 +43,9 @@ void log_frame() {
            <<" reusedBlockKB="<<std::exchange(rt->metrics.reusedBlocks,0ull)/1024/std::max(1u,frames)
            <<" mirrorKB="<<rt->mirrors.memory()/1024
            <<" menus="<<std::exchange(rt->metrics.painted,0ull)<<" menuCPU="<<rt->metrics.menuCost.per(frames)
-           <<" recorded="<<std::exchange(rt->metrics.menuRecordings,0ull)<<" replayed="<<std::exchange(rt->metrics.menuReplays,0ull)<<std::endl;
+           <<" recorded="<<std::exchange(rt->metrics.menuRecordings,0ull)<<" replayed="<<std::exchange(rt->metrics.menuReplays,0ull)
+           <<" input(included)="<<rt->metrics.inputCost.per(frames)
+           <<" presentVM(included)="<<rt->metrics.presentScriptCost.per(frames)<<std::endl;
     rt->last = now;
     rt->log << "scripts=" << rt->metrics.scripted.exchange(0) << " fallback="<<rt->metrics.fallback.exchange(0)
         <<" dispatches="<<rt->scripts.stats().dispatches<<" errors="<<rt->scripts.stats().errors<<" ";
@@ -153,6 +155,12 @@ void log_frame() {
                <<" firstDrawMs="<<m.variantFirstUse.per(1)<<" firstPatchMs="<<m.variantPatch.per(1)<<std::endl;
     // Driver calls on game threads can overlap. These are costs observed
     // during the longest game frame, not a partition of its wall time.
+    if (m.driverFrames)
+        rt->log<<"pipeline interval frames="<<std::exchange(m.driverFrames,0u)
+               <<" over16ms="<<std::exchange(m.driverSlowFrames,0u)
+               <<" driverMs="<<std::exchange(m.driverNs,0ull)/1e6
+               <<" editedOnlyMs="<<std::exchange(m.driverEditedNs,0ull)/1e6
+               <<" longestCallMs="<<std::exchange(m.driverMaxNs,0ull)/1e6<<'\n';
     const auto slow=std::exchange(m.slowestPipelines,{});
     if (slow.interval) rt->log<<"slowest frame="<<slow.frame<<" intervalMs="<<slow.interval/1e6
         <<" gamePipelineMs="<<slow.original/1e6<<" setupMs="<<slow.setup/1e6<<" firstDrawMs="<<slow.firstUse/1e6
