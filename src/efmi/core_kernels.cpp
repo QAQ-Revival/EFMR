@@ -51,24 +51,37 @@ u32 positive(float x,const char *reason=nullptr) {
 } // namespace
 
 // Draw packets can hold an older pose. Only reuse an allocation after all
-// those owners have left. Both versions keep their complete logical range.
+// those owners have left. Keep the full logical length and zero tail.
 void recycle_palette(Data &dst,PaletteSpare &spare) {
     auto &bytes=dst.bytes;
-    if (!bytes || bytes->size()>(4u<<20) || dst.zeroFrom>=bytes->size()) return;
+    constexpr size_t budget=4u<<20;
+    if (!bytes || bytes->size()>budget || dst.zeroFrom>=bytes->size()) return;
     // View::write drops this private snapshot before checking shared bytes.
     if (dst.recorded.use_count()==1) dst.recorded.reset();
     if (bytes.use_count()==1) return;
     const auto prefix=dst.zeroFrom;
-    if (spare.bytes.use_count()==1 && spare.bytes->size()==bytes->size()) {
-        std::memcpy(spare.bytes->data(),bytes->data(),prefix);
-        if (spare.prefix>prefix)
-            std::fill(spare.bytes->begin()+prefix,spare.bytes->begin()+spare.prefix,0);
-        bytes.swap(spare.bytes);
-    } else {
-        // Leave the first detachment (and any still-pinned case) to View.
-        spare.bytes=bytes;
+    auto available=[&](const auto &slot) {
+        return slot.bytes.use_count()==1 && slot.bytes->size()==bytes->size();
+    };
+    auto &slot=spare.recent;
+    if (!available(slot)) {
+        if (available(spare.older)) std::swap(slot,spare.older);
+        else {
+            // Neither pose can be written. Let View::write detach as usual
+            // and remember the last two candidates, newest first.
+            if (slot.bytes && slot.bytes->size()<=budget-bytes->size())
+                spare.older=std::move(slot);
+            else spare.older={};
+            slot={bytes,prefix};
+            return;
+        }
     }
-    spare.prefix=prefix;
+    std::memcpy(slot.bytes->data(),bytes->data(),prefix);
+    if (slot.prefix>prefix) {
+        std::fill(slot.bytes->begin()+prefix,slot.bytes->begin()+slot.prefix,0);
+    }
+    bytes.swap(slot.bytes);
+    slot.prefix=prefix;
 }
 
 namespace {

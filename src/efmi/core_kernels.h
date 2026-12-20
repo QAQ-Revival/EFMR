@@ -7,11 +7,14 @@ enum class CoreKernel : uint8_t {
     SetShape, LoadShape, DequantizeShape, CopyPosition
 };
 CoreKernel core_kernel(const std::filesystem::path &source);
-// One previous allocation per active native skeleton. Other users of the
-// importer keep the normal copy-on-write behaviour.
+// Two older poses can overlap between draws. Keep the previous 4 MiB
+// spare budget per skeleton, even for layouts with many instance slots.
 struct PaletteSpare {
-    std::shared_ptr<Bytes> bytes;
-    size_t prefix{};
+    struct Slot {
+        std::shared_ptr<Bytes> bytes;
+        size_t prefix{};
+    };
+    Slot recent,older;
 };
 void recycle_palette(Data &dst,PaletteSpare &spare);
 // Bit zero is the current pose. Bit one is its motion history.

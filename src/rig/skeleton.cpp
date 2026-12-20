@@ -99,6 +99,7 @@ void Skeleton::clear_slot(u32 slot) {
     const auto bytes=2ull*layout.bones*rowsPerBone*rowBytes;
     const auto begin=implicitRows*rowBytes+slot*bytes;
     auto prior=view.data->zeroFrom;
+    recycle_palette(*view.data,state->spare);
     auto data=view.write();
     std::fill_n(data.data()+begin,bytes,0);
     view.data->zeroFrom=prior;

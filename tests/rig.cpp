@@ -114,7 +114,7 @@ bool sparse_snapshots() {
     CHECK(rig.reset({512,32,{{0,1,{{}}}}}));
     auto in=rolling_input();
     CHECK(rig.update(in).status==Status::Imported);
-    const auto first=rig.record();
+    auto first=rig.record();
     ++in.frame;
     matrix(in.matrices,1539,20);
     CHECK(rig.update(in).status==Status::Imported);
@@ -137,8 +137,18 @@ bool sparse_snapshots() {
     CHECK(spare.lock()==fourth.data->bytes && matches(fourth,1536,40));
     CHECK(matches(first,1536,1) && matches(third,1536,30));
     CHECK(matches(fourth,3072,41) && fourth.read().back()==0 && fourth.size()==first.size());
+    // The most recent spare is still pinned by the third draw. Once the
+    // first draw retires, use its allocation without disturbing the other two.
+    const auto oldest=std::weak_ptr<Bytes>(first.data->bytes);
+    first={};
+    ++in.frame;
+    matrix(in.matrices,1539,50);
+    CHECK(rig.update(in).status==Status::Imported);
+    const auto fifth=rig.record();
+    CHECK(oldest.lock()==fifth.data->bytes && matches(fifth,1536,50));
+    CHECK(matches(third,1536,30) && matches(fourth,1536,40));
     rig.clear_slot(0);
-    CHECK(matches(fourth,1536,40) && matches(rig.record(),1536,0,0));
+    CHECK(matches(fifth,1536,50) && matches(rig.record(),1536,0,0));
     return true;
 }
 
