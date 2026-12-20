@@ -72,6 +72,8 @@ void Machine::finish_draw(bool failed) {
     palette={};
     poseConfig={};
     poseSource={};
+    poseMatrices={};
+    rollingDraws.clear();
     pose={};
     poseSlot.reset();
     poseLayout=none;
@@ -223,6 +225,7 @@ Output Machine::execute(const Input &draw) {
         for (auto hook:draw.shaderCommands) if (hook.after) run(hook.after);
         for (auto hook:overrides) if (hook.after && (scaled || !hook.scaled)) run(hook.after);
         if (!materialStack.empty()) throw Fault{"unpaired material save"};
+        if (draw.sharedPoseConfigs && !rollingDraws.bind(result,draw.sharedPoseConfigs)) throw KeepOriginal{};
         if ((aborted && redirects.pending()) || !redirects.finish(draw,result,frameNo)) throw KeepOriginal{};
     } catch (const KeepOriginal &) {
         result.poses.reset();

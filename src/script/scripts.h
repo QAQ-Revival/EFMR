@@ -54,6 +54,9 @@ struct Input {
     const ShaderHooks *overrides{};
     bool indirect{};
     bool knownTargets{},fullTargetViewport{},translucentLit{},translucentShadow{};
+    // VS constant slots that the fragment stage reads alongside the same
+    // rolling VS t0 descriptor. Zero for independent stage bindings.
+    u32 sharedPoseConfigs{};
 };
 struct Glow {
     View texture;

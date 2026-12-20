@@ -5,6 +5,28 @@
 
 namespace ef::vk {
 namespace {
+u32 shared_pose_configs(const GraphicsPipeline &pipeline) {
+    const auto &vs=pipeline.vs,&ps=pipeline.ps;
+    if (vs.t.empty() || ps.t.empty() || ps.cb.empty()) return 0;
+    auto shared=[](const Register &source,const std::vector<Register> &other) {
+        return source.descriptors==1 && source.readOnly &&
+            std::any_of(other.begin(),other.end(),[&](const Register &r) {
+                return source.set==r.set && source.binding==r.binding && source.type==r.type &&
+                    r.descriptors==1 && r.readOnly &&
+                    (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ? r.size>=InstanceWindow::size : r.stride==source.stride);
+            });
+    };
+    const auto &rows=vs.t.front();
+    if (rows.type!=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || rows.stride!=16 || !shared(rows,ps.t)) return 0;
+    u32 mask=0;
+    for (u32 i=0;i<vs.cb.size() && i<16;++i) {
+        const auto &cb=vs.cb[i];
+        if (cb.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && cb.size>=InstanceWindow::size && shared(cb,ps.cb))
+            mask|=1u<<i;
+    }
+    return mask;
+}
+
 ShaderMatches evaluate(GraphicsPipeline &pipeline,std::span<const ShaderPredicate> rules,bool material) {
     auto &ps=pipeline.ps;
     const auto &source=pipeline.pixelSource;
@@ -51,6 +73,7 @@ bool fade_default(GraphicsPipeline &pipeline) {
 // Only a matching command list can request a draw without geometry
 // selectors. A filter index alone is queried by other command lists.
 void Runtime::link_shaders(GraphicsPipeline &pipeline) {
+    pipeline.sharedPoseConfigs=shared_pose_configs(pipeline);
     pipeline.translucentLit=scripts.stats().features.translucentDraws &&
         translucent_lighting(pipeline.vs,pipeline.ps);
     pipeline.translucentShadow=scripts.stats().features.translucentDraws &&
@@ -72,6 +95,7 @@ void Runtime::link_shaders(GraphicsPipeline &pipeline) {
 }
 
 void bind_shader_commands(GraphicsPipeline &pipeline,Input &in) {
+    in.sharedPoseConfigs=pipeline.sharedPoseConfigs;
     in.translucentLit=pipeline.translucentLit;
     in.translucentShadow=pipeline.translucentShadow && in.knownTargets && !in.outputs && in.depth;
     if (rt->scripts.options().noFade && rt->scripts.stats().nativeEntries) in.fadeFamily=fade_default(pipeline);

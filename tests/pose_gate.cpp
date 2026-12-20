@@ -81,11 +81,34 @@ $id=skeleton.pass_id
     page.buffer=reinterpret_cast<VkBuffer>(12);
     page.ptr=memory.data();page.capacity=memory.size();
     auto config=buffer(16),mat=buffer(1580),inlinePose=buffer(10);
+    GraphicsPipeline shared;
+    shared.vs.cb.resize(3);
+    auto &vertex=shared.vs.cb[2];
+    vertex={2,0,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,65536};vertex.readOnly=true;
+    auto &matrix=shared.vs.t.emplace_back(Register{0,17,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,0,16});
+    matrix.readOnly=true;
+    shared.ps.cb.push_back(vertex);
+    shared.ps.cb[0].stride=256;
+    shared.ps.t.push_back(matrix);
+    auto mask=[&] {
+        rt->link_shaders(shared);
+        Input in;
+        bind_shader_commands(shared,in);
+        return in.sharedPoseConfigs;
+    };
+    CHECK(mask()==4);
+    shared.ps.cb[0].set=1;CHECK(!mask());shared.ps.cb[0].set=2;
+    shared.ps.t[0].binding=16;CHECK(!mask());shared.ps.t[0].binding=17;
+    shared.ps.t[0].readOnly=false;CHECK(!mask());shared.ps.t[0].readOnly=true;
+    shared.ps.t[0].stride=32;CHECK(!mask());shared.ps.t[0].stride=16;
+    CHECK(mask()==4);
+    bool lit=false;
     auto call=[&](u32 kind,u32 slot,u32 mask,float value) {
         write(config,80,mask&1?1536u:0u);write(config,84,mask&2?1552u:1u);
         write(mat,1539*16,value);write(mat,1544*16,value+1);
         write(mat,1555*16,value+10);write(mat,1560*16,value+11);
         Input in{0x12345670+kind,3,slot};
+        if (lit) bind_shader_commands(shared,in);
         in.resolve=[&](std::string_view s){return s=="vs-t0"?mat:s=="vs-cb2"?config:inlinePose;};
         return vm.execute(in);
     };
@@ -122,6 +145,32 @@ $id=skeleton.pass_id
     CHECK(!instances(*ga,0) && instances(*ga,1)==1 && instances(*ga,2)==1);
     CHECK(row(*va,1536)==50 && row(*va,1544)==101 && row(*va,1548)==310 && row(*va,1553)==311);
     CHECK(get<float>(target.read().data(),1539*16)==0 && !call(0,0,3,50).poses);
+
+    // The supplier writes canonical poses. The consumer has two extra
+    // headers in its private upload. Neither patch may touch a header.
+    vm.present();
+    lit=true;
+    write(config,76,16u);write(mat,1536*16,17.f);write(mat,1552*16,19.f);
+    auto face=call(0,1,3,81);
+    CHECK(face.poses && face.draws.size()==1);
+    const auto &packet=face.draws.front();
+    const auto cfg=packet.slots.get(DrawSlots::VertexConstants,2).read();
+    auto now=get<u32>(cfg.data(),80),past=get<u32>(cfg.data(),84);
+    PoseUploads sharedUpload(face.poses->waits);
+    auto visible=sharedUpload.bind(cmd,packet.slots.get(DrawSlots::VertexViews,0),0,true);
+    CHECK(visible && visible->buffer);
+    auto armed=sharedUpload.arm(cmd,pass,{3,1,0,2},batch);
+    CHECK(armed && instances(*armed,0)==2);
+    auto last=call(1,1,2,500),current=call(1,1,1,400);
+    CHECK(last.poses && current.poses);
+    pass.publish(*last.poses);
+    CHECK(instances(*armed,0)==2 && row(*visible,past+6)==510);
+    pass.publish(*current.poses);
+    CHECK(!instances(*armed,0) && instances(*armed,1)==1);
+    CHECK(row(*visible,now)==17 && row(*visible,past)==19);
+    CHECK(row(*visible,now+3)==81 && row(*visible,past+3)==91);
+    CHECK(row(*visible,now+6)==400 && row(*visible,now+11)==401 && row(*visible,past+11)==511);
+    lit=false;write(config,76,0u);
 
     vm.present();
     CHECK(call(3,0,1,40).skip && call(1,0,3,35).skip);

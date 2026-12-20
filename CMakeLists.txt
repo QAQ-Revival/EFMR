@@ -138,6 +138,7 @@ add_library(efrules STATIC
   src/script/vm/legacy_material.cpp
   src/script/vm/overlay.cpp
   src/script/vm/skeleton.cpp
+  src/script/vm/rolling_draw.cpp src/script/vm/rolling_draw.h
   src/script/vm/pose_links.cpp
   src/script/vm/identity.cpp
   src/script/vm/instance_routes.cpp
@@ -357,6 +358,9 @@ add_test(NAME uid_unity COMMAND uid_unity_tests)
 add_executable(hook_probe_tests tests/hook_probe.cpp)
 target_link_libraries(hook_probe_tests PRIVATE efruntime user32)
 add_test(NAME hook_probe COMMAND hook_probe_tests)
+add_executable(rolling_draw_tests tests/rolling_draw.cpp)
+target_link_libraries(rolling_draw_tests PRIVATE efrules)
+add_test(NAME rolling_draw COMMAND rolling_draw_tests)
 add_executable(pose_gate_tests tests/pose_gate.cpp)
 target_compile_definitions(pose_gate_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(pose_gate_tests PRIVATE efruntime user32)

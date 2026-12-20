@@ -5,6 +5,7 @@
 #include "script/material_fields.h"
 #include "rig/skeleton.h"
 #include "rig/pose_links.h"
+#include "rolling_draw.h"
 
 namespace ef::script {
 struct Machine {
@@ -64,6 +65,8 @@ struct Machine {
     Id poseLayout{};
     rig::Selection pose;
     View palette,poseConfig,poseSource;
+    View poseMatrices;
+    RollingDraws rollingDraws;
     bool rollingPose{};
     float poseScale{};
     using PoseKey=std::tuple<Id,u32,uint64_t,u32,float>;

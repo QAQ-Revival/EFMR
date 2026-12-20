@@ -120,6 +120,7 @@ struct GraphicsPipeline {
     std::optional<ShaderMatches> shaderMatches;
     std::shared_ptr<const ShaderHooks> overrides;
     bool regexCommands{},translucentLit{},translucentShadow{};
+    u32 sharedPoseConfigs{};
     // Without a scaled follow anchor, follow-only overrides need no draw input.
     bool shader_commands(bool scaled=true) const {
         return regexCommands || (overrides && !overrides->commands.empty() && (scaled || !overrides->scaledOnly));

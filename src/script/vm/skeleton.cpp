@@ -146,6 +146,7 @@ void Machine::import_skeleton(Id command) {
     poseConfig={};
     poseSource=event.config.record();
     rollingPose=event.source==rig::Source::Rolling;
+    if (input->sharedPoseConfigs) poseMatrices=event.matrices;
     if (rollingPose) {
         const auto offset=size_t(event.drawIndex)*InstanceWindow::size;
         const auto size=poseSource.size();
@@ -180,6 +181,8 @@ View &Machine::skeleton_config() {
     if (!core_dispatch(rollingPose?CoreKernel::ConfigRolling:CoreKernel::ConfigConstant,compute))
         throw Fault{"invalid native instance config"};
     poseConfig=std::move(compute.uav[0]);
+    if (rollingPose && input->sharedPoseConfigs)
+        rollingDraws.remember(poseSource,poseMatrices,poseConfig,palette,pose);
     return poseConfig;
 }
 } // namespace ef::script

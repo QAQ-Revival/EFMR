@@ -86,7 +86,7 @@ drawindexed=6,0,0
     Input in{0xaa000001,6,0,2};
     in.resolve=[&](std::string_view name)->View {
         if (name=="vs-cb2") return cfg;
-        if (name=="vs-t0" && in.first!=2) return bones;
+        if (name=="vs-t0" && (in.first!=2 || in.sharedPoseConfigs)) return bones;
         return {};
     };
     auto draw=[&](u32 part,u32 slot,u32 current,u32 history) {
@@ -111,6 +111,21 @@ drawindexed=6,0,0
     const auto bound=draw(2,1,1536,1545);
     CHECK(!bound.failed && palette(bound).data==palette(history).data && get<u32>(config(bound),80)==1551);
     CHECK(get<float>(palette(bound),1536*16)==0);
+    // A bind-only component supplies its own unscaled direction rows,
+    // even though all skinning data comes from previous suppliers.
+    in.sharedPoseConfigs=1u<<2;
+    put(cfg,256+76,16u);
+    put(bones,1536*16,17.f);put(bones,1545*16,27.f);
+    const auto face=draw(2,1,1536,1545);
+    CHECK(face.skip && face.draws.size()==1);
+    for (u32 side=0;side<2;++side) {
+        const auto at=size_t(get<u32>(config(face),80+side*4))*16;
+        CHECK(at+48+144<=palette(face).size());
+        CHECK(get<float>(palette(face),at)==(side?27.f:17.f));
+        CHECK(!memcmp(palette(face).read().data()+at+48,palette(bound).read().data()+base+144*side,144));
+    }
+    in.sharedPoseConfigs=0;
+    put(cfg,256+76,0u);
     const auto other=draw(1,0,1536,1545);
     CHECK(get<float>(palette(other),1536*16+96)==10 && get<float>(palette(other),base+96)==85);
     CHECK(get<float>(palette(bound),1536*16+96)==0);
