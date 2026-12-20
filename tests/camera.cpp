@@ -1,4 +1,5 @@
 #include "game/camera_settings.h"
+#include "game/close_view.h"
 #include "script/virtual_key.h"
 #include <cmath>
 #include <string>
@@ -153,7 +154,7 @@ int overlay() {
 int lens() {
     // The near plane: the game's 0.3 is lowered, written once, handed back once.
     Override<float> clip;
-    if (close_plane(0.1f)!=0.01f || close_plane(0.005f)!=0.005f) return 76;
+    if (close_plane(0.1f)!=0.001f || close_plane(0.0005f)!=0.0005f) return 76;
     float value=close_plane(clip.game(0.3f));
     if (value!=freeNear || !clip.want(0.3f,value)) return 70;
     for (int i=0;i<2;++i)
@@ -167,8 +168,28 @@ int lens() {
     clip.want(0.3f,freeNear);
     if (clip.restore(0.2f,target)) return 74;
     // A game value already below the free one stays and is never written.
-    clip.game(0.01f);
-    if (clip.want(0.01f,std::min(0.01f,freeNear)) || clip.restore(0.01f,target)) return 75;
+    clip.game(0.0005f);
+    if (clip.want(0.0005f,close_plane(0.0005f)) || clip.restore(0.0005f,target)) return 75;
+    {
+        using namespace close_view;
+        if (!nearby({0,1.8f,0.3f},{},false) || nearby({2.1f,1.8f,0},{},true) ||
+            nearby({1.7f,1.8f,0},{},false) || !nearby({1.7f,1.8f,0},{},true) ||
+            nearby({0,7,0},{},false)) return 77;
+        const Bounds face{{0,1.65f,0},{0.08f,0.1f,0.09f}};
+        float inverse[16]={0,2,0,0, -1,0,0,0, 0,0,0.5f,0, 4,5,6,1};
+        Lease lease;
+        Bounds next{},saved{};
+        if (!lease.update(face,inverse,next) || !approx(next.center,face.center) ||
+            !approx(next.extents,face.extents+Vec3{1.25f,2.5f,0.625f})) return 78;
+        if (lease.update(next,inverse,saved) || !lease.restore(next,saved) || !(saved==face)) return 79;
+        if (!lease.update(face,inverse,next) || lease.restore(face,saved)) return 80;
+        if (!lease.update(face,inverse,next)) return 82;
+        next.center.x+=0.25f;
+        if (lease.update(next,inverse,saved) || !lease.restore(next,saved) ||
+            !approx(saved.center,next.center) || !approx(saved.extents,face.extents)) return 83;
+        inverse[10]=0;
+        if (lease.update(face,inverse,next)) return 81;
+    }
     // The physical lens goes off and back on.
     Override<bool> physical;
     physical.game(true);

@@ -1,5 +1,6 @@
 #include "camera.h"
 #include "camera_settings.h"
+#include "close_view_runtime.h"
 #include "il2cpp.h"
 #include "world_tick.h"
 #include "script/scripts.h"
@@ -560,6 +561,7 @@ void frame(Cam &s,Object manager) {
     const bool fov=s.active.global_fov()>0;
     const bool close=s.active.closeUp;
     if (!wanted && !s.mode.on && !fov && !close) {
+        close_view::update(nullptr,{});
         if (s.closeLive) near_plane(s,last_camera(s),false);
         s.closeLive=false;
         s.swallow=false;
@@ -703,6 +705,20 @@ void frame(Cam &s,Object manager) {
     } else dof_release(s);
     if (s.mode.on && camera) overlay(s,camera);
     else near_plane(s,camera,s.closeLive);
+    // Match visibility to the lens the player sees, including when the
+    // world is paused and the render callback is driving the free camera.
+    Object player=s.closeLive && s.player?s.player(s.m.player):nullptr;
+    Vec3 eye{};
+    if (player && s.mode.on) eye=s.free.position;
+    else if (player) {
+        const auto transform=s.transform(camera,s.m.transform);
+        if (transform) {
+            Pose current;
+            read(s,camera,transform,current);
+            eye=current.position;
+        } else player=nullptr;
+    }
+    close_view::update(player,eye);
     s.on.store(s.mode.on,std::memory_order_relaxed);
     s.held.store(s.mode.held,std::memory_order_relaxed);
 }
@@ -1137,6 +1153,10 @@ State connect(Cam &s) {
     const auto thread=s.api.thread_attach(domain);
     if (!thread) return State::Unavailable;
     const bool found=discover(s,domain);
+    if (found && !close_view::connect(s.api,s.fields,game,domain)) {
+        if (!s.note.empty()) s.note+=",";
+        s.note+="no close view bounds";
+    }
     s.api.thread_detach(thread);
     if (!found || !link(s,game)) return State::Unavailable;
     const auto main=il2cpp::game_thread();
@@ -1240,6 +1260,7 @@ void on_frame() {
 
 void report(std::ostream &log) {
     auto &s=cam();
+    close_view::report(log);
     // The render pipeline runs on every frame, title and loading screens
     // included. The other per-frame entries run only in the world, which
     // calls to the camera manager and the dither evaluation attest.

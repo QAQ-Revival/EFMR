@@ -33,7 +33,7 @@ follow=off
 fov=off
 ```
 
-The free camera stays off unless the file names a `toggle` key or leaves `pad_toggle=on`. With neither, and with `fov=off`, the runtime does not connect. `enabled=off` turns off both the free camera and `fov`.
+The free camera stays off unless the file names a `toggle` key or leaves `pad_toggle=on`. The camera module can also connect for a global field of view or close-up protection. `enabled=off` disables all three.
 
 Key names are the same as in script key bindings: `a` to `z`, `0` to `9`, other single characters on the current keyboard layout, `f1` to `f24` except `f10`, `numpad0` to `numpad9`, `add`, `subtract`, `multiply`, `divide`, `decimal`, `up`, `down`, `left`, `right`, `prior` (Page Up), `next` (Page Down), `home`, `end`, `insert`, `delete`, `space`, `return`, `back`, `tab`, `escape`, `shift`, `control`, `alt`, `oem_2`, `oem_5` and the mouse buttons `lbutton`, `rbutton`, `mbutton`, `xbutton1` and `xbutton2`. A `vk_` prefix is accepted. Each action takes one key, not a combination. A character that has no key on the current layout is rejected. `off` unbinds an action. Two actions cannot share a key. If a script or the enabled menu uses the `toggle` or `hold` key alone, the script takes precedence. From version 1.1.0.256 the same holds for `outline_key` in `efmr-options.ini` while `outline=on`; see [Squad outline](squad-outline.md). The runtime then disables that key and writes, for example, `Free camera hold conflict key=f6` to the log. The hold function, or the keyboard switch, is then unavailable. To get it back, set the key to one that no script uses alone, for example `hold=f8` or `hold=end`, and press F10. The key names of version 0.1.0.225 (`yaw_left`, `lock`, `zoom_in`, `faster`, `zoom_speed` and the others) are no longer accepted. A file that still contains them is invalid.
 
@@ -70,7 +70,9 @@ The mouse turns the camera while the game hides the cursor. Each frame the runti
 
 The game fades characters, weapons and NPCs that come close to the camera or stand between the camera and its target, and fades the main character when the camera looks steeply up or down. While the free camera is on, including while it is held, the runtime pauses these fades and restores anything already faded. Switching off resumes the game's behaviour.
 
-While the free camera is on, the near plane is at most 0.04 metres, so a close view does not cut into faces, and the camera's physical lens mode is off, so the field of view is the one the free camera sets. Switching off returns both.
+The free camera lowers the near plane to at most 0.001 metres and disables physical lens mode while it controls the view. The projection still needs a positive near plane.
+
+With the camera module enabled and the native `no_fade` option on, the regular world camera also gets the close near plane. Both camera modes protect nearby squad members from having individual meshes dropped before the main colour passes. Within 1.5 metres horizontally of a member, the runtime expands the local visibility bounds of active mesh renderers and opts those meshes out of dynamic occlusion culling. Depth testing and actual mesh positions stay unchanged. Hidden meshes and shadow-only proxies stay under game control. The runtime releases the overrides beyond 1.9 metres, when the member leaves the squad, on a scene handoff or when disabled. The log reports affected renderers under `Close view`.
 
 ## Gamepad bindings
 

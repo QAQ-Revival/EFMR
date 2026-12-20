@@ -165,6 +165,7 @@ add_library(efruntime STATIC
   src/game/il2cpp.cpp src/game/il2cpp.h
   src/game/lod_lock.cpp src/game/lod_lock.h
   src/game/camera.cpp src/game/camera.h
+  src/game/close_view.h src/game/close_view_runtime.cpp src/game/close_view_runtime.h
   src/game/squad_fx.cpp src/game/squad_fx.h
   src/game/world_tick.cpp
   src/game/crash_upload.cpp src/game/crash_upload.h

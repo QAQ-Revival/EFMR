@@ -204,9 +204,9 @@ struct Overlay {
     }
 };
 
-// A centimetre leaves room for eyelashes in front of the eyes. Never move
-// a nearer game plane away from the lens.
-inline constexpr float freeNear=0.01f;
+// Keep a positive plane for the perspective projection. Per-mesh
+// visibility is handled separately before the renderer culls the scene.
+inline constexpr float freeNear=0.001f;
 inline float close_plane(float game) {return std::min(game,freeNear);}
 
 // One camera property the free camera overrides, such as the near plane.
