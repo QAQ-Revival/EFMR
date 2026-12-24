@@ -250,6 +250,29 @@ void opened(const fs::path &root) {
     stop_all(client);
 }
 
+// Nothing is started: the loader says it waits, and the DLL goes into the game
+// someone else starts.
+void manual(const fs::path &root) {
+    const auto dir = workspace(root, "manual");
+    const auto client = dir / "loader_manual.exe", report = dir / "game.txt";
+    fs::copy_file(game, client, fs::copy_options::overwrite_existing);
+    const auto waiting = start({L"--game", client.wstring(), L"--dll", (dir / probe.filename()).wstring(), L"--request", L"ef",
+                                L"--start", L"manual"});
+    Status state;
+    CHECK(wait_for([&] { return status(dir, state) && state.state == "waiting"; }, 15000));
+    std::wstring line = quote(client.wstring()) + L" " + quote(report.wstring());
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION started{};
+    CHECK(CreateProcessW(client.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &started));
+    CHECK(finish(waiting) == 0);
+    CHECK(status(dir, state) && state.state == "loaded" && state.error == 0 && state.pid == started.dwProcessId);
+    CHECK(loaded(state.pid, probe.filename().c_str()));
+    CloseHandle(started.hThread);
+    CloseHandle(started.hProcess);
+    stop_all(client);
+}
+
 void launched(const fs::path &root) {
     const auto dir = workspace(root, "launch");
     const auto report = dir / "game.txt";
@@ -303,6 +326,7 @@ void rejected(const fs::path &root) {
         {L"--game", game.wstring(), L"--dll", dll, L"--request", L"1", L"--arg"},
         {L"--game", game.wstring(), L"--dll", dll, L"--request", L"1", L"--method", L"other"},
         {L"--game", game.wstring(), L"--dll", dll, L"--request", L"1", L"--process", L"C:\\game.exe"},
+        {L"--game", game.wstring(), L"--dll", dll, L"--request", L"1", L"--before", L"first.dll"},
         {L"--game", game.wstring(), L"--dll", dll, L"--request", L"1", L"--folder", L"here"},
     };
     for (const auto &arguments : cases) CHECK(finish(start(arguments)) == ERROR_INVALID_PARAMETER);
@@ -331,6 +355,7 @@ int wmain(int argc, wchar_t **argv) {
         companions(root);
         hooked(root);
         opened(root);
+        manual(root);
         launched(root);
         released(root);
         rejected(root);

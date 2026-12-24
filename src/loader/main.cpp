@@ -136,8 +136,8 @@ std::vector<DWORD> processes(const std::wstring &name) {
 
 // The first process of that name that was not there before. The runtime has to
 // arrive before the game creates its device, so this looks often.
-DWORD wait_for_process(const std::wstring &name, const std::vector<DWORD> &before, DWORD timeout) {
-    for (const auto start = GetTickCount64(); GetTickCount64() - start < timeout; Sleep(2))
+DWORD wait_for_process(const std::wstring &name, const std::vector<DWORD> &before, DWORD timeout, DWORD interval) {
+    for (const auto start = GetTickCount64(); GetTickCount64() - start < timeout; Sleep(interval))
         for (const auto pid : processes(name))
             if (std::ranges::find(before, pid) == before.end()) return pid;
     return 0;
@@ -300,10 +300,10 @@ struct Options {
     std::string request;
     // The program that gets the DLLs, when the one started only opens it.
     std::wstring process;
-    bool hook = false, shell = false;
+    bool hook = false, shell = false, manual = false;
     std::vector<std::wstring> arguments;
-    // Loaded after the runtime, in order. The game runs without one that fails.
-    std::vector<fs::path> companions;
+    // Loaded before and after the runtime, in order. The game runs without one that fails.
+    std::vector<fs::path> earlier, companions;
 };
 
 bool parse(int argc, wchar_t **argv, Options &options) {
@@ -315,10 +315,12 @@ bool parse(int argc, wchar_t **argv, Options &options) {
         else if (key == L"--launch") options.launcher = value;
         else if (key == L"--arg") options.arguments.push_back(value);
         else if (key == L"--with") options.companions.emplace_back(value);
+        else if (key == L"--before") options.earlier.emplace_back(value);
         else if (key == L"--folder") options.folder = value;
         else if (key == L"--process") options.process = value;
         else if (key == L"--method" && value == L"hook") options.hook = true;
         else if (key == L"--start" && value == L"shell") options.shell = true;
+        else if (key == L"--start" && value == L"manual") options.manual = true;
         else if (key == L"--request") {
             if (value.empty() || value.size() > 64 || value.find_first_not_of(L"0123456789abcdef-") != std::wstring::npos)
                 return false;
@@ -327,9 +329,11 @@ bool parse(int argc, wchar_t **argv, Options &options) {
         } else return false;
     }
     return !options.request.empty() && options.game.is_absolute() && options.dll.is_absolute() &&
-           (options.launcher.empty() || options.launcher.is_absolute() && !options.shell) &&
+           (options.launcher.empty() || options.launcher.is_absolute() && !options.shell && !options.manual) &&
+           !(options.shell && options.manual) &&
            (options.folder.empty() || options.folder.is_absolute()) &&
            options.process.find_first_of(L"\\/:") == std::wstring::npos &&
+           std::ranges::all_of(options.earlier, [](const auto &dll) { return dll.is_absolute(); }) &&
            std::ranges::all_of(options.companions, [](const auto &dll) { return dll.is_absolute(); });
 }
 
@@ -352,37 +356,48 @@ int run(const Options &options) {
     Hook hook;
     if (options.hook)
         if (const auto error = hook.install(options.dll)) return fail(0, error);
-    const auto before = options.process.empty() ? std::vector<DWORD>() : processes(options.process);
+    // Who gets the DLLs, when it is not the program started here.
+    const auto target = options.manual && options.process.empty() ? options.game.filename().wstring() : options.process;
+    const auto before = target.empty() ? std::vector<DWORD>() : processes(target);
     Parent parent;
     if (!options.launcher.empty())
         if (const auto error = start_parent(options.launcher, parent)) return fail(0, error);
     PROCESS_INFORMATION game{};
-    if (const auto error = options.shell ? open_game(options.game, folder, parameters, game)
-                                         : start_game(options.game, folder, line, options.launcher.empty() ? nullptr : &parent, game))
+    if (options.manual) write_status(root, options.request, "waiting", 0, 0);
+    else if (const auto error = options.shell ? open_game(options.game, folder, parameters, game)
+                                              : start_game(options.game, folder, line, options.launcher.empty() ? nullptr : &parent, game))
         return fail(0, error);
     Handle started(game.hProcess), thread(game.hThread);
     DWORD pid = game.dwProcessId;
-    Handle other(options.process.empty() || !(pid = wait_for_process(options.process, before, 60000)) ? nullptr
+    // Someone who starts the game by hand gets ten minutes for it.
+    Handle other(target.empty() || !(pid = wait_for_process(target, before, options.manual ? 600000 : 60000, options.manual ? 15 : 2)) ? nullptr
         : OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
                       PROCESS_VM_READ | SYNCHRONIZE, FALSE, pid));
     if (!pid) return fail(0, ERROR_TIMEOUT);
-    if (!options.process.empty() && !other.valid()) return fail(pid, GetLastError());
+    if (!target.empty() && !other.valid()) return fail(pid, GetLastError());
     const auto process = other.valid() ? other.value : started.value;
+    DWORD companion = ERROR_SUCCESS;
+    const auto load = [&](const std::vector<fs::path> &libraries) {
+        for (const auto &dll : libraries) {
+            const auto error = fs::is_regular_file(dll, failed) ? inject(process, pid, dll)
+                                                                : static_cast<DWORD>(ERROR_FILE_NOT_FOUND);
+            if (!companion) companion = error;
+        }
+    };
+    load(options.earlier);
     if (const auto error = options.hook ? wait_for_module(process, pid, options.dll, 90000) : inject(process, pid, options.dll))
         return fail(pid, error);
-    DWORD companion = ERROR_SUCCESS;
-    for (const auto &dll : options.companions) {
-        const auto error = fs::is_regular_file(dll, failed) ? inject(process, pid, dll)
-                                                            : static_cast<DWORD>(ERROR_FILE_NOT_FOUND);
-        if (!companion) companion = error;
-    }
+    load(options.companions);
     write_status(root, options.request, "loaded", pid, companion);
     // The game looks up its parent about a second after its window appears,
-    // some 20 seconds into the start. The stand-in stays well past that.
-    if (parent.info.hProcess) {
-        while (!has_window(pid))
+    // some 20 seconds into the start. The stand-in stays well past that. The
+    // hook stays until the window as well: only then has the runtime been
+    // called through it, which is when it settles in the game for good.
+    if (parent.info.hProcess || options.hook) {
+        const auto start = GetTickCount64();
+        while (!has_window(pid) && (parent.info.hProcess || GetTickCount64() - start < 60000))
             if (WaitForSingleObject(process, 100) == WAIT_OBJECT_0) return 0;
-        WaitForSingleObject(process, 30000);
+        if (parent.info.hProcess) WaitForSingleObject(process, 30000);
     }
     return 0;
 }
