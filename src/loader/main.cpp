@@ -1,5 +1,6 @@
-// Starts Endfield and loads efmr.dll into it with a remote LoadLibraryW.
-// The manager reads loader-status.json beside the DLL to follow the launch.
+// Starts a game and loads a runtime into it: efmr.dll into Endfield, or the
+// d3d11.dll of a 3DMigoto importer into the game it is for. The manager reads
+// loader-status.json beside the DLL to follow the launch.
 #include <windows.h>
 #include <shellapi.h>
 #include <tlhelp32.h>
@@ -122,6 +123,67 @@ DWORD inject(HANDLE process, DWORD pid, const fs::path &dll) {
     return module_base(pid, dll, false) ? ERROR_SUCCESS : ERROR_DLL_INIT_FAILED;
 }
 
+std::vector<DWORD> processes(const std::wstring &name) {
+    std::vector<DWORD> found;
+    Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    if (!snapshot.valid() || !Process32FirstW(snapshot.value, &entry)) return found;
+    do if (!_wcsicmp(entry.szExeFile, name.c_str())) found.push_back(entry.th32ProcessID);
+    while (Process32NextW(snapshot.value, &entry));
+    return found;
+}
+
+// The first process of that name that was not there before. The runtime has to
+// arrive before the game creates its device, so this looks often.
+DWORD wait_for_process(const std::wstring &name, const std::vector<DWORD> &before, DWORD timeout) {
+    for (const auto start = GetTickCount64(); GetTickCount64() - start < timeout; Sleep(2))
+        for (const auto pid : processes(name))
+            if (std::ranges::find(before, pid) == before.end()) return pid;
+    return 0;
+}
+
+// 3DMigoto's own way in: a CBT hook on every thread of the desktop makes
+// Windows map the DLL into each program that opens a window. It unloads itself
+// everywhere but in the target d3dx.ini names, and stays there after the hook
+// is gone. Games whose protection refuses a remote thread are loaded like this.
+// d3dx.ini has to name this program under [Loader] loader.
+class Hook {
+    HMODULE module = nullptr;
+    HHOOK hook = nullptr;
+    HANDLE mutex = nullptr;
+
+public:
+    Hook() = default;
+    Hook(const Hook &) = delete;
+    Hook &operator=(const Hook &) = delete;
+    ~Hook() {
+        if (hook) UnhookWindowsHookEx(hook);
+        if (module) FreeLibrary(module);
+        if (mutex) CloseHandle(mutex);
+    }
+    DWORD install(const fs::path &dll) {
+        // The name other 3DMigoto loaders take. Two at a time would load two runtimes.
+        mutex = CreateMutexW(nullptr, FALSE, L"Local\\3DMigotoLoader");
+        if (GetLastError() == ERROR_ALREADY_EXISTS) return ERROR_ALREADY_EXISTS;
+        module = LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!module) return GetLastError();
+        const auto entry = reinterpret_cast<HOOKPROC>(GetProcAddress(module, "CBTProc"));
+        if (!entry) return ERROR_PROC_NOT_FOUND;
+        hook = SetWindowsHookExW(WH_CBT, entry, module, 0);
+        return hook ? ERROR_SUCCESS : GetLastError();
+    }
+};
+
+// Until the hook has brought the DLL into the process.
+DWORD wait_for_module(HANDLE process, DWORD pid, const fs::path &dll, DWORD timeout) {
+    for (const auto start = GetTickCount64(); !module_base(pid, dll, false); Sleep(50)) {
+        if (WaitForSingleObject(process, 0) == WAIT_OBJECT_0) return ERROR_PROCESS_ABORTED;
+        if (GetTickCount64() - start > timeout) return ERROR_TIMEOUT;
+    }
+    return ERROR_SUCCESS;
+}
+
 // A top-level window of the process that is shown and not minimised.
 bool has_window(DWORD pid) {
     struct Search {
@@ -170,9 +232,9 @@ struct Parent {
     }
 };
 
-DWORD start_game(const fs::path &game, const std::wstring &line, Parent *parent, PROCESS_INFORMATION &started) {
+DWORD start_game(const fs::path &game, const fs::path &folder, const std::wstring &line, Parent *parent,
+                 PROCESS_INFORMATION &started) {
     auto command = line;
-    const auto folder = game.parent_path();
     if (!parent) {
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
@@ -216,9 +278,29 @@ DWORD start_parent(const fs::path &launcher, Parent &parent) {
                   nullptr, launcher.parent_path().c_str(), &startup, &parent.info) ? ERROR_SUCCESS : GetLastError();
 }
 
+// Through the shell, as a double-click does it and as the XXMI Launcher starts
+// Genshin Impact.
+DWORD open_game(const fs::path &game, const fs::path &folder, const std::wstring &parameters, PROCESS_INFORMATION &started) {
+    SHELLEXECUTEINFOW request{};
+    request.cbSize = sizeof(request);
+    request.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    request.lpFile = game.c_str();
+    request.lpParameters = parameters.c_str();
+    request.lpDirectory = folder.c_str();
+    request.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&request)) return GetLastError();
+    if (!request.hProcess) return ERROR_FILE_NOT_FOUND;
+    started.hProcess = request.hProcess;
+    started.dwProcessId = GetProcessId(request.hProcess);
+    return ERROR_SUCCESS;
+}
+
 struct Options {
-    fs::path game, dll, launcher;
+    fs::path game, dll, launcher, folder;
     std::string request;
+    // The program that gets the DLLs, when the one started only opens it.
+    std::wstring process;
+    bool hook = false, shell = false;
     std::vector<std::wstring> arguments;
     // Loaded after the runtime, in order. The game runs without one that fails.
     std::vector<fs::path> companions;
@@ -233,6 +315,10 @@ bool parse(int argc, wchar_t **argv, Options &options) {
         else if (key == L"--launch") options.launcher = value;
         else if (key == L"--arg") options.arguments.push_back(value);
         else if (key == L"--with") options.companions.emplace_back(value);
+        else if (key == L"--folder") options.folder = value;
+        else if (key == L"--process") options.process = value;
+        else if (key == L"--method" && value == L"hook") options.hook = true;
+        else if (key == L"--start" && value == L"shell") options.shell = true;
         else if (key == L"--request") {
             if (value.empty() || value.size() > 64 || value.find_first_not_of(L"0123456789abcdef-") != std::wstring::npos)
                 return false;
@@ -241,7 +327,9 @@ bool parse(int argc, wchar_t **argv, Options &options) {
         } else return false;
     }
     return !options.request.empty() && options.game.is_absolute() && options.dll.is_absolute() &&
-           (options.launcher.empty() || options.launcher.is_absolute()) &&
+           (options.launcher.empty() || options.launcher.is_absolute() && !options.shell) &&
+           (options.folder.empty() || options.folder.is_absolute()) &&
+           options.process.find_first_of(L"\\/:") == std::wstring::npos &&
            std::ranges::all_of(options.companions, [](const auto &dll) { return dll.is_absolute(); });
 }
 
@@ -254,30 +342,47 @@ int run(const Options &options) {
     };
     std::error_code failed;
     if (!fs::is_regular_file(options.dll, failed)) return fail(0, ERROR_FILE_NOT_FOUND);
-    std::wstring line;
+    std::wstring line, parameters;
     append_argument(line, options.game.wstring());
-    for (const auto &argument : options.arguments) append_argument(line, argument);
+    for (const auto &argument : options.arguments) {
+        append_argument(line, argument);
+        append_argument(parameters, argument);
+    }
+    const auto folder = options.folder.empty() ? options.game.parent_path() : options.folder;
+    Hook hook;
+    if (options.hook)
+        if (const auto error = hook.install(options.dll)) return fail(0, error);
+    const auto before = options.process.empty() ? std::vector<DWORD>() : processes(options.process);
     Parent parent;
     if (!options.launcher.empty())
         if (const auto error = start_parent(options.launcher, parent)) return fail(0, error);
     PROCESS_INFORMATION game{};
-    if (const auto error = start_game(options.game, line, options.launcher.empty() ? nullptr : &parent, game))
+    if (const auto error = options.shell ? open_game(options.game, folder, parameters, game)
+                                         : start_game(options.game, folder, line, options.launcher.empty() ? nullptr : &parent, game))
         return fail(0, error);
-    Handle process(game.hProcess), thread(game.hThread);
-    if (const auto error = inject(process.value, game.dwProcessId, options.dll)) return fail(game.dwProcessId, error);
+    Handle started(game.hProcess), thread(game.hThread);
+    DWORD pid = game.dwProcessId;
+    Handle other(options.process.empty() || !(pid = wait_for_process(options.process, before, 60000)) ? nullptr
+        : OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
+                      PROCESS_VM_READ | SYNCHRONIZE, FALSE, pid));
+    if (!pid) return fail(0, ERROR_TIMEOUT);
+    if (!options.process.empty() && !other.valid()) return fail(pid, GetLastError());
+    const auto process = other.valid() ? other.value : started.value;
+    if (const auto error = options.hook ? wait_for_module(process, pid, options.dll, 90000) : inject(process, pid, options.dll))
+        return fail(pid, error);
     DWORD companion = ERROR_SUCCESS;
     for (const auto &dll : options.companions) {
-        const auto error = fs::is_regular_file(dll, failed) ? inject(process.value, game.dwProcessId, dll)
+        const auto error = fs::is_regular_file(dll, failed) ? inject(process, pid, dll)
                                                             : static_cast<DWORD>(ERROR_FILE_NOT_FOUND);
         if (!companion) companion = error;
     }
-    write_status(root, options.request, "loaded", game.dwProcessId, companion);
+    write_status(root, options.request, "loaded", pid, companion);
     // The game looks up its parent about a second after its window appears,
     // some 20 seconds into the start. The stand-in stays well past that.
     if (parent.info.hProcess) {
-        while (!has_window(game.dwProcessId))
-            if (WaitForSingleObject(process.value, 100) == WAIT_OBJECT_0) return 0;
-        WaitForSingleObject(process.value, 30000);
+        while (!has_window(pid))
+            if (WaitForSingleObject(process, 100) == WAIT_OBJECT_0) return 0;
+        WaitForSingleObject(process, 30000);
     }
     return 0;
 }

@@ -207,6 +207,49 @@ void companions(const fs::path &root) {
     stop_all(game);
 }
 
+// The hook brings the DLL in with the game's first window, and it stays after
+// the loader has gone. Started through the shell and in another folder.
+void hooked(const fs::path &root) {
+    const auto dir = workspace(root, "hooked");
+    const auto report = dir / "game.txt";
+    CHECK(finish(start({L"--game", game.wstring(), L"--dll", (dir / probe.filename()).wstring(), L"--request", L"ab",
+                        L"--method", L"hook", L"--start", L"shell", L"--folder", dir.wstring(),
+                        L"--arg", report.wstring(), L"--arg", L"--hooked"})) == 0);
+    Status state;
+    CHECK(status(dir, state) && state.state == "loaded" && state.error == 0);
+    CHECK(wait_for([&] { return fs::exists(report); }, 15000));
+    const auto text = read(report);
+    CHECK(field(text, "pid") == std::to_string(state.pid));
+    CHECK(field(text, "probe") == "1");
+    CHECK(identity(wide(field(text, "folder"))) == identity(dir));
+    CHECK(loaded(state.pid, probe.filename().c_str()));
+    stop_all(game);
+}
+
+// The DLL goes into the program the started one opens, by its name. A copy that
+// was running before is left alone.
+void opened(const fs::path &root) {
+    const auto dir = workspace(root, "opened");
+    const auto client = dir / "loader_client.exe", report = dir / "game.txt", earlier = dir / "earlier.txt";
+    fs::copy_file(game, client, fs::copy_options::overwrite_existing);
+    std::wstring line = quote(client.wstring()) + L" " + quote(earlier.wstring());
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION before{};
+    CHECK(CreateProcessW(client.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &before));
+    CHECK(finish(start({L"--game", game.wstring(), L"--dll", (dir / probe.filename()).wstring(), L"--request", L"cd",
+                        L"--process", L"loader_client.exe", L"--arg", L"--open", L"--arg", client.wstring(),
+                        L"--arg", report.wstring()})) == 0);
+    Status state;
+    CHECK(status(dir, state) && state.state == "loaded" && state.error == 0 && state.pid != before.dwProcessId);
+    CHECK(wait_for([&] { return fs::exists(report); }, 15000));
+    CHECK(field(read(report), "pid") == std::to_string(state.pid) && field(read(report), "probe") == "1");
+    CHECK(!loaded(before.dwProcessId, probe.filename().c_str()));
+    CloseHandle(before.hThread);
+    CloseHandle(before.hProcess);
+    stop_all(client);
+}
+
 void launched(const fs::path &root) {
     const auto dir = workspace(root, "launch");
     const auto report = dir / "game.txt";
@@ -258,6 +301,9 @@ void rejected(const fs::path &root) {
         {L"--game", game.wstring(), L"--dll", dll, L"--request", L"1", L"--other", L"x"},
         {L"--game", game.wstring(), L"--dll", dll, L"--request", L"1", L"--with", L"other.dll"},
         {L"--game", game.wstring(), L"--dll", dll, L"--request", L"1", L"--arg"},
+        {L"--game", game.wstring(), L"--dll", dll, L"--request", L"1", L"--method", L"other"},
+        {L"--game", game.wstring(), L"--dll", dll, L"--request", L"1", L"--process", L"C:\\game.exe"},
+        {L"--game", game.wstring(), L"--dll", dll, L"--request", L"1", L"--folder", L"here"},
     };
     for (const auto &arguments : cases) CHECK(finish(start(arguments)) == ERROR_INVALID_PARAMETER);
     CHECK(!fs::exists(dir / "loader-status.json"));
@@ -283,6 +329,8 @@ int wmain(int argc, wchar_t **argv) {
     try {
         direct(root);
         companions(root);
+        hooked(root);
+        opened(root);
         launched(root);
         released(root);
         rejected(root);
