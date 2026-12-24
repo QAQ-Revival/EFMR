@@ -77,7 +77,7 @@ add_library(efrules STATIC
   src/efmi/weighted_bones.cpp src/efmi/weighted_bones.h
   src/efmi/views.cpp
 
-  src/script/program.h
+  src/script/program.h src/script/symbols.h
   src/script/material_fields.h
   src/script/scripts.cpp src/script/scripts.h
   src/script/options.cpp src/script/options.h
@@ -146,6 +146,7 @@ add_library(efrules STATIC
   src/script/vm/shape.cpp
   src/script/vm/quantized_shape.cpp
   src/script/vm/proportions.cpp
+  src/script/vm/frame_streams.cpp src/script/vm/frame_streams.h
   src/script/vm/follow.cpp
   src/script/redirect.h src/script/vm/redirect.cpp
   src/script/vm/menu.cpp

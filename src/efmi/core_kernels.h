@@ -17,6 +17,10 @@ struct PaletteSpare {
     Slot recent,older;
 };
 void recycle_palette(Data &dst,PaletteSpare &spare);
+// Copies one instance config and points its explicit pose lanes at rows of a
+// merged palette. Returns false without writing if either side is too short.
+bool pose_config(std::span<const unsigned char> config,std::span<unsigned char> output,bool rolling,
+                 u32 current,u32 rows,size_t target=0);
 // Bit zero is the current pose. Bit one is its motion history.
 struct BoneImport {
     u32 requested=3,written{};

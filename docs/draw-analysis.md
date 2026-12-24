@@ -1,6 +1,6 @@
 # Inspecting draws
 
-Run `python tools/draw_report.py efmr.log --all --ib fa04a7b6` to filter the existing two-frame samples by an example EFMI index hash. Each sampled line aggregates matching draws. The two counts refer to consecutive game frames, which may have several presentations.
+Run `python tools/draw_report.py efmr.log --all --ib fa04a7b6` to filter the existing two-frame samples by an example EFMI index hash. Each sampled line aggregates matching draws. The two counts refer to consecutive game frames, which may have several presentations. From 1.1.0.278 the runtime takes these samples with the first three interval reports, then once a minute, on a change of focus or frame generation, and once for each mesh whose depth and colour passes use different poses.
 
 ## Optional capture
 
@@ -349,6 +349,23 @@ Unprovided variable $\local\tangtang\lod\component_id first read Mods\汤汤\Tan
 The name is the fully qualified, lower-case variable, so a variable without an explicit namespace is shown in its file's namespace. The location is the first read in load order, relative to the folder that contains `Mods`. For a native entry with parts, the location names the `.efpart` file and its own line. A read inside a generated section, such as a shader rule's actions, can show the section's first line or line 0. Pool elements (`$Pool[...]`) are not checked.
 
 The following count as providing a value: a `global`, `local` or `persist` declaration, any assignment (including one to another namespace, such as `$\Other\name = 1`), `store`, a key or preset step, a native menu field or `state_*` output, the fields of a `palette.layout` or `palette.draw` namespace, a `follow` result, the slot and record of an actor route or identity query, and the legacy UID flags. Values in `efmr-user.ini` and the bridge files apply only to declared persistent variables. A saved value alone does not provide one. `ef_audit.exe <Mods>` prints the same lines after its program summary.
+
+## Interval timings
+
+Every ten seconds the log reports the CPU cost of the runtime. `python tools/frame_report.py efmr.log` collects these lines in a table. The times on the `game frames=` line are milliseconds per game frame, not per presented frame. They cover all command recording under the runtime's lock, but not the wait for that lock, which `draw lock waits` lists.
+
+| Field | Covers |
+|---|---|
+| `hash` | Reading and hashing index ranges to find the draws that a script selects |
+| `inputs` | From 1.1.0.281, collecting targets, shader declarations and bound images before a script runs |
+| `script` | The script itself, including the operations marked `(included)` |
+| `binding` | Uploading its results, building descriptor sets and recording the replacement draws |
+| `shader(included)` | Compute programs that a script dispatches |
+| `vertices(included)` | From 1.1.0.281, copying the game's vertex windows of 8 KiB or more and applying head shapes to them |
+
+`scripts=` counts the draws that ran a script in the whole interval. `replaced=` counts those that issued at least one draw of their own, not the number of draws issued. To compare two scenes, divide `script` by `scripts` per frame.
+
+Several passes usually copy the same vertex window in one frame. Only the first reads it from the game and shapes it. `native vertex totals reads=` counts those reads since the scripts were loaded and `shared=` the reuses. `MiB=` is the amount read from the game's memory, which is slow when the game keeps it on the graphics card.
 
 ## Pipeline cache
 

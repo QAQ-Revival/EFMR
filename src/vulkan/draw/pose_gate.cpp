@@ -7,9 +7,8 @@ namespace ef::vk {
 namespace {
 using Args=VkDrawIndexedIndirectCommand;
 unsigned char *mapping(VkCommandBuffer cmd,Bound bound) {
-    if (bound.buffer) for (const auto &page:rt->recordings.at(cmd).pages)
-        if (page.buffer==bound.buffer) return page.ptr+bound.offset;
-    return nullptr;
+    const auto *page=bound.buffer?rt->recordings.at(cmd).page(bound.buffer):nullptr;
+    return page?page->ptr+bound.offset:nullptr;
 }
 }
 

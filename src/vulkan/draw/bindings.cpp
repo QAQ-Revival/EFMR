@@ -135,14 +135,19 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const B
         if (!buffer.buffer) return reject();
         (uniform?rt->metrics.constantBytes:rt->metrics.storageBytes)+=rt->metrics.streamBytes-before;
         entry.buffer={buffer.buffer,buffer.offset,std::max<size_t>(change.minimum,bytes)};
+        // A new record then only moves the offset of the bind command. The
+        // replay checks upload ranges by descriptor, so leave those absolute.
+        const bool relative=!replay && dynamic(b->descriptorType) && buffer.offset<=UINT32_MAX;
+        if (relative) entry.buffer.offset=0;
         if (replay && !uniform && change.readOnly && !special)
             replay->storageUploads.emplace(buffer.buffer,buffer.offset,entry.buffer.range);
-        if (dynamic(b->descriptorType)) made.offsets[b->dynamicFirst]=0;
+        if (dynamic(b->descriptorType)) made.offsets[b->dynamicFirst]=relative?u32(buffer.offset):0;
     }
     // Offsets belong to the bind command, not the set. Recompute them
     // above even when both the donor and all uploaded ranges are unchanged.
-    if (!replay && bank.version==set.version && bank.last && bank.replacements==resolved) {
-        made.replacement=bank.last;
+    if (!replay) for (const auto &built:bank.built) {
+        if (!built.set || built.version!=set.version || built.replacements!=resolved) continue;
+        made.replacement=built.set;
         ++rt->metrics.setsReused;
         return true;
     }
@@ -195,9 +200,10 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const B
     }
     api.UpdateDescriptorSets(rt->device,u32(writes.size()),writes.data(),u32(copies.size()),copies.data());
     if (replay) replay->rememberSet(made.replacement,extended,index,set,resolved,bank.pool);
-    bank.last=made.replacement;
-    bank.version=set.version;
-    bank.replacements.swap(resolved);
+    auto &built=bank.built[bank.next++%bank.built.size()];
+    built.set=made.replacement;
+    built.version=set.version;
+    built.replacements.swap(resolved);
     ++rt->metrics.setsBuilt;
     return true;
 }

@@ -186,7 +186,7 @@ Selection Skeleton::update(const Input &in) {
     cs.params[5]=float(base);
     cs.params[6]=float(poseRows);
     std::string_view reason;
-    if (!core_dispatch(isRolling?CoreKernel::ImportRolling:CoreKernel::ImportConstant,cs,nullptr,&reason,&selection)) {
+    if (!core_dispatch(isRolling?CoreKernel::ImportRolling:CoreKernel::ImportConstant,cs,in.window,&reason,&selection)) {
         Selection failure{Status::Fallback,reason.empty()?"bone-import":reason};
         failure.shortSource=selection.shortSource;
         return failure;

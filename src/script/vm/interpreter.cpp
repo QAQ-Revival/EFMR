@@ -64,9 +64,14 @@ void Machine::run(Id id,unsigned depth) {
     if (menuTransaction && program.symbols[id].alias) throw Fault{"aliased menu command"};
     id=target(id);
     if (!id) return;
-    auto list=program.lists.find(id);
-    if (list==program.lists.end()) throw Fault{"missing "+program.symbols[id].name};
-    if (menuTransaction && !list->second.nativeCommand) throw Fault{"ambiguous menu command"};
+    auto *list=program.symbols[id].list;
+    if (!list) {
+        // Compiled lists never move, so the first run can keep the address.
+        auto found=program.lists.find(id);
+        if (found==program.lists.end()) throw Fault{"missing "+program.symbols[id].name};
+        list=program.symbols[id].list=&found->second;
+    }
+    if (menuTransaction && !list->nativeCommand) throw Fault{"ambiguous menu command"};
     if (depth>128) throw Fault{"command recursion"};
     struct Restore {
         const List *&target;
@@ -75,10 +80,10 @@ void Machine::run(Id id,unsigned depth) {
         std::optional<std::array<View,9>> saved;
         ~Restore(){if (saved) outputs=std::move(*saved);target=before;}
     } restore{drawing,drawing,targets};
-    if (list->second.custom) {
+    if (list->custom) {
         // A nested custom pass cannot inherit an unverified attachment change.
         if (out && drawing && drawing->graphics && drawing->graphics->redirected) throw KeepOriginal{};
-        auto &shader=list->second;
+        auto &shader=*list;
         if (!shader.executions.acquire(frameNo)) return;
         if (const auto &g=shader.graphics;g && (g->redirected || g->target.secondaryMask)) {
             if (g->redirected) {
@@ -92,7 +97,7 @@ void Machine::run(Id id,unsigned depth) {
         }
         drawing=&shader;
     }
-    auto &commands=list->second.code;
+    auto &commands=list->code;
     for (size_t pc=0;!aborted && pc<commands.size();) {
         if (!budget) throw Fault{"command limit"};
         --budget;
@@ -146,13 +151,13 @@ void Machine::run(Id id,unsigned depth) {
             if (program.symbols[i.a].alias==i.a) program.symbols[i.a].alias=0;
             break;
         case Op::Call: {
-            const auto &name=program.symbols[i.a].name;
-            if (name=="snapshotinitialtextures") {
+            const auto kind=program.symbols[i.a].kind;
+            if (kind==Name::SaveTextures) {
                 snapshots.emplace_back();
                 slots.ps.each([&](u32 slot,const View &v){snapshots.push_back({slot,v});});
                 break;
             }
-            if (name=="restoreinitialtextures") {
+            if (kind==Name::RestoreTextures) {
                 if (snapshots.empty()) break;
                 slots.ps.clear();
                 while (snapshots.back().slot<slots.ps.size()) {
@@ -163,7 +168,7 @@ void Machine::run(Id id,unsigned depth) {
                 snapshots.pop_back();
                 break;
             }
-            if (name=="builtincommandlistunbindallrendertargets") {
+            if (kind==Name::UnbindTargets) {
                 for (auto &v:targets) {v={};v.original=-2;}
                 break;
             }
@@ -248,7 +253,7 @@ void Machine::run(Id id,unsigned depth) {
         case Op::NativeTranslucent: case Op::Translucent: case Op::Draw: case Op::Instanced: case Op::Caller:
         case Op::AutoVertices: case Op::AutoIndexed: case Op::AutoInstanced: case Op::DrawIndirect:
             emit(i);break;
-        case Op::Dispatch: case Op::DispatchIndirect: dispatch_shader(list->second,i);break;
+        case Op::Dispatch: case Op::DispatchIndirect: dispatch_shader(*list,i);break;
         case Op::Check:
             if (i.b && program.symbols[i.a].name.starts_with("pool"))
                 check_texture(i.a,integer(eval(i.b)),depth,i.c);

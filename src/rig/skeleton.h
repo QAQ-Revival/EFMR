@@ -34,6 +34,8 @@ struct Input {
     View config;             // Rolling config array, or the complete CB3/CB4 view.
     View matrices;           // VS t0 for Rolling. Constant reads matrices from config.
     float scale=1;
+    // Shares the config record with other readers of the same draw.
+    InstanceWindow *window{};
 };
 
 enum class Status { Fallback, Imported, Reused };

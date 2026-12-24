@@ -3,6 +3,7 @@
 #include "index_uploads.h"
 #include <vulkan/vulkan.h>
 #include <map>
+#include <unordered_map>
 #include <tuple>
 
 namespace ef::vk {
@@ -17,7 +18,14 @@ struct Region {
     uint64_t serial{};
     std::shared_ptr<const ef::IndexUploads> uploaded;
     bool gpuWritable{},transferDst{},indirect{},inlineTransfers{},sampleIndirect{};
-    std::map<std::pair<VkDeviceSize,size_t>,Signature> regions;
+    // Offset and length of an index range. A frame tests hundreds of them.
+    struct RangeHash {
+        size_t operator()(const std::pair<VkDeviceSize,size_t> &r) const {
+            const auto mixed=(uint64_t(r.first)^(uint64_t(r.second)<<32))*0x9e3779b97f4a7c15ull;
+            return size_t(mixed^(mixed>>32));
+        }
+    };
+    std::unordered_map<std::pair<VkDeviceSize,size_t>,Signature,RangeHash> regions;
 };
 struct Mapping { const unsigned char *data; VkDeviceSize offset, size; };
 struct Bound { VkBuffer buffer; VkDeviceSize offset; };

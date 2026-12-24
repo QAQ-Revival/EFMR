@@ -54,20 +54,38 @@ View Machine::identity_source(const Address &a,const std::optional<RoutedInstanc
     return source(a);
 }
 
+// Root positions of a whole batch. A single full record also serves the
+// config import later in this draw, so read all of it at once.
+bool Machine::read_records(const View &view,std::span<rig::Observation> records) {
+    if (!view.data || view.data->image || records.empty()) return false;
+    constexpr size_t stride=InstanceWindow::size,at=12*sizeof(float),row=4*sizeof(float);
+    std::span<const unsigned char> bytes;
+    if (records.size()==1) bytes=record_bytes(view);
+    if (bytes.empty()) bytes=view.read();
+    const auto last=(records.size()-1)*stride+at;
+    if (bytes.size()<last+3*sizeof(float)) return false;
+    for (size_t i=0;i<records.size();++i) {
+        // A whole row is one load. Three floats would take two round trips.
+        std::array<float,4> value{};
+        const auto pos=i*stride+at;
+        copy_mapped(value.data(),bytes.data()+pos,std::min(row,bytes.size()-pos));
+        records[i].position={value[0],value[1],value[2]};
+    }
+    return true;
+}
+
 // Single-instance draws need only one observation and one result. Both
 // sizes still resolve the entire draw against the same pre-draw snapshot.
 template<size_t Capacity>
 static std::optional<u32> identify_batch(Machine &vm,Machine::IdentityState &state,Id id,
-                                         const rig::Input &event,std::span<const unsigned char> roots) {
+                                         const rig::Input &event,const View &positions) {
     const auto count=vm.input->instances;
     std::array<rig::Observation,Capacity> observations{};
     std::array<rig::Identity,Capacity> results{};
+    if (!vm.read_records(positions,std::span(observations).first(count))) return {};
     for (u32 i=0;i<count;++i) {
-        auto &value=observations[i];
-        value.component=event.component;
-        value.owner=id;
-        auto &xyz=value.position.emplace();
-        copy_mapped(xyz.data(),roots.data()+i*InstanceWindow::size,sizeof(xyz));
+        observations[i].component=event.component;
+        observations[i].owner=id;
     }
     if (!state.pool.resolve(vm.frameNo,std::span(observations).first(count),
                             std::span(results).first(count),vm.frameScale)) return {};
@@ -122,8 +140,6 @@ std::optional<u32> Machine::identify(const SkeletonImport &op,const rig::Input &
     const auto separate=op.identityConfig.name?identity_source(op.identityConfig,claim):View{};
     const auto &positions=op.identityConfig.name?separate:event.config;
     if (!positions.data || positions.data->image) return {};
-    auto config=positions.read();
-    constexpr size_t stride=InstanceWindow::size,position=12*sizeof(float);
     if (claim) {
         const auto &route=*claim;
         auto it=identities.find(id);
@@ -132,24 +148,28 @@ std::optional<u32> Machine::identify(const SkeletonImport &op,const rig::Input &
             it->second.generations[route.slot]!=route.generation ||
             !event.config.data || (!inlinePose && !same_window(event.config,route.original,route.revision)) ||
             !same_window(positions,route.original,route.revision)) return {};
-        const auto at=route.ordinal*stride+position;
-        if (config.size()<at+sizeof(route.position)) return {};
+        constexpr size_t position=12*sizeof(float);
         std::array<float,3> root{};
-        copy_mapped(root.data(),config.data()+at,sizeof(root));
+        auto bytes=record_bytes(positions,route.ordinal);
+        auto at=position;
+        if (bytes.empty()) {
+            bytes=positions.read();
+            at+=route.ordinal*InstanceWindow::size;
+        }
+        if (bytes.size()<at+sizeof(root)) return {};
+        copy_mapped(root.data(),bytes.data()+at,sizeof(root));
         if (root!=route.position) return {};
         // Ownership was proved for this record. Do not resolve the batch
         // again, add evidence, move a track or refresh its lifetime.
         return route.slot;
     }
-    const auto needed=(count-1)*stride+position+3*sizeof(float);
-    if (config.size()<needed) return {};
+    if (positions.read().size()<(count-1)*InstanceWindow::size+15*sizeof(float)) return {};
     auto [entry,created]=identities.try_emplace(id);
     auto &state=entry->second;
     if (created && !state.pool.reset(*layout.identification)) throw Fault{"invalid identity pool"};
     // Use the original root position before any height or pose replacement.
     // The owner is the namespace-qualified layout, never the draw order.
-    const auto roots=config.subspan(position);
-    if (count==1) return identify_batch<1>(*this,state,id,event,roots);
-    return identify_batch<rig::IdentityPool::limit>(*this,state,id,event,roots);
+    if (count==1) return identify_batch<1>(*this,state,id,event,positions);
+    return identify_batch<rig::IdentityPool::limit>(*this,state,id,event,positions);
 }
 } // namespace ef::script

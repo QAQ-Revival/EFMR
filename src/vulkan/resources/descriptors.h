@@ -8,8 +8,10 @@
 #include "shader/postfx.h"
 #include "shader/postfx_scene.h"
 #include "vulkan/ttl/pass.h"
-#include <map>
+#include <algorithm>
 #include <deque>
+#include <map>
+#include <stdexcept>
 
 namespace ef::vk {
 struct SetShape {
@@ -41,11 +43,55 @@ struct Descriptor {
     uint64_t bufferStamp{};
     uint64_t imageStamp{};
 };
+// The descriptors of one set by consecutive number. A game update writes them
+// in ascending order and one draw looks up dozens, so keep a sorted block.
+class DescriptorTable {
+    std::vector<std::pair<u32,Descriptor>> entries;
+    template<class T> static auto lower(T &list,u32 key) {
+        if (key<list.size() && list[key].first==key) return list.begin()+key;
+        return std::lower_bound(list.begin(),list.end(),key,[](const auto &e,u32 k){return e.first<k;});
+    }
+    template<class T> static auto locate(T &list,u32 key) {
+        auto it=lower(list,key);
+        return it!=list.end() && it->first==key?it:list.end();
+    }
+public:
+    auto begin() {return entries.begin();}
+    auto end() {return entries.end();}
+    auto begin() const {return entries.begin();}
+    auto end() const {return entries.end();}
+    auto find(u32 key) {return locate(entries,key);}
+    auto find(u32 key) const {return locate(entries,key);}
+    bool empty() const {return entries.empty();}
+    void reserve(size_t count) {entries.reserve(count);}
+    // Unlike a map, adding a descriptor can move the others.
+    Descriptor &operator[](u32 key) {
+        if (entries.empty() || entries.back().first<key) return entries.emplace_back(key,Descriptor{}).second;
+        auto it=lower(entries,key);
+        if (it==entries.end() || it->first!=key) it=entries.emplace(it,key,Descriptor{});
+        return it->second;
+    }
+    Descriptor &at(u32 key) {
+        auto it=find(key);
+        if (it==entries.end()) throw std::out_of_range("descriptor");
+        return it->second;
+    }
+    void erase(u32 key) {if (auto it=find(key);it!=entries.end()) entries.erase(it);}
+};
+// What a script draw needs to know about a bound image.
+struct ImageFacts {
+    u32 hash{},format{};
+    bool known{},present{},sized{}; // sized: larger than a placeholder
+};
 struct GameSet {
     VkDescriptorPool pool{};
     std::shared_ptr<SetShape> shape;
     uint64_t version{};
-    std::map<u32,Descriptor> values;
+    DescriptorTable values;
+    // The same sets return in every pass and frame. Valid for one version of
+    // this set and one state of the image registries.
+    std::vector<ImageFacts> images;
+    uint64_t imagesVersion{},imagesRevision{};
     bool replayComplete=true;
 };
 struct UseSet {
@@ -96,6 +142,8 @@ struct GraphicsShader {
 struct PipelineRecipe;
 struct DescriptorState {
     uint64_t nextVersion{};
+    // Bumped whenever an image, a view or an image hash changes.
+    uint64_t imageRevision{};
     u32 spanningWrites{},spanningCopies{},spanningTemplates{};
     std::unordered_map<VkShaderModule,std::shared_ptr<GraphicsShader>> graphicsShaders;
     // Kept only while a capture saves programs.
@@ -187,6 +235,15 @@ inline bool buffer_type(VkDescriptorType t) {
 
 struct CommandState;
 const Descriptor *descriptor(const CommandState &s,const ef::Register &slot,u32 &offset);
+// Resolves each bound set once for a caller that reads many of its slots.
+struct BoundSets {
+    std::array<GameSet *,8> sets{};
+    u32 known{};
+    GameSet *set(const CommandState &s,u32 index);
+    const Descriptor *find(const CommandState &s,const ef::Register &slot,u32 &offset);
+    // Null unless the slot holds an image that the runtime follows.
+    const ImageFacts *image(const CommandState &s,const ef::Register &slot);
+};
 struct ComputeTrace;
 const Descriptor *compute_descriptor(const ComputeTrace &trace,const ef::Register &slot,u32 &offset);
 } // namespace ef::vk

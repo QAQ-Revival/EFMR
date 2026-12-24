@@ -20,7 +20,7 @@ class RollingDraws {
     std::vector<Record> records;
     void rebase_waits(Output &out);
 public:
-    void remember(const View &source,const View &matrices,const View &config,const View &palette,
+    void remember(std::span<const unsigned char> source,const View &matrices,const View &config,const View &palette,
                   const rig::Selection &pose);
     bool bind(Output &out,u32 mask);
     void clear() {records.clear();}

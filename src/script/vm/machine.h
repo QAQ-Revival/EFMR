@@ -6,6 +6,8 @@
 #include "rig/skeleton.h"
 #include "rig/pose_links.h"
 #include "rolling_draw.h"
+#include "frame_streams.h"
+#include <chrono>
 
 namespace ef::script {
 struct Machine {
@@ -56,7 +58,8 @@ struct Machine {
         std::array<float,3> position;
     };
     std::optional<RoutedInstance> routedInstance,queriedInstance;
-    std::optional<RoutedInstance> lookup_instance(Id layout,Id config,u32 ordinal) const;
+    std::optional<RoutedInstance> lookup_instance(Id layout,Id config,u32 ordinal);
+    bool read_records(const View &view,std::span<rig::Observation> records);
     View identity_source(const Address &a,const std::optional<RoutedInstance> &claim,bool inlinePose=false);
     void query_identity(Id query);
     void resolve_routes();
@@ -150,7 +153,19 @@ struct Machine {
     std::vector<SavedTexture> snapshots;
     bool computeTouched{};
     Compute cs;
+    // Operands of the native head and height commands. Constructing all of a
+    // Compute costs more than either of its small kernels.
+    Compute kernel;
     InstanceWindow instance;
+    FrameStreams streams;
+    struct VertexTimer {
+        Statistics &stats;
+        std::chrono::steady_clock::time_point start=std::chrono::steady_clock::now();
+        ~VertexTimer() {stats.vertexNs+=uint64_t((std::chrono::steady_clock::now()-start).count());}
+    };
+    // One 256-byte record of an instance array, read once per draw.
+    std::span<const unsigned char> record_bytes(View window,size_t record=0);
+    View copy_input(const View &view);
     Dispatch dispatch;
     struct CheckedTexture {Id id{};std::optional<int> element;};
     CheckedTexture checkedTexture;
@@ -220,8 +235,15 @@ struct Machine {
     std::array<u32,5> indirect_arguments(const Instruction &i);
     void dispatch_shader(const List &list,const Instruction &i);
     void present_frame(const Frame &f);
-    float eval(Id id);
+    // Most operands are plain numbers and variables. Read those in place.
+    float eval(Id id) {
+        const auto &e=program.exprs[id];
+        if (e.op==Code::Num) return e.value;
+        return e.op==Code::Scalar?program.symbols[e.a].val:evaluate(e);
+    }
+    float evaluate(const Expr &e);
     float read(Id id);
+    float read_filter(Id id);
     float query(const Expr &e);
     void set(Id id,float value);
     Id indexed_slot(Id id,Id index);

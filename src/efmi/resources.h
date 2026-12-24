@@ -50,8 +50,15 @@ struct Data {
     void identify_game_view(uint64_t serial, uint64_t offset=0, uint64_t size=0);
     u32 stride{}, sourceStride{}, width{}, height{}, mips=1;
     uint64_t revision{};
-    std::unordered_map<u32,std::shared_ptr<Data>> converted;
+    // Names immutable bytes that several of these objects share. Zero for
+    // everything else, and again after any write.
+    uint64_t content{};
+    // Rarely used. Every wrapper is constructed, so stay free of allocations.
+    std::vector<std::pair<u32,std::shared_ptr<Data>>> converted;
     bool image{},opaqueBlank{},fileInspected{},structured{},privateColor{},argumentSource{};
+    // Mapped reads come from the game's own allocation, never from bytes
+    // that belong to a single recording.
+    bool gameMemory{};
     bool load();
     void dimensions();
     void before_write();
@@ -73,12 +80,15 @@ struct View {
     std::span<const unsigned char> read() const;
     std::span<unsigned char> write() const;
     View copy() const;
+    // The same result from bytes that the caller has already read.
+    View copy(std::shared_ptr<Bytes> bytes) const;
     View record() const;
     View repack(u32 stride) const;
     bool operator==(const View &) const = default;
 };
 // The EFMI instance record is queried for position, bone indices and
-// finally copied to a replacement CB during the same indexed draw.
+// finally copied to a replacement CB during the same indexed draw. Each
+// separate read of device memory costs a round trip, so keep the last one.
 struct InstanceWindow {
     static constexpr size_t size=256;
     std::shared_ptr<Data> source;

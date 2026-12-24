@@ -8,6 +8,7 @@
 #include "vulkan/slot.h"
 #include "vulkan/frame/frame.h"
 #include <algorithm>
+#include <optional>
 
 namespace ef::vk {
 bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &draw,uint64_t hunt,bool indirect) {
@@ -21,6 +22,7 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
     auto found=rt->pipelines.find(s.pipeline);
     if (found==rt->pipelines.end()) return false;
     auto &layout=found->second;
+    std::optional<Timing::Measure> prepare(std::in_place,rt->metrics.prepareCost);
     ef::Input in{hash,count,first,instances,start};
     in.overrides=layout.overrides.get();
     in.indirect=indirect;
@@ -91,8 +93,10 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
             auto v=game_view(s.ib,s.indexSize?s.indexSize:VK_WHOLE_SIZE,s.type==VK_INDEX_TYPE_UINT16?2:4,16);
             if (v.data) {
                 v.data->format=s.type==VK_INDEX_TYPE_UINT16?"r16_uint":"r32_uint";
-                if (auto local=local_indices(s))
+                if (auto local=local_indices(s)) {
+                    v.data->gameMemory=false;
                     v.data->mapped=[local,offset=s.ib.offset,size=v.length] {return local->read(offset,size);};
+                }
             }
             v.filter=rt->scripts.filter(hash,in.arguments());
             return v;
@@ -106,6 +110,7 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
     };
     route_glow(layout,in);
     if (rt->privateQueue && rt->scripts.stats().privatePasses) begin_private(in);
+    prepare.reset();
     auto result=[&]{ Timing::Measure timer{rt->metrics.scriptCost};return rt->scripts.execute(in); }();
     if (in.redirect) apply_private(cmd,result);
     if (!vertices && rt->metrics.sampleStart && (result.failed || result.draws.empty())) sample_draw(s,layout,in,result);

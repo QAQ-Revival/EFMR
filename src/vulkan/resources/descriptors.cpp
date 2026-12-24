@@ -112,6 +112,10 @@ void VKAPI_CALL onDestroyDescriptorPool(VkDevice d,VkDescriptorPool pool,const V
 
 static void track_write(GameSet &set,u32 index,VkDescriptorType type,const void *data) {
     if (!data) return;
+    if (set.values.empty() && !set.shape->bindings.empty()) {
+        const auto &last=set.shape->bindings.back();
+        set.values.reserve(std::min(last.first+last.descriptorCount,64u));
+    }
     auto &entry=set.values[index];
     entry.samplerStamp=0;
     entry.bufferStamp=0;
@@ -175,7 +179,11 @@ void VKAPI_CALL onUpdateDescriptorSets(VkDevice d,u32 writes,const VkWriteDescri
                 auto key=dst->first+c[i].dstArrayElement+j;
                 if (src) {
                     auto original=from->second.values.find(src->first+c[i].srcArrayElement+j);
-                    if (original!=from->second.values.end()) {to->second.values[key]=original->second;continue;}
+                    if (original!=from->second.values.end()) {
+                        const auto value=original->second;
+                        to->second.values[key]=value;
+                        continue;
+                    }
                 }
                 to->second.values.erase(key);
             }
@@ -358,14 +366,52 @@ const Descriptor *compute_descriptor(const ComputeTrace &trace,const ef::Registe
     return &elem->second;
 }
 const Descriptor *descriptor(const CommandState &s,const ef::Register &slot,u32 &offset) {
-    if (slot.set>=s.sets.size()) return nullptr;
-    auto &use=s.sets[slot.set];
-    auto set=rt->desc.sets.find(use.set);
-    if (set==rt->desc.sets.end()) return nullptr;
-    auto b=set->second.shape->find(slot.binding);
+    return BoundSets{}.find(s,slot,offset);
+}
+GameSet *BoundSets::set(const CommandState &s,u32 index) {
+    if (index>=s.sets.size()) return nullptr;
+    if (!(known&(1u<<index))) {
+        known|=1u<<index;
+        const auto found=rt->desc.sets.find(s.sets[index].set);
+        if (found!=rt->desc.sets.end()) sets[index]=&found->second;
+    }
+    return sets[index];
+}
+const ImageFacts *BoundSets::image(const CommandState &s,const ef::Register &slot) {
+    auto *set=this->set(s,slot.set);
+    const auto *b=set?set->shape->find(slot.binding):nullptr;
     if (!b) return nullptr;
-    auto elem=set->second.values.find(b->first);
-    if (elem==set->second.values.end()) return nullptr;
+    auto &registry=rt->desc;
+    if (set->imagesVersion!=set->version || set->imagesRevision!=registry.imageRevision) {
+        set->images.assign(set->images.size(),{});
+        set->imagesVersion=set->version;
+        set->imagesRevision=registry.imageRevision;
+    }
+    if (b->first>=set->images.size()) set->images.resize(b->first+1);
+    auto &facts=set->images[b->first];
+    if (!facts.known) {
+        facts.known=true;
+        const auto entry=set->values.find(b->first);
+        const auto view=entry==set->values.end()?registry.imageViews.end():registry.imageViews.find(entry->second.image.imageView);
+        const auto image=view==registry.imageViews.end()?registry.images.end():registry.images.find(view->second.image);
+        if (image!=registry.images.end()) {
+            const auto &source=image->second;
+            facts.present=true;
+            facts.hash=source.hash;
+            facts.format=view->second.format?view->second.format:source.format;
+            facts.sized=source.width>4 || source.height>4;
+        }
+    }
+    return facts.present?&facts:nullptr;
+}
+const Descriptor *BoundSets::find(const CommandState &s,const ef::Register &slot,u32 &offset) {
+    const auto *set=this->set(s,slot.set);
+    if (!set) return nullptr;
+    const auto &use=s.sets[slot.set];
+    auto b=set->shape->find(slot.binding);
+    if (!b) return nullptr;
+    auto elem=set->values.find(b->first);
+    if (elem==set->values.end()) return nullptr;
     if (dynamic(b->descriptorType)) {
         if (b->dynamicFirst>=use.offsets.size()) return nullptr;
         offset=use.offsets[b->dynamicFirst];

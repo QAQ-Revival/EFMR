@@ -109,7 +109,7 @@ bool transform_head(HeadLayout layout,Compute &cs) {
     if (config.size()<80) return false;
     u32 flags;
     std::memcpy(&flags,config.data()+76,4);
-    const bool posed=!(flags&32) || !(flags&~48u);
+    const bool posed=head_posed(flags);
     const auto *params=cs.params.data()+(high?245*4:0);
     const float scale=params[0],weight=params[high?2:1];
     if (!std::isfinite(weight)) return false;

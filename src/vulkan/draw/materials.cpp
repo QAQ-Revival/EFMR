@@ -7,19 +7,15 @@ void material_bindings(const CommandState &state,GraphicsPipeline &layout,ef::In
     auto &stage=layout.ps;
     input.pixelViews=u32(stage.t.size());
     std::array<u32,128> formats{};
+    BoundSets sets;
     for(size_t i=0;i<stage.t.size() && i<128;++i) {
         auto &r=stage.t[i];
         if (!r.sampled2D) continue;
-        u32 dynamicOffset=0;
-        auto *entry=descriptor(state,r,dynamicOffset);
-        if (!entry) continue;
-        auto view=rt->desc.imageViews.find(entry->image.imageView);
-        if (view==rt->desc.imageViews.end()) continue;
-        auto im=rt->desc.images.find(view->second.image);
-        if (im==rt->desc.images.end()) continue;
-        input.imageHashes[i]=im->second.hash;
-        const auto fmt=view->second.format?view->second.format:im->second.format;
-        if (fmt && (im->second.width>4 || im->second.height>4)) layout.materialFormats[i]=fmt;
+        const auto *image=sets.image(state,r);
+        if (!image) continue;
+        input.imageHashes[i]=image->hash;
+        const auto fmt=image->format;
+        if (fmt && image->sized) layout.materialFormats[i]=fmt;
         formats[i]=layout.materialFormats[i]?layout.materialFormats[i]:fmt;
     }
     if (stage.outputs!=3 && stage.outputs!=31) return;

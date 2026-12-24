@@ -27,6 +27,7 @@ inline ttl::ReplayResources provision(const Device &dev,const std::shared_ptr<Re
         ai.descriptorPool=i<3?r.gamePool:r.pool;ai.descriptorSetCount=1;ai.pSetLayouts=&r.shapes[slot];
         VK(vkAllocateDescriptorSets(r.d,&ai,&r.sets[i]));
         if (i!=2) {source={};source.shape=std::make_shared<vk::SetShape>();source.shape->replayBindings=true;}
+        source.values.reserve(8); // the writes point into it
         std::vector<VkWriteDescriptorSet> writes;
         std::vector<VkCopyDescriptorSet> copies;
         std::vector<vk::Recording::Replacement> updates;

@@ -38,7 +38,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         if (p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2)
             rt->independentBlend=reinterpret_cast<const VkPhysicalDeviceFeatures2 *>(p)->features.independentBlend;
     rt->clock={};rt->transitions={};rt->frameTimes={};rt->frame=rt->lastFrame=1;
-    rt->metrics.samples.clear();rt->metrics.sampleStart=0;
+    rt->metrics.samples.clear();rt->metrics.sampleStart=0;rt->metrics.reports=0;
     rt->metrics.currentPipelines={};rt->metrics.slowestPipelines={};
     reset_keys();rt->traceMenu=0;
     rt->maxSets=p.limits.maxBoundDescriptorSets;

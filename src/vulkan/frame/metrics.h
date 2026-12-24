@@ -31,9 +31,10 @@ struct Metrics {
     uint64_t painted{},menuRecordings{},menuReplays{};
     uint64_t privateDraws{},privateHits{},privateMisses{};
     Timing privateWait;
-    uint64_t hashBytes{},streamBytes{},constantBytes{},storageBytes{},lastCoreNs{},reusedZeros{};
+    uint64_t hashBytes{},streamBytes{},constantBytes{},storageBytes{},lastCoreNs{},lastVertexNs{},reusedZeros{};
     uint64_t reusedBlocks{};
     std::atomic_uint sampleStart{};
+    u32 reports{};
     u32 checkedWindows{},changedWindows{},unavailableWindows{};
     std::map<std::string,std::array<u32,2>> samples;
     struct KernelTime {uint64_t ns{};u32 calls{};};
@@ -51,7 +52,7 @@ struct Metrics {
     uint64_t ttlIneligible{},ttlPipelineMiss{},ttlResourceMiss{},ttlArmed{},ttlCommitted{},ttlKept{};
     uint64_t rainSamples{},rainMaps{},unavailableRain{};
     uint64_t nativeDraws{},emissions{},unavailableGlow{};
-    Timing hashCost,scriptCost,bindCost,gpuCost,uiCost,menuCost;
+    Timing hashCost,prepareCost,scriptCost,bindCost,gpuCost,uiCost,menuCost;
     Timing inputCost,presentScriptCost;
     uint64_t driverNs{},driverEditedNs{},driverMaxNs{};
     u32 driverFrames{},driverSlowFrames{};

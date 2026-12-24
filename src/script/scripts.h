@@ -128,6 +128,9 @@ struct Statistics {
     uint64_t poseKeeps{};
     uint64_t identityOriginal{},identityAmbiguous{},identityRecycled{};
     uint64_t shapeBuilds{},shapeReuses{};
+    // Game vertex windows that scripts copy or deform. A shared one was
+    // already read or deformed by an earlier pass of the same frame.
+    uint64_t vertexReads{},vertexShared{},vertexBytes{},vertexNs{};
     size_t uidLegacy{},uidConflicts{};
     // Variables read in an expression that nothing provides (see unprovided()).
     size_t unprovided{};

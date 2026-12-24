@@ -41,10 +41,11 @@ class UploadRanges {
     size_t next{},reserved{};
 public:
     size_t memory() const {return reserved;}
-    void rewind() {
+    // Fixed slots never move, so what the unused ones hold stays known.
+    void rewind(bool fixed=false) {
         // A pool reset can be followed by a command buffer reset with no
         // intervening writes. Preserve the previous layout in that case.
-        if (next) {
+        if (next && !fixed) {
             for (size_t i=next;i<previous.size();++i) reserved-=previous[i].capacity;
             previous.resize(next);
         }

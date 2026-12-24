@@ -59,6 +59,7 @@ void Machine::import_skeleton(Id command) {
         }
     }
     if (op.matrices.name) event.matrices=source(op.matrices);
+    event.window=&instance;
     poseSlot=event.slot;
     if (op.identityOnly) {
         // A rigid part can use its actor's outfit without a matrix stream.
@@ -171,18 +172,13 @@ View &Machine::skeleton_config() {
         if (values.size()<size_t(pose.historyRow)*16) throw Fault{"short native palette"};
         std::memcpy(data->bytes->data()+64,values.data()+size_t(pose.currentRow)*16,rows*16);
     }
-    Compute compute;
-    compute.cb[0]=poseSource;
-    compute.uav[0]={std::move(data)};
-    compute.groups={1,1,1};
     // Rolling source offsets point three rows before the first matrix.
-    compute.params[0]=float(pose.currentRow-3);
-    compute.params[3]=float(rows);
-    if (!core_dispatch(rollingPose?CoreKernel::ConfigRolling:CoreKernel::ConfigConstant,compute))
+    const auto source=rollingPose?instance.read(poseSource):poseSource.read();
+    if (!pose_config(source,*data->bytes,rollingPose,pose.currentRow-3,rows))
         throw Fault{"invalid native instance config"};
-    poseConfig=std::move(compute.uav[0]);
+    poseConfig={std::move(data)};
     if (rollingPose && input->sharedPoseConfigs)
-        rollingDraws.remember(poseSource,poseMatrices,poseConfig,palette,pose);
+        rollingDraws.remember(source,poseMatrices,poseConfig,palette,pose);
     return poseConfig;
 }
 } // namespace ef::script

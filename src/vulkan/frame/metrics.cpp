@@ -29,9 +29,12 @@ void log_frame() {
     const auto [median,p95,p99]=rt->frameTimes.report();
     rt->log<<"game fps="<<frames/secondsElapsed<<" presents/s="<<presented/secondsElapsed
            <<" game frame ms p50="<<median<<" p95="<<p95<<" p99="<<p99<<std::endl;
+    const auto vertexNs=rt->scripts.stats().vertexNs;
+    const auto lastVertexNs=std::exchange(rt->metrics.lastVertexNs,vertexNs);
     rt->log<<"game frames="<<frames<<" clock="<<(rt->clock.markerSeen?"reflex":rt->clock.submitSeen?"submit":"present")
            <<" seconds="<<secondsElapsed
-           <<" ms/frame hash="<<rt->metrics.hashCost.per(frames)<<" script="<<rt->metrics.scriptCost.per(frames)
+           <<" ms/frame hash="<<rt->metrics.hashCost.per(frames)<<" inputs="<<rt->metrics.prepareCost.per(frames)
+           <<" script="<<rt->metrics.scriptCost.per(frames)
            <<" binding="<<rt->metrics.bindCost.per(frames)<<" shader(included)="<<rt->metrics.gpuCost.per(frames)
            <<" UI="<<rt->metrics.uiCost.per(frames)<<" hashKB="<<std::exchange(rt->metrics.hashBytes,0ull)/1024/std::max(1u,frames)
            <<" uploadKB="<<std::exchange(rt->metrics.streamBytes,0ull)/1024/std::max(1u,frames)
@@ -45,7 +48,8 @@ void log_frame() {
            <<" menus="<<std::exchange(rt->metrics.painted,0ull)<<" menuCPU="<<rt->metrics.menuCost.per(frames)
            <<" recorded="<<std::exchange(rt->metrics.menuRecordings,0ull)<<" replayed="<<std::exchange(rt->metrics.menuReplays,0ull)
            <<" input(included)="<<rt->metrics.inputCost.per(frames)
-           <<" presentVM(included)="<<rt->metrics.presentScriptCost.per(frames)<<std::endl;
+           <<" presentVM(included)="<<rt->metrics.presentScriptCost.per(frames)
+           <<" vertices(included)="<<double(vertexNs-std::min(vertexNs,lastVertexNs))/(std::max(1u,frames)*1e6)<<std::endl;
     rt->last = now;
     rt->log << "scripts=" << rt->metrics.scripted.exchange(0) << " fallback="<<rt->metrics.fallback.exchange(0)
         <<" dispatches="<<rt->scripts.stats().dispatches<<" errors="<<rt->scripts.stats().errors<<" ";
@@ -57,6 +61,8 @@ void log_frame() {
     const auto &script=rt->scripts.stats();
     if (script.features.shape) rt->log<<"native shape totals built="<<script.shapeBuilds
         <<" reused="<<script.shapeReuses<<'\n';
+    if (script.vertexReads) rt->log<<"native vertex totals reads="<<script.vertexReads
+        <<" shared="<<script.vertexShared<<" MiB="<<script.vertexBytes/1048576<<'\n';
     if (script.features.identity) rt->log<<"native identity totals original="<<script.identityOriginal
         <<" ambiguous="<<script.identityAmbiguous<<" recycled="<<script.identityRecycled<<'\n';
     if (script.features.skeleton) rt->log<<"native rig totals imports="<<script.skeletonImports
@@ -245,6 +251,9 @@ void log_frame() {
            <<" beforeNextDraw="<<std::exchange(clock.handoffs,0u)
            <<" presentsDuringRecording="<<std::exchange(clock.duringRecording,0u)
            <<" earlierBatches="<<std::exchange(clock.late,0u)<<'\n';
-    if (!rt->metrics.sampleStart) rt->metrics.sampleStart=rt->frame+1;
+    // The rows of one sample take several milliseconds of recording time.
+    // Three after a start and then one a minute describe a scene well enough.
+    if (const auto report=rt->metrics.reports++;!rt->metrics.sampleStart && (report<3 || report%6==0))
+        rt->metrics.sampleStart=rt->frame+1;
 }
 } // namespace ef::vk

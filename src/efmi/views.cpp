@@ -52,7 +52,10 @@ std::span<const unsigned char> View::read() const {
 
 std::span<const unsigned char> InstanceWindow::read(const View &v) {
     if (!v.data || !v.data->mapped || v.size()!=size) return v.read();
-    if (source==v.data && offset==v.offset) return bytes;
+    // Two views of one draw can wrap the same record separately.
+    const auto start=[](const Data &d,size_t offset){return d.bindingOffset+offset;};
+    if (source && (source==v.data?offset==v.offset:source->bufferSerial && source->bufferSerial==v.data->bufferSerial &&
+        start(*source,offset)==start(*v.data,v.offset))) return bytes;
     auto input=v.read();
     if (input.size()!=size) return {};
     copy_mapped(bytes.data(),input.data(),size);
@@ -63,6 +66,7 @@ std::span<const unsigned char> InstanceWindow::read(const View &v) {
 
 void Data::before_write() {
     imageHash=0;
+    content=0;
     zeroFrom=SIZE_MAX;
     recorded.reset();
     converted.clear();
@@ -120,15 +124,18 @@ View View::repack(u32 stride) const {
     if (count>256ull*1024*1024/stride) return {};
     bool cacheable=!offset && !length && !data->mapped;
     if (cacheable) {
-        auto found=data->converted.find(stride);
-        if (found!=data->converted.end() && found->second->revision==data->revision) return {found->second};
+        for (const auto &[known,copy]:data->converted)
+            if (known==stride && copy->revision==data->revision) return {copy};
     }
     auto result=std::make_shared<Data>();
     result->revision=data->revision;result->stride=stride;result->sourceStride=data->stride;
     result->bytes=std::make_shared<Bytes>(count*stride);
     for (size_t i=0;i<count;++i)
         memcpy(result->bytes->data()+i*stride,source.data()+i*data->stride,std::min(stride,data->stride));
-    if (cacheable) data->converted[stride]=result;
+    if (cacheable) {
+        std::erase_if(data->converted,[&](const auto &entry){return entry.first==stride;});
+        data->converted.emplace_back(stride,result);
+    }
     return {result};
 }
 View View::copy() const {
@@ -142,15 +149,20 @@ View View::copy() const {
     }
     auto src = read();
     if (src.empty()) return {};
-    View result{std::make_shared<Data>()};
     if (data->mapped) {
-        result.data->bytes=std::make_shared<Bytes>(src.size());
-        copy_mapped(result.data->bytes->data(),src.data(),src.size());
-    } else if (src.size()==data->bytes->size()) {
-        result.data->bytes=data->bytes;
-        result.data->zeroFrom=data->zeroFrom;
+        auto bytes=std::make_shared<Bytes>(src.size());
+        copy_mapped(bytes->data(),src.data(),src.size());
+        return copy(std::move(bytes));
     }
-    else result.data->bytes=std::make_shared<Bytes>(src.begin(),src.end());
+    if (src.size()!=data->bytes->size()) return copy(std::make_shared<Bytes>(src.begin(),src.end()));
+    auto result=copy(data->bytes);
+    result.data->zeroFrom=data->zeroFrom;
+    result.data->content=data->content;
+    return result;
+}
+View View::copy(std::shared_ptr<Bytes> bytes) const {
+    View result{std::make_shared<Data>()};
+    result.data->bytes=std::move(bytes);
     result.data->format = data->format;
     result.data->structured = data->structured;
     result.data->stride = data->stride;

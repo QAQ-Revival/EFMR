@@ -80,6 +80,11 @@ $id=skeleton.pass_id
     auto &page=rt->recordings[cmd].pages.emplace_back();
     page.buffer=reinterpret_cast<VkBuffer>(12);
     page.ptr=memory.data();page.capacity=memory.size();
+    // The inline config is a short record in a 64 KiB uniform binding.
+    Bytes windows(65536);
+    auto &window=rt->recordings[cmd].windows.emplace_back();
+    window.buffer=reinterpret_cast<VkBuffer>(13);
+    window.ptr=windows.data();window.capacity=window.slot=windows.size();
     auto config=buffer(16),mat=buffer(1580),inlinePose=buffer(10);
     GraphicsPipeline shared;
     shared.vs.cb.resize(3);
@@ -130,7 +135,7 @@ $id=skeleton.pass_id
     auto gb=uploadsB.arm(cmd,pass,{3,1,0,2},batch);
     CHECK(ga && gb);
     auto instances=[&](Bound g,u32 i){return get<u32>(page.ptr+g.offset,sizeof(VkDrawIndexedIndirectCommand)*i+4);};
-    auto row=[&](Bound v,size_t r){return get<float>(page.ptr+v.offset,r*16);};
+    auto row=[&](Bound v,size_t r){return get<float>(rt->recordings.at(cmd).page(v.buffer)->ptr+v.offset,r*16);};
     CHECK(instances(*ga,0)==2 && !instances(*ga,1) && !instances(*ga,2));
     auto lateB=call(1,1,3,200);
     CHECK(lateB.poses && lateB.skip && lateB.draws.empty());

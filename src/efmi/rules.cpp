@@ -5,13 +5,22 @@
 #include <charconv>
 #include <cstring>
 #include <fstream>
-#include <nmmintrin.h>
+#include <immintrin.h>
+#include <intrin.h>
 #include <string>
 
 namespace ef {
 namespace fs = std::filesystem;
 using std::string;
 using std::string_view;
+static bool wide_loads() {
+    int id[4];
+    __cpuid(id,1);
+    constexpr int saved=(1<<27)|(1<<28); // OSXSAVE and AVX
+    if ((id[2]&saved)!=saved || (_xgetbv(0)&6)!=6) return false;
+    __cpuidex(id,7,0);
+    return (id[1]&(1<<5))!=0; // AVX2
+}
 // DWORD-at-a-time reads of write-combined GPU apertures serialize PCIe
 // transactions. Read aligned cache lines into ordinary RAM before hashing.
 void copy_mapped(void *to,const void *from,size_t n) {
@@ -19,6 +28,21 @@ void copy_mapped(void *to,const void *from,size_t n) {
     auto *dst=static_cast<unsigned char *>(to);
     const size_t head=std::min(n,(16-(uintptr_t(src)&15))&size_t(15));
     if (head) {std::memcpy(dst,src,head);src+=head;dst+=head;n-=head;}
+    // Device-local mappings complete about twice as many lines per second
+    // when each line needs two loads in place of four.
+    static const bool wide=wide_loads();
+    if (wide && n>=256) {
+        if (uintptr_t(src)&16) {
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(dst),_mm_stream_load_si128((__m128i *)src));
+            src+=16;dst+=16;n-=16;
+        }
+        for (;n>=64;n-=64,src+=64,dst+=64) {
+            const auto a=_mm256_stream_load_si256((__m256i *)src),b=_mm256_stream_load_si256((__m256i *)(src+32));
+            _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst),a);
+            _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst+32),b);
+        }
+        _mm256_zeroupper();
+    }
     for (;n>=64;n-=64,src+=64,dst+=64) {
         auto *in=(__m128i *)src;
         __m128i a=_mm_stream_load_si128(in),b=_mm_stream_load_si128(in+1);

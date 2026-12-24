@@ -28,7 +28,7 @@ View buffer(size_t size) {
 }
 }
 
-void RollingDraws::remember(const View &source,const View &matrices,const View &config,
+void RollingDraws::remember(std::span<const unsigned char> source,const View &matrices,const View &config,
                             const View &palette,const rig::Selection &pose) {
     if (!(word(config.read(),flagsAt)&direction)) return;
     // Freeze just the original rows, including on a reused slot or a
@@ -38,9 +38,8 @@ void RollingDraws::remember(const View &source,const View &matrices,const View &
     entry.palette=palette.data->bytes;
     entry.first=pose.currentRow;
     entry.rows=pose.historyRow-pose.currentRow;
-    auto input=source.read();
-    if (input.size()<basesAt+sizeof(entry.original)) return;
-    copy_mapped(entry.original.data(),input.data()+basesAt,sizeof(entry.original));
+    if (source.size()<basesAt+sizeof(entry.original)) return;
+    copy_mapped(entry.original.data(),source.data()+basesAt,sizeof(entry.original));
     auto values=matrices.read();
     for (u32 i=0;i<2;++i) {
         const auto start=size_t(entry.original[i])*row;

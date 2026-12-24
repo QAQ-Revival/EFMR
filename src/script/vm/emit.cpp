@@ -69,6 +69,8 @@ void Machine::emit(const Instruction &cmd) {
         if (const auto &guard=input->fade;guard && !out->nativeOnly && !drawing &&
             guard->maskSwitch>=0 && guard->maskSlot>=0 && cs.params[guard->maskSwitch]!=0 &&
             slots.ps[guard->maskSlot].original<0 && slots.ps[guard->maskSlot].data && slots.ps[guard->maskSlot].data->image) return;
+        // Packets are large, and most lists that draw at all draw several.
+        if (out->draws.empty()) out->draws.reserve(8);
         auto &packet=out->draws.emplace_back(slots,d,instances,start);
         packet.nonIndexed=nonIndexed;
         capture(packet);

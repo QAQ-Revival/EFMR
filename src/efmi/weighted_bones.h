@@ -19,6 +19,7 @@ struct WeightedImport {
     std::array<std::span<u32>,2> winners;
     u32 lod{},written{};
     PaletteSpare &spare;
+    InstanceWindow *window{};
 };
 bool weighted_bones(Compute &cs,WeightedImport *selection=nullptr);
 }

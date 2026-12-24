@@ -9,6 +9,7 @@ namespace {
 template<class T> T handle(uintptr_t n){return reinterpret_cast<T>(n);}
 u32 writes{},copies{},allocated{};
 VkImageView image{};
+VkDescriptorBufferInfo uniform{};
 }
 
 int main() {
@@ -20,7 +21,8 @@ int main() {
     api.UpdateDescriptorSets=[](VkDevice,u32 count,const VkWriteDescriptorSet *w,u32 n,const VkCopyDescriptorSet *c) {
         for (u32 i=0;i<count;++i) {
             writes|=1u<<w[i].dstBinding;
-            image=w[i].pImageInfo->imageView;
+            if (w[i].pImageInfo) image=w[i].pImageInfo->imageView;
+            if (w[i].pBufferInfo) uniform=*w[i].pBufferInfo;
         }
         for (u32 i=0;i<n;++i) copies|=1u<<c[i].dstBinding;
     };
@@ -133,5 +135,68 @@ int main() {
     many.bindings.front().view.original=DrawSlots::source_slot(DrawSlots::PixelViews,1);
     CHECK(prepare_sets(cmd,state,layout,many,third,nullptr));
     CHECK(writes==0x3ffffff8 && copies==0xc0000007 && third.sets[0].replacement!=first.sets[0].replacement);
+
+    // Every draw brings a new instance record. Only its offset may change,
+    // and the 64 KiB binding behind it reads as zero in any draw order.
+    constexpr size_t slot=65536;
+    Bytes memory(4*slot,0xcd);
+    auto &recording=rt->recordings[cmd];
+    auto &page=recording.windows.emplace_back();
+    page.buffer=handle<VkBuffer>(77);page.ptr=memory.data();page.capacity=memory.size();page.slot=slot;
+    for (size_t i=0;i<4;++i) page.ranges.put(page.ptr,i*slot,slot,{});
+    page.ranges.rewind(true);
+    const Register constants{0,31,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,slot};
+    layout.vs.cb={constants};
+    auto record=[&](unsigned char value) {
+        View v{std::make_shared<Data>()};
+        v.data->stride=16;v.data->bytes=std::make_shared<Bytes>(256,value);
+        DrawSlots one(Slots{});
+        one.bind(DrawSlots::VertexConstants,0,v);
+        BatchDraw draw;
+        writes=0;
+        if (!prepare_sets(cmd,state,layout,one,draw,nullptr) || draw.sets.size()!=1) return BatchDraw::Set{};
+        return draw.sets.front();
+    };
+    const auto r1=record(1);
+    CHECK(r1.replacement && writes==0x80000000 && uniform.buffer==page.buffer && !uniform.offset && uniform.range==slot);
+    const auto r2=record(2);
+    CHECK(r2.replacement==r1.replacement && !writes && r1.offsets==std::vector<u32>{0} && r2.offsets==std::vector<u32>{slot});
+    CHECK(memory[slot]==2 && memory[slot+255]==2 && !memory[slot+256] && !memory[2*slot-1]);
+    CHECK(rt->metrics.streamBytes==512 && recording.pages.empty());
+    // An older set is still known after another one was built in between.
+    BatchDraw other,again;
+    CHECK(prepare_sets(cmd,state,layout,many,other,nullptr) && other.sets[0].replacement!=r1.replacement);
+    CHECK(record(3).replacement==r1.replacement);
+    ++src.version;
+    CHECK(record(4).replacement!=r1.replacement);
+
+    // Image facts belong to one version of the set and of the registries.
+    {
+        auto &images=rt->desc.images;
+        const auto a=handle<VkImage>(200),b=handle<VkImage>(201);
+        images[a]={512,512,1,98,0x1111,1};
+        images[b]={4,4,1,99,0x2222,2};
+        rt->desc.imageViews[src.values[2].image.imageView]={a,0,0,102};
+        const auto other=handle<VkImageView>(50);
+        rt->desc.imageViews[other]={b,29,0,103};
+        ++rt->desc.imageRevision;
+        input[2].sampled2D=true;
+        auto facts=[&] {
+            Input in{};
+            material_bindings(state,layout,in);
+            return in.imageHashes[2];
+        };
+        CHECK(facts()==0x1111 && layout.materialFormats[2]==98);
+        images[a].hash=0x3333;
+        ++rt->desc.imageRevision;
+        CHECK(facts()==0x3333);
+        // A placeholder reports its hash without replacing the format.
+        src.values[2].image.imageView=other;
+        ++src.version;
+        CHECK(facts()==0x2222 && layout.materialFormats[2]==98);
+        images.erase(b);
+        ++rt->desc.imageRevision;
+        CHECK(!facts());
+    }
     std::cout<<"preserved incompatible slots and compatible game views\n";
 }

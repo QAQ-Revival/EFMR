@@ -44,6 +44,7 @@ ef::View game_view(Bound b,VkDeviceSize length,u32 stride,int id,const CommandSt
             return {data,0,size_t(length),int16_t(id)};
         }
     }
+    data->gameMemory=true;
     data->mapped=[b,length,serial] {
         auto current=rt->buffers.find(b.buffer);
         if (current==rt->buffers.end() || current->second.serial!=serial) return std::span<const unsigned char>{};

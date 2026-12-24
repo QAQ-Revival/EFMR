@@ -2,16 +2,14 @@
 #include "scripts.h"
 #include "draw_match.h"
 #include "efmi/core_kernels.h"
-#include "syntax.h"
+#include "symbols.h"
 #include "rig/identity.h"
 #include "menu/controller.h"
 #include "palette.h"
 #include <climits>
-#include <deque>
 #include <map>
 
 namespace ef::script {
-using Id = u32;
 constexpr Id none = 0;
 
 enum class Code : unsigned char {
@@ -198,14 +196,6 @@ struct Preset {
     std::unordered_set<const Instruction *> sources;
     bool excluded{};
 };
-struct Symbol {
-    string name;
-    float val{},persistBase{};
-    Id alias{};
-    View resource;
-    bool assigned{},persist{};
-    bool savedValue{},savedBinding{},passId{},hasDefault{};
-};
 // A scalar variable that some expression reads but nothing can ever set:
 // no declaration, assignment or runtime output. It always reads as zero.
 struct UnprovidedRead {
@@ -230,7 +220,7 @@ struct Program {
     Statistics stats;
     fs::path userConfig;
     std::unordered_map<string,Id> names;
-    std::deque<Symbol> symbols{Symbol{}};
+    Symbols symbols;
     std::vector<Expr> exprs{Expr{}};
     std::vector<Transfer> transfers;
     std::vector<Address> textureChecks;
@@ -289,8 +279,17 @@ struct Program {
 
     Id intern(string n) {
         auto [it,added]=names.try_emplace(n,Id(symbols.size()));
-        if (added) symbols.push_back({std::move(n)});
+        if (added) symbols.push_back(std::move(n));
         return it->second;
+    }
+    // One member of a register family, for an index known only at run time.
+    std::unordered_map<Id,std::vector<Id>> elements;
+    Id element(Id family,unsigned index) {
+        auto &ids=elements[family];
+        if (ids.empty()) ids.resize(symbols[family].slot);
+        auto &id=ids[index];
+        if (!id) id=intern(symbols[family].name+std::to_string(index));
+        return id;
     }
     Id expr(Expr e) { exprs.push_back(e); return Id(exprs.size()-1); }
 };

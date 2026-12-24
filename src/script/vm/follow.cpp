@@ -18,10 +18,10 @@ void Machine::follow_anchor(Id id) {
     // Shadow and colour passes draw the same record. Keep the first per frame.
     if (anchor.frame==frameNo) return;
     const auto window=source(op.window);
-    const auto bytes=window.data && !window.data->image?window.read():std::span<const unsigned char>{};
-    if (bytes.size()<InstanceWindow::size) throw Fault{"unreadable follow anchor"};
+    const auto bytes=window.data && !window.data->image?record_bytes(window):std::span<const unsigned char>{};
+    if (bytes.empty()) throw Fault{"unreadable follow anchor"};
     float rows[InstanceWindow::size/sizeof(float)];
-    copy_mapped(rows,bytes.data(),sizeof(rows));
+    std::memcpy(rows,bytes.data(),sizeof(rows));
     std::memcpy(anchor.root.data(),rows+currentRoot*4,12);
     std::memcpy(anchor.previous.data(),rows+previousRoot*4,12);
     anchor.scale=scale;
@@ -63,8 +63,8 @@ void Machine::follow(Id id) {
     if (count>256) throw Fault{"follow instance count"};
     auto window=source(op.window);
     if (!window.data || window.data->image) throw Fault{"unreadable follow window"};
-    const auto bytes=window.read();
     const auto size=size_t(count)*InstanceWindow::size;
+    const auto bytes=count==1?record_bytes(window):window.read();
     if (bytes.size()<size) throw Fault{"short follow window"};
     struct Move {u32 record;float scale;const Candidate *owner;};
     std::array<Move,256> moves;
@@ -92,7 +92,7 @@ void Machine::follow(Id id) {
     if (!moved) return;
     // Keep every record so one packet draws all instances in their original order.
     window.length=size;
-    auto output=window.copy();
+    auto output=copy_input(window);
     const auto target=output.write();
     if (target.size()!=size) throw Fault{"unreadable follow window"};
     for (size_t m=0;m<moved;++m) {

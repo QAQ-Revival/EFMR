@@ -51,9 +51,8 @@ bool Replay::collect(const vk::GraphicsPipeline &g,const vk::CommandState &s,con
         if (it!=r.buffers.end()) return offset<=it->second.bytes && bytes<=it->second.bytes-offset &&
             (!storage || it->second.frozenStorage) && hold(it->second.owner);
         if (!local || (storage && !r.storageUploads.contains({key,offset,bytes}))) return false;
-        return std::any_of(recording.pages.begin(),recording.pages.end(),[&](const auto &page) {
-            return page.buffer==key && page.memory && offset<=page.used && bytes<=page.used-offset;
-        });
+        const auto *page=recording.page(key);
+        return page && page->memory && offset<=page->used && bytes<=page->used-offset;
     };
     auto range=[&](VkDescriptorBufferInfo info,u32 dynamic,bool storage=false) {
         const auto alignment=storage?r.storageAlignment:r.uniformAlignment;

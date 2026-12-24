@@ -84,6 +84,22 @@ void recycle_palette(Data &dst,PaletteSpare &spare) {
     slot.prefix=prefix;
 }
 
+bool pose_config(std::span<const unsigned char> config,std::span<unsigned char> output,bool rolling,
+                 u32 current,u32 rows,size_t target) {
+    const size_t length=rolling?InstanceWindow::size:64;
+    if (config.size()<length || output.size()<length) return false;
+    copy_mapped(output.data(),config.data(),length);
+    if (rolling) for (size_t i=0;i<2;++i) {
+        u32 value;
+        memcpy(&value,output.data()+80+4*i,sizeof(value));
+        if (value>=1536) value=current+(i?rows:0);
+        const auto at=target+80+4*i;
+        if (at+sizeof(value)>output.size()) return false;
+        memcpy(output.data()+at,&value,sizeof(value));
+    }
+    return true;
+}
+
 namespace {
 // Validate both poses and the entire remap before acquiring the writable
 // view. The compute fallback and subsequent draws share this palette.
@@ -243,14 +259,10 @@ bool core_dispatch(CoreKernel kernel,Compute &c,InstanceWindow *window,std::stri
         } else if (kernel==CoreKernel::ConfigRolling || kernel==CoreKernel::ConfigConstant) {
             const bool rolling=kernel==CoreKernel::ConfigRolling;
             Buffer config(c.cb[0],rolling?window:nullptr), dst(c.uav[0],true);
-            const size_t first=size_t(x(1))*16, length=rolling?256:64;
-            if (config.bytes.size()<first+length || dst.output.size()<length) throw Invalid{};
-            copy_mapped(dst.output.data(),config.bytes.data()+first,length);
-            if (rolling) for (size_t i=0;i<2;++i) {
-                u32 value = dst.at<u32>(20+i);
-                if (value >= 1536) value = x(0)+(i?x(3):0);
-                dst.put<u32>(size_t(x(2))*4+20+i,value);
-            }
+            const size_t first=size_t(x(1))*16;
+            if (config.bytes.size()<first) throw Invalid{};
+            return pose_config(config.bytes.subspan(first),dst.output,rolling,rolling?x(0):0,rolling?x(3):0,
+                               rolling?size_t(x(2))*16:0);
         } else if (kernel==CoreKernel::SetShape) {
             Buffer values(c.uav[3],true);
             values.put<float>(size_t(x(0))+x(0)/127,p[1]);

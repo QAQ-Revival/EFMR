@@ -29,6 +29,14 @@ private:
     Sample current{};
     std::array<Sample,6> history{};
     U next{},used{};
+    std::vector<U> known;
+    // A mesh whose passes always differ, such as one with a deliberately
+    // different outline, says nothing new after its first report.
+    bool unreported(U mesh) {
+        if (known.size()>=64 || std::find(known.begin(),known.end(),mesh)!=known.end()) return false;
+        known.push_back(mesh);
+        return true;
+    }
     void compare() {
         std::sort(passes.begin(),passes.end(),[](const Pass &a,const Pass &b) {
             if (a.key()!=b.key()) return a.key()<b.key();
@@ -83,7 +91,8 @@ public:
         }
         current.multi=multi;
         const bool change=current.focusChange || current.rateChange;
-        const bool firstMismatch=current.mismatches && (!lastMismatch || frame-lastMismatch>=240);
+        const bool firstMismatch=current.mismatches && (!lastMismatch || frame-lastMismatch>=240) &&
+            unreported(current.example);
         if (firstMismatch) lastMismatch=frame;
         if (change) remaining=64;
         if (remaining || firstMismatch) {

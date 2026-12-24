@@ -121,6 +121,18 @@ int main() {
         CHECK(trace.finish(frame,'P',record)==(frame==14));
     }
     CHECK(timeline.back().rateChange && !timeline.back().multi);
+    {
+        // A lasting mismatch asks for draw samples once, another mesh again.
+        ef::FrameTrace lasting;
+        auto finish=[&](unsigned frame,unsigned mesh) {
+            lasting.present(false);
+            lasting.pass(5,mesh,20,101,false);
+            lasting.pass(5,mesh,20,102,true);
+            return lasting.finish(frame,'P',[](const auto &){});
+        };
+        CHECK(finish(1,9) && !finish(2,9) && !finish(300,9) && !finish(301,9));
+        CHECK(finish(302,10) && !finish(303,11) && finish(542,11) && !finish(900,10));
+    }
     ef::Slots model;
     model.wideBlend=true;
     model.ib=allocate(4);model.ib.data->stride=2;
@@ -176,6 +188,18 @@ int main() {
     CHECK(ranges.put(page.data(),256,768,seed)==768);
     ranges.rewind();
     CHECK(ranges.put(page.data(),0,1024,{})==1024 && page[256]==0 && page[0]==0);
+    {
+        // Slots of one size keep what they hold, used this time or not.
+        ef::UploadRanges slots;
+        page.fill(255);
+        for (size_t i=0;i<4;++i) CHECK(slots.put(page.data(),i*256,256,seed)==256);
+        slots.rewind(true);
+        CHECK(slots.put(page.data(),0,256,seed)==64);
+        slots.rewind(true);
+        const ef::Bytes little(8,9);
+        for (size_t i=0;i<4;++i) CHECK(slots.put(page.data(),i*256,256,little)==64);
+        for (size_t i=0;i<1024;++i) CHECK(page[i]==(i%256<8?9:0));
+    }
     {
         ef::UploadRanges history;
         ef::Bytes gpu(8192,0xcd),source(4097,7);

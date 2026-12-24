@@ -22,25 +22,30 @@ void reset_recording(VkCommandBuffer cmd, bool free) {
     it->second.scene.reset();
     it->second.pins.clear();
     it->second.snapshots.clear();
-    for (auto &p:it->second.pages) {
+    for (auto *pages:{&it->second.pages,&it->second.windows}) for (auto &p:*pages) {
         const auto history=p.ranges.memory();
         if (free) {
             api.UnmapMemory(rt->device,p.memory);
             api.DestroyBuffer(rt->device,p.buffer,nullptr);
             api.FreeMemory(rt->device,p.memory,nullptr);
         } else {
-            p.ranges.rewind();
+            p.ranges.rewind(p.slot!=0);
             p.used=0;
         }
         if (history) rt->mirrors.account(history,free?0:p.ranges.memory());
     }
+    for (auto &entry:it->second.freeWindow) entry.second=0;
     if (free) rt->recordings.erase(it);
 }
 
 Bound stream(VkCommandBuffer cmd,std::span<const unsigned char> data,size_t minimum,bool compare) {
     if (data.empty() && !minimum) return {};
-    auto &pages=rt->recordings[cmd].pages;
+    auto &recording=rt->recordings[cmd];
     const size_t size=(std::max(minimum,data.size())+255)&~size_t(255);
+    // Uniform bindings only. Palettes come in many sizes, and a page for each
+    // would cost more memory than it saves in clearing.
+    const bool window=minimum>=4096 && minimum<=65536 && data.size()<=minimum/8;
+    auto &pages=window?recording.windows:recording.pages;
     auto put=[&](Page &p) {
         Bound b{p.buffer,p.used};
         const auto history=p.ranges.memory();
@@ -55,9 +60,22 @@ Bound stream(VkCommandBuffer cmd,std::span<const unsigned char> data,size_t mini
         p.used+=size;
         return b;
     };
-    for (auto &p:pages) if (size<=p.capacity-p.used) return put(p);
+    size_t *first=nullptr;
+    if (window) {
+        auto &known=recording.freeWindow;
+        auto it=std::find_if(known.begin(),known.end(),[&](const auto &entry){return entry.first==size;});
+        if (it==known.end()) it=known.insert(known.end(),{size,0});
+        first=&it->second;
+    }
+    for (size_t i=first?*first:0;i<pages.size();++i) {
+        auto &p=pages[i];
+        if ((window && p.slot!=size) || size>p.capacity-p.used) continue;
+        if (first) *first=i;
+        return put(p);
+    }
     Page p;
     p.capacity=std::max<size_t>(size,1024*1024);
+    if (window) p.slot=size;
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size=p.capacity;
     info.usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|
@@ -77,6 +95,7 @@ Bound stream(VkCommandBuffer cmd,std::span<const unsigned char> data,size_t mini
         if (api.BindBufferMemory(d,p.buffer,p.memory,0)!=VK_SUCCESS ||
             api.MapMemory(d,p.memory,0,p.capacity,0,reinterpret_cast<void **>(&p.ptr))!=VK_SUCCESS) break;
         pages.push_back(std::move(p));
+        if (first) *first=pages.size()-1;
         return put(pages.back());
     }
     api.DestroyBuffer(d,p.buffer,nullptr);
@@ -89,8 +108,13 @@ Bound snapshot(VkCommandBuffer cmd,const ef::View &v,size_t minimum,bool readOnl
     if (!v.data || bytes.empty()) return {};
     if (v.data->mapped || bytes.size()<4096) return stream(cmd,bytes,minimum);
     auto &record=rt->recordings[cmd];
-    auto key=std::make_tuple(v.data.get(),v.data->revision,v.offset,bytes.size(),minimum,readOnly);
-    if (auto found=record.snapshots.find(key);found!=record.snapshots.end() && !found->second.source.expired()) {
+    // Known contents stay valid under any wrapper. Other bytes are only the
+    // same while this version of their owner exists.
+    const auto content=v.data->content;
+    auto key=std::make_tuple(content?nullptr:v.data.get(),content?content:v.data->revision,
+                             v.offset,bytes.size(),minimum,readOnly);
+    if (auto found=record.snapshots.find(key);found!=record.snapshots.end() &&
+        (content || !found->second.source.expired())) {
         ++rt->metrics.cacheHits;
         return found->second.bound;
     }

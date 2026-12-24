@@ -58,7 +58,8 @@ bool weighted_bones(Compute &cs,WeightedImport *selection) {
     const auto &src=cs.inputs[0],&map=cs.inputs[1],&dst=cs.uav[0];
     if (!src.data || !dst.data || dst.data->mapped || dst.data==src.data || dst.data==map.data ||
         (src.data->stride && src.data->stride!=row) || (dst.data->stride && dst.data->stride!=row)) return false;
-    const auto config=cs.cb[0].read();
+    const auto &window=cs.cb[0];
+    const auto config=selection && selection->window?selection->window->read(window):window.read();
     if (config.size()<88) return false;
     u32 base[2];
     copy_mapped(base,config.data()+80,sizeof(base));

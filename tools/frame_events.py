@@ -9,6 +9,7 @@ VM_TOTALS = {
                                 "recycled": "identity_recycled"},
     "native rig totals ": {"imports": "bone_imports", "reused": "bone_reuses", "rejected": "bone_rejected",
                            "retained": "bone_retained"},
+    "native vertex totals ": {"reads": "vertex_reads", "shared": "vertex_shared", "MiB": "vertex_mib"},
 }
 VM_FIELDS = tuple(name for group in VM_TOTALS.values() for name in group.values())
 MATERIAL_COUNTS = {

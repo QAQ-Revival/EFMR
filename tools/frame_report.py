@@ -79,6 +79,7 @@ def add_line(row, line):
         row["clock"] = clock[1] if clock else "?"
         copy_values(row, numbers(line), {
             "frames": "frames", "seconds": "seconds", "hash": "hash_ms_f", "script": "script_ms_f",
+            "inputs": "inputs_ms_f", "vertices(included)": "vertices_included_ms_f",
             "binding": "binding_ms_f", "shader(included)": "shader_included_ms_f", "UI": "ui_ms_f",
             "uploadKB": "upload_kb_f", "constantKB": "constant_kb_f", "storageKB": "storage_kb_f",
             "bufferRefs": "buffer_refs", "refKB": "ref_kb_f",

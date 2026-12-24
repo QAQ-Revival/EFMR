@@ -5,14 +5,29 @@
 #include <cstring>
 
 namespace ef::script {
+// A resource in an expression reads as its filter index. The convention
+// reserves negative zero for an unbound slot.
+float Machine::read_filter(Id id) {
+    auto &v=view(id);
+    if (!v) return -0.f;
+    if (v.data && v.data->filterLookup) {
+        v.filter=v.data->filterLookup();
+        v.data->filterLookup={};
+    }
+    if (input && v.data && !v.data->image && !program.bufferRules.empty())
+        return program.buffer_filter(*v.data,input->arguments(),v.filter);
+    return v.filter;
+}
+
 float Machine::read(Id id) {
     auto &s=program.symbols[id];
+    if (s.kind==Name::Scalar) return s.passId?pose_pass():s.val;
+    if (s.kind==Name::Parameter) return cs.params[s.slot];
+    if (names_view(s.kind)) return read_filter(id);
     const auto &n=s.name;
-    // The resource filter convention reserves negative zero for an
-    // unbound slot. Numeric equality still treats both zeros as equal.
+    // Numeric equality still treats both zeros as equal.
     if (n.empty() || n=="null") return -0.0f;
     if (n=="false" || n=="iniparams") return 0;
-    if (n.front()=='$' || n.front()=='#') return s.passId?pose_pass():s.val;
     if (n.starts_with("skeleton.")) {
         if (n=="skeleton.pass_id") return pose_pass();
         if (n=="skeleton.slot" && input && poseSlot) return float(*poseSlot);
@@ -86,20 +101,8 @@ float Machine::read(Id id) {
     if (n=="cursor_y") return frame.cursorY;
     if (n=="cursor_window_x" || n=="cursor_screen_x") return frame.cursorX*frame.width;
     if (n=="cursor_window_y" || n=="cursor_screen_y") return frame.cursorY*frame.height;
-    auto i=param_index(n);
-    if (i>=0) return cs.params[i];
-    if (n=="ib" || n=="this" || n.starts_with("resource") || n.starts_with("vb") ||
-        n.starts_with("ps-") || n.starts_with("vs-") || n.starts_with("cs-") || n.starts_with("gs-t")) {
-        auto &v=view(id);
-        if (!v) return -0.f;
-        if (v.data && v.data->filterLookup) {
-            v.filter=v.data->filterLookup();
-            v.data->filterLookup={};
-        }
-        if (input && v.data && !v.data->image && !program.bufferRules.empty())
-            return program.buffer_filter(*v.data,input->arguments(),v.filter);
-        return v.filter;
-    }
+    if (n.starts_with("vb") || n.starts_with("ps-") || n.starts_with("vs-") || n.starts_with("cs-") || n.starts_with("gs-t"))
+        return read_filter(id);
     if (n=="nan") return NAN;
     if (n=="inf") return INFINITY;
     throw Fault{"unknown operand "+n.substr(0,48)};
@@ -108,8 +111,8 @@ void Machine::set(Id id,float value) {
     if (menuTransaction && !std::isfinite(value)) throw Fault{"invalid menu value"};
     auto &s=program.symbols[id];
     if (s.passId) return;
-    int k=param_index(s.name);
-    if (k>=0) {
+    if (s.kind==Name::Parameter) {
+        const auto k=s.slot;
         if (std::bit_cast<u32>(cs.params[k])==std::bit_cast<u32>(value)) return;
         if (out && !paramsSaved) {savedParams=cs.params;paramsSaved=true;}
         cs.params[k]=value;
@@ -224,14 +227,13 @@ float Machine::query(const Expr &e) {
     throw Fault{"query "+method};
 }
 
-float Machine::eval(Id id) {
-    const auto &e=program.exprs[id];
+float Machine::evaluate(const Expr &e) {
     switch(e.op) {
     case Code::Num: return e.value;
     case Code::Scalar: return program.symbols[e.a].val;
     case Code::Value: return read(e.a);
     case Code::Identity: {
-        if (program.symbols[e.a].name.starts_with("commandlist")) return target(e.a)!=e.a || (program.lists.contains(e.a) && !program.lists.at(e.a).code.empty());
+        if (program.symbols[e.a].kind==Name::CommandList) return target(e.a)!=e.a || (program.lists.contains(e.a) && !program.lists.at(e.a).code.empty());
         auto &v=view(e.a,e.b);
         if (!v.data) return bool(v);
         // REF shares an identity. COPY gets a new one even when its bytes

@@ -12,6 +12,7 @@ VkResult VKAPI_CALL onCreateImage(VkDevice d,const VkImageCreateInfo *info,const
     if (r==VK_SUCCESS && d==active.load() && info->imageType==VK_IMAGE_TYPE_2D &&
         (info->usage&(VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))) {
         std::unique_lock lock(rt->guard);
+        ++rt->desc.imageRevision;
         auto &entry=rt->desc.images[*image];
         entry={info->extent.width,info->extent.height,info->mipLevels,ef::dxgi_format(info->format),0,++rt->nextResource};
         entry.layers=info->arrayLayers;
@@ -29,6 +30,7 @@ VkResult VKAPI_CALL onCreateImageView(VkDevice d,const VkImageViewCreateInfo *in
     if (r==VK_SUCCESS && d==active.load() && (info->viewType==VK_IMAGE_VIEW_TYPE_2D ||
         (info->viewType==VK_IMAGE_VIEW_TYPE_2D_ARRAY && (range.aspectMask&(VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT))))) {
         std::unique_lock lock(rt->guard);
+        ++rt->desc.imageRevision;
         rt->desc.imageViews[*view]={info->image,ef::dxgi_format(info->format),range.baseMipLevel,
             ++rt->nextResource,range.baseArrayLayer,range.layerCount,range.levelCount,info->components};
     }
@@ -42,6 +44,7 @@ void VKAPI_CALL onDestroyImage(VkDevice d,VkImage img,const VkAllocationCallback
     if (d==active.load()) {
         std::unique_lock lock(rt->guard);
         if (auto it=rt->desc.images.find(img);it!=rt->desc.images.end()) {
+            ++rt->desc.imageRevision;
             for (auto &level:it->second.uploads) invalidate(level);
             rt->desc.images.erase(it);
         }
@@ -49,7 +52,11 @@ void VKAPI_CALL onDestroyImage(VkDevice d,VkImage img,const VkAllocationCallback
     api.DestroyImage(d,img,a);
 }
 void VKAPI_CALL onDestroyImageView(VkDevice d,VkImageView v,const VkAllocationCallbacks *a) {
-    if (d==active.load()) {std::unique_lock lock(rt->guard);rt->desc.imageViews.erase(v);}
+    if (d==active.load()) {
+        std::unique_lock lock(rt->guard);
+        ++rt->desc.imageRevision;
+        rt->desc.imageViews.erase(v);
+    }
     api.DestroyImageView(d,v,a);
 }
 // Most uploads need only a location and checksum. Retain a bounded window
@@ -137,6 +144,7 @@ static void track_texture_upload(VkBuffer buffer,VkImage image,u32 count,const a
     // A streamed view can start at a matching sublevel. Retain that level
     // and its tail, without copying the larger levels of the backing image.
     u32 keepFrom=im.mips;
+    ++rt->desc.imageRevision;
     if (im.sampledUpload) for (u32 i=0;i<im.mips;++i) {
         if (rt->scripts.reads_game_texture(std::max(1u,im.width>>i),std::max(1u,im.height>>i))) {
             keepFrom=i;
@@ -201,6 +209,7 @@ static void discard_image_upload(VkImage image,u32 count,const auto *regions) {
     if (it==rt->desc.images.end() || !it->second.sampledUpload) return;
     auto &im=it->second;
     ++im.revision;
+    ++rt->desc.imageRevision;
     for (u32 i=0;i<count;++i) {
         const auto &region=regions[i];
         u32 first,levels=1;

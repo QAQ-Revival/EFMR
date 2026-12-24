@@ -4,20 +4,6 @@
 #include <cmath>
 
 namespace ef::script {
-namespace {
-bool read_records(const View &view,std::span<rig::Observation> records) {
-    if (!view.data || view.data->image || records.empty()) return false;
-    const auto bytes=view.read();
-    constexpr auto stride=InstanceWindow::size;
-    if (bytes.size()<(records.size()-1)*stride+15*sizeof(float)) return false;
-    for (size_t i=0;i<records.size();++i) {
-        auto &position=records[i].position.emplace();
-        copy_mapped(position.data(),bytes.data()+i*stride+12*sizeof(float),3*sizeof(float));
-    }
-    return true;
-}
-}
-
 void Machine::lookup_records(Id layout,std::span<rig::Observation> records,std::span<rig::Identity> result) const {
     const auto pool=identities.find(layout);
     if (pool==identities.end()) return;
@@ -28,7 +14,7 @@ void Machine::lookup_records(Id layout,std::span<rig::Observation> records,std::
         item={};
 }
 
-std::optional<Machine::RoutedInstance> Machine::lookup_instance(Id layout,Id config,u32 ordinal) const {
+std::optional<Machine::RoutedInstance> Machine::lookup_instance(Id layout,Id config,u32 ordinal) {
     const auto count=input->instances;
     if (!config || !input->resolve || ordinal>=count || count>rig::IdentityPool::limit) return {};
     const auto original=input->resolve(program.symbols[config].name);

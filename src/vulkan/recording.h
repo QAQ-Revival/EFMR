@@ -14,6 +14,7 @@ struct Page {
     VkDeviceMemory memory{};
     unsigned char *ptr{};
     size_t capacity{}, used{};
+    size_t slot{}; // size of every allocation in a window page
     ef::UploadRanges ranges;
 };
 struct Recording {
@@ -42,10 +43,14 @@ struct Recording {
     };
     struct Bank {
         VkDescriptorPool pool{};
-        u32 remaining{};
-        uint64_t version{};
-        VkDescriptorSet last{};
-        std::vector<Replacement> replacements;
+        u32 remaining{},next{};
+        struct Built {
+            uint64_t version{};
+            VkDescriptorSet set{};
+            std::vector<Replacement> replacements;
+        };
+        // Characters alternate within a pass while each keeps its palette.
+        std::array<Built,8> built;
     };
     struct Effects {
         std::shared_ptr<const std::array<float,1024>> params;
@@ -58,6 +63,15 @@ struct Recording {
     std::unordered_map<VkDescriptorSetLayout,Bank> setPools;
     std::vector<std::shared_ptr<void>> pins;
     std::vector<Page> pages;
+    // Short records in a large binding whose tail has to read as zero. Every
+    // slot of such a page has one size, whatever order the draws arrive in.
+    // Only the last record has to be cleared, not the whole binding.
+    std::vector<Page> windows;
+    std::vector<std::pair<size_t,size_t>> freeWindow; // slot size, first page with room
+    const Page *page(VkBuffer buffer) const {
+        for (const auto *list:{&pages,&windows}) for (const auto &p:*list) if (p.buffer==buffer) return &p;
+        return nullptr;
+    }
     std::map<std::tuple<VkBuffer,VkDeviceSize,VkDeviceSize,VkFormat,uint64_t>,VkBufferView> texelViews;
     std::vector<VkDescriptorPool> descriptors;
 };

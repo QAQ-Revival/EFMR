@@ -7,65 +7,60 @@ namespace ef::script {
 // retain their own allocation, wrapping and expiration rules.
 Id Machine::indexed_slot(Id id,Id index) {
     if (!index) return id;
-    const auto &name=program.symbols[id].name;
-    unsigned limit;
-    if (name=="ps-t" || name=="vs-t" || name=="cs-t" || name=="gs-t") limit=128;
-    else if (name=="vb" || name=="vs-cb" || name=="ps-cb" || name=="cs-cb" || name=="cs-u") limit=16;
-    else if (name=="o") limit=8;
-    else return id;
+    const auto &family=program.symbols[id];
+    if (family.kind!=Name::SlotArray) return id;
     auto value=eval(index);
-    if (!(value>=0 && value<limit)) return none;
-    return program.intern(name+std::to_string(unsigned(value)));
+    if (!(value>=0 && value<family.slot)) return none;
+    return program.element(id,unsigned(value));
 }
 
 View &Machine::view(Id id,Id index,bool assign) {
     id=target(id);
-    const auto &name=program.symbols[id].name;
-    if (!id) return program.symbols[0].resource;
-    if (name=="skeleton.palette") {
+    auto &symbol=program.symbols[id];
+    if (!id) return symbol.resource;
+    switch (symbol.kind) {
+    case Name::Palette:
         if (assign || !input || !palette) throw Fault{"missing native palette"};
         return palette;
-    }
-    if (name=="skeleton.config") {
+    case Name::PoseConfig:
         if (assign || !input || !palette) throw Fault{"missing native instance"};
         return skeleton_config();
-    }
-    if (name.starts_with(materialPrefix)) {
+    case Name::Material:
         if (assign || !input) throw Fault{"invalid material read"};
         if (!native) native.emplace();
-        return native->texture(SV(name).substr(materialPrefix.size()));
+        return native->texture(SV(symbol.name).substr(materialPrefix.size()));
+    default: break;
     }
     if (index) {
         auto resolved=indexed_slot(id,index);
         if (resolved!=id) return view(resolved,0,assign);
         return pool_item(id,pool_index(id,eval(index),assign));
     }
-    if (name.starts_with("resource")) {
-        if (!program.symbols[id].assigned) init_view(id);
-        return program.symbols[id].resource;
-    }
-    if (name=="this" && checkedTexture.id) {
+    View *result=nullptr;
+    const size_t i=symbol.slot;
+    switch (symbol.kind) {
+    case Name::Resource:
+        if (!symbol.assigned) init_view(id);
+        return symbol.resource;
+    case Name::This:
+        if (!checkedTexture.id) return symbol.resource;
         if (checkedTexture.element) return pool_item(checkedTexture.id,*checkedTexture.element);
         return view(checkedTexture.id,0,assign);
+    case Name::ComputeViews: computeTouched=true;return cs.inputs[i];
+    case Name::ComputeOutputs: computeTouched=true;return cs.uav[i];
+    case Name::ComputeConstants: computeTouched=true;return cs.cb[i];
+    case Name::ComputeOther: computeTouched=true;return symbol.resource;
+    case Name::Indices: result=&slots.ib;break;
+    case Name::Vertices: result=&slots.vb[i];break;
+    case Name::VertexConstants: result=&slots.vsCB[i];break;
+    case Name::PixelConstants: result=&slots.psCB[i];break;
+    case Name::VertexViews: result=&slots.vs[i];break;
+    case Name::PixelViews: result=&slots.ps[i];break;
+    case Name::Output: case Name::Depth: result=&targets[i];break;
+    default: return symbol.resource;
     }
-    if (name.starts_with("cs-")) {
-        computeTouched=true;
-        if (auto i=slot(name,"cs-t",128);i>=0) return cs.inputs[i];
-        if (auto i=slot(name,"cs-u",16);i>=0) return cs.uav[i];
-        if (auto i=slot(name,"cs-cb",16);i>=0) return cs.cb[i];
-    }
-    View *result=nullptr;
-    if (name=="ib") result=&slots.ib;
-    else if (auto i=slot(name,"vb",16);i>=0) result=&slots.vb[i];
-    else if (auto i=slot(name,"vs-cb",16);i>=0) result=&slots.vsCB[i];
-    else if (auto i=slot(name,"ps-cb",16);i>=0) result=&slots.psCB[i];
-    else if (auto i=slot(name,"vs-t",128);i>=0) result=&slots.vs[i];
-    else if (auto i=slot(name,"ps-t",128);i>=0) result=&slots.ps[i];
-    else if (name=="od") result=&targets[8];
-    else if (auto i=slot(name,"o",8);i>=0) result=&targets[i];
-    if (!result) return program.symbols[id].resource;
     if (result->original==-1 && !result->data) {
-        if (input && input->resolve) *result=input->resolve(name);
+        if (input && input->resolve) *result=input->resolve(symbol.name);
         if (!*result) result->original=-2;
     }
     return *result;
@@ -110,10 +105,31 @@ void Machine::bind(const Transfer &transfer) {
     assign(transfer,std::move(value));
 }
 
+std::span<const unsigned char> Machine::record_bytes(View window,size_t record) {
+    const auto size=window.size();
+    if (record>=size/InstanceWindow::size) return {};
+    window.offset+=record*InstanceWindow::size;
+    window.length=InstanceWindow::size;
+    return instance.read(window);
+}
+
+View Machine::copy_input(const View &v) {
+    if (!out || !v.data || !v.data->mapped) return v.copy();
+    if (v.size()==InstanceWindow::size) {
+        const auto bytes=instance.read(v);
+        if (bytes.empty()) return {};
+        return v.copy(std::make_shared<Bytes>(bytes.begin(),bytes.end()));
+    }
+    if (v.size()<FrameStreams::minimum) return v.copy();
+    VertexTimer timer{program.stats};
+    auto shared=streams.copy(v,frameNo,program.stats);
+    return shared?shared:v.copy();
+}
+
 void Machine::assign(const Transfer &transfer,View value,std::optional<int> element) {
     auto to=transfer.to;
     if (!value && transfer.unlessNull) return;
-    if (checkedTexture.id && program.symbols[to.name].name=="this") {
+    if (checkedTexture.id && program.symbols[to.name].kind==Name::This) {
         to.name=checkedTexture.id;
         if (checkedTexture.element) element=write_element(to.name,*checkedTexture.element,false);
     }
@@ -147,8 +163,8 @@ void Machine::assign(const Transfer &transfer,View value,std::optional<int> elem
         if (out && d->image && src.gamePixels) imageCopies.push_back({value.data,d});
         value=View{std::move(d)};
     }
-    if (!value && transfer.from.name && (program.symbols[to.name].name=="ib" ||
-        program.symbols[to.name].name.starts_with("vb")) && program.symbols[transfer.from.name].name.starts_with("resource") &&
+    if (!value && transfer.from.name && (program.symbols[to.name].kind==Name::Indices ||
+        program.symbols[to.name].name.starts_with("vb")) && program.symbols[transfer.from.name].kind==Name::Resource &&
         !program.declarations.contains(transfer.from.name)) throw Fault{"unknown geometry resource"};
     View &dst=element?pool_item(to.name,*element):view(to.name,to.index,true);
     if (&dst==&program.symbols[none].resource) return;
@@ -156,13 +172,13 @@ void Machine::assign(const Transfer &transfer,View value,std::optional<int> elem
     // own interpretation of those bytes, including a sampled sRGB view
     // or a differently formatted texel buffer over the same window.
     if (value.data && (value.data->image || (!transfer.copy && (value.data->texelViewSerial ||
-        program.symbols[to.name].name.starts_with("resource") || program.symbols[to.name].name.starts_with("pool"))))) {
+        program.symbols[to.name].kind==Name::Resource || program.symbols[to.name].name.starts_with("pool"))))) {
         auto it=program.declarations.find(target(to.name));
         if (it!=program.declarations.end() && it->second.viewFormat)
             value.viewFormat=it->second.viewFormat;
     }
     if (transfer.copy && value) {
-        value=value.copy();
+        value=copy_input(value);
         if (!value) throw Fault{"unreadable copy"};
         auto it=program.declarations.find(target(to.name));
         if (it!=program.declarations.end()) {
@@ -193,6 +209,6 @@ void Machine::assign_binding(Id id,View &dst,View value) {
         }
     }
     dst=std::move(value);
-    if (program.symbols[id].name.starts_with("resource")) program.symbols[id].assigned=true;
+    if (auto &named=program.symbols[id];named.kind==Name::Resource) named.assigned=true;
 }
 } // namespace ef::script

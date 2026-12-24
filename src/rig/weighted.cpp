@@ -51,7 +51,7 @@ Selection WeightedPalette::update(const Layout &layout,const Input &in,Compute &
     }
     if (slot.scale && slot.scale!=scale) return {Status::Fallback,"mixed-weight-scales"};
     auto all=std::span(slot.winners);
-    WeightedImport selection{table,{all.first(layout.bones),all.last(layout.bones)},in.lod,0,spare};
+    WeightedImport selection{table,{all.first(layout.bones),all.last(layout.bones)},in.lod,0,spare,in.window};
     cs.groups={u32((table.targets.size()+63)/64),1,1};
     cs.params[0]=float(table.targets.size());
     cs.params[1]=float(table.columns);
