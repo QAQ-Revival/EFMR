@@ -215,6 +215,8 @@ struct Options {
     fs::path game, dll, launcher;
     std::string request;
     std::vector<std::wstring> arguments;
+    // Loaded after the runtime, in order. The game runs without one that fails.
+    std::vector<fs::path> companions;
 };
 
 bool parse(int argc, wchar_t **argv, Options &options) {
@@ -225,6 +227,7 @@ bool parse(int argc, wchar_t **argv, Options &options) {
         else if (key == L"--dll") options.dll = value;
         else if (key == L"--launch") options.launcher = value;
         else if (key == L"--arg") options.arguments.push_back(value);
+        else if (key == L"--with") options.companions.emplace_back(value);
         else if (key == L"--request") {
             if (value.empty() || value.size() > 64 || value.find_first_not_of(L"0123456789abcdef-") != std::wstring::npos)
                 return false;
@@ -233,7 +236,8 @@ bool parse(int argc, wchar_t **argv, Options &options) {
         } else return false;
     }
     return !options.request.empty() && options.game.is_absolute() && options.dll.is_absolute() &&
-           (options.launcher.empty() || options.launcher.is_absolute());
+           (options.launcher.empty() || options.launcher.is_absolute()) &&
+           std::ranges::all_of(options.companions, [](const auto &dll) { return dll.is_absolute(); });
 }
 
 int run(const Options &options) {
@@ -256,7 +260,13 @@ int run(const Options &options) {
         return fail(0, error);
     Handle process(game.hProcess), thread(game.hThread);
     if (const auto error = inject(process.value, game.dwProcessId, options.dll)) return fail(game.dwProcessId, error);
-    write_status(root, options.request, "loaded", game.dwProcessId, 0);
+    DWORD companion = ERROR_SUCCESS;
+    for (const auto &dll : options.companions) {
+        const auto error = fs::is_regular_file(dll, failed) ? inject(process.value, game.dwProcessId, dll)
+                                                            : static_cast<DWORD>(ERROR_FILE_NOT_FOUND);
+        if (!companion) companion = error;
+    }
+    write_status(root, options.request, "loaded", game.dwProcessId, companion);
     // The game looks up its parent about a second after its window appears,
     // some 20 seconds into the start. The stand-in stays well past that.
     if (parent.info.hProcess) {

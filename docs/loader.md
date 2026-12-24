@@ -24,10 +24,10 @@ While the game runs, QAQR can reload, hide and operate the mods through a named 
 ## Loader
 
 ```
-EFMRLoader.exe --game <Endfield.exe> --dll <efmr.dll> --request <token> [--launch <Games.exe>] [--arg <text>]...
+EFMRLoader.exe --game <Endfield.exe> --dll <efmr.dll> --request <token> [--launch <Games.exe>] [--with <other.dll>]... [--arg <text>]...
 ```
 
-All paths are absolute. The token has 1 to 64 characters from `0-9a-f-`. Each `--arg` is appended to the game's command line in order. Invalid arguments return `ERROR_INVALID_PARAMETER` (87) without writing a status file.
+All paths are absolute. The token has 1 to 64 characters from `0-9a-f-`. Each `--arg` is appended to the game's command line in order. Each `--with` names a DLL to load after the runtime, in order; QAQR uses it for OptiScaler. Invalid arguments return `ERROR_INVALID_PARAMETER` (87) without writing a status file.
 
 The loader starts the game in its own folder. As soon as `kernel32.dll` is mapped in the new process, a remote thread calls `LoadLibraryW` on the DLL. A game installed by the official launcher starts only with that launcher's `Games.exe` as parent. It looks the parent up about a second after its window appears, some 20 seconds into the start. With `--launch`, the loader first ends a running `Games.exe` with that path. It then starts a suspended, hidden one and creates the game as its child. That `Games.exe` is created through `KernelBase.dll` rather than `kernel32.dll`, so that when the manager runs under Steam, Steam's overlay skips it and follows only the game. It ends that `Games.exe` 30 seconds after the game shows a window, or when the game exits, and stays running until then.
 
@@ -37,4 +37,4 @@ Progress is written to `loader-status.json` beside the DLL. Each write replaces 
 {"request":"<token>","state":"loaded","pid":1234,"error":0}
 ```
 
-`state` is `starting`, then `loaded` with the game's pid, or `error` with a Win32 error code. The exit code is 0 after `loaded` and 1 after `error`. The game requires administrator rights. Started without them, the loader reports error 740.
+`state` is `starting`, then `loaded` with the game's pid, or `error` with a Win32 error code. With `loaded`, `error` is 0 unless a `--with` DLL did not load; it is then the first such error, and the game runs without that DLL. The exit code is 0 after `loaded` and 1 after `error`. The game requires administrator rights. Started without them, the loader reports error 740.

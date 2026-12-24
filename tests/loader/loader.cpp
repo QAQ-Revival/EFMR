@@ -144,6 +144,18 @@ std::string field(const std::string &report, const std::string &key) {
     return report.substr(at + key.size() + 1, end - at - key.size() - 1);
 }
 
+bool loaded(unsigned long pid, const wchar_t *name) {
+    const auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
+    if (snapshot == INVALID_HANDLE_VALUE) return false;
+    MODULEENTRY32W module{};
+    module.dwSize = sizeof(module);
+    bool found = false;
+    if (Module32FirstW(snapshot, &module)) do found = found || !_wcsicmp(module.szModule, name);
+    while (Module32NextW(snapshot, &module));
+    CloseHandle(snapshot);
+    return found;
+}
+
 fs::path workspace(const fs::path &root, const char *name) {
     const auto dir = root / name;
     fs::create_directories(dir);
@@ -168,6 +180,30 @@ void direct(const fs::path &root) {
     std::string expected;
     for (const auto &value : passed) expected += "arg=" + utf8(value) + "\n";
     CHECK(text.size() >= expected.size() && text.compare(text.size() - expected.size(), expected.size(), expected) == 0);
+    stop_all(game);
+}
+
+// Companions load after the runtime. One that cannot load is reported and the game keeps running.
+void companions(const fs::path &root) {
+    const auto dir = workspace(root, "companions");
+    const auto first = dir / "first.dll", second = dir / L"\x7b2c\x4e8c.dll", absent = dir / "absent.dll";
+    for (const auto &file : {first, second}) fs::copy_file(probe, file, fs::copy_options::overwrite_existing);
+    const auto run = [&](const char *request, const std::vector<fs::path> &with) {
+        const auto report = dir / (std::string(request) + ".txt");
+        std::vector<std::wstring> arguments{L"--game", game.wstring(), L"--dll", (dir / probe.filename()).wstring(),
+                                            L"--request", wide(request), L"--arg", report.wstring()};
+        for (const auto &dll : with) arguments.insert(arguments.end(), {L"--with", dll.wstring()});
+        CHECK(finish(start(arguments)) == 0);
+        Status state;
+        CHECK(status(dir, state) && state.request == request && state.state == "loaded");
+        CHECK(wait_for([&] { return fs::exists(report); }, 15000));
+        return state;
+    };
+    const auto both = run("a1", {first, second});
+    CHECK(both.error == 0 && loaded(both.pid, L"first.dll") && loaded(both.pid, second.filename().c_str()));
+    stop_all(game);
+    const auto partial = run("a2", {absent, first});
+    CHECK(partial.error == ERROR_FILE_NOT_FOUND && loaded(partial.pid, L"first.dll"));
     stop_all(game);
 }
 
@@ -220,6 +256,7 @@ void rejected(const fs::path &root) {
         {L"--game", L"game.exe", L"--dll", dll, L"--request", L"1"},
         {L"--game", game.wstring(), L"--dll", dll, L"--request", L"1", L"--launch", L"Games.exe"},
         {L"--game", game.wstring(), L"--dll", dll, L"--request", L"1", L"--other", L"x"},
+        {L"--game", game.wstring(), L"--dll", dll, L"--request", L"1", L"--with", L"other.dll"},
         {L"--game", game.wstring(), L"--dll", dll, L"--request", L"1", L"--arg"},
     };
     for (const auto &arguments : cases) CHECK(finish(start(arguments)) == ERROR_INVALID_PARAMETER);
@@ -245,6 +282,7 @@ int wmain(int argc, wchar_t **argv) {
     fs::remove_all(root);
     try {
         direct(root);
+        companions(root);
         launched(root);
         released(root);
         rejected(root);
