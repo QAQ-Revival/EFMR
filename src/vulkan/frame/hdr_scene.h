@@ -1,6 +1,7 @@
 #pragma once
 #include "vulkan/api.h"
 #include "efmi/rules.h"
+#include <iosfwd>
 #include <memory>
 #include <optional>
 
@@ -39,7 +40,15 @@ struct SceneRecord {
     uint64_t lutSerial{};
     u32 lutWidth{},lutHeight{};
     float scaleBias[4]{1,1,0,0};
+    u32 copies{};                 // game copies between the final pass and the one onto the stand-in
 };
 void hdr_scene_register(VkImage standIn,SceneRecord record);
+// Why the frame being recorded has no scene, as static strings. The first
+// cause counts. An expected step is the cause only if nothing else is named.
+// A registration or the next present clears both.
+void hdr_scene_lost(const char *cause) noexcept;
+void hdr_scene_expect(const char *step) noexcept;
+// The interval's frames without a scene by cause, then resets them.
+void hdr_scene_report(std::ostream &log);
 void release_hdr_scene();
 }

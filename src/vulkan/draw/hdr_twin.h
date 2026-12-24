@@ -50,13 +50,16 @@ struct SceneDrawArgs {
     bool indexed{};
 };
 
-// Without rt->guard: a cheap gate for the draw and pass-end hooks.
+// Without rt->guard: a cheap gate for the pass-end hooks.
 bool scene_twins_live() noexcept;
+// The same for small draws. Unlike above it stays open without a twin, so the
+// log can name the program that drew the picture instead.
+bool scene_watched() noexcept;
 // After hdr_configure, at startup and F10. Caller holds rt->guard.
 void configure_scene();
 // Device destruction, after every recording was reset. Caller holds rt->guard.
 void release_scene();
-// A small draw (gated by scene_twins_live): the final pass or the final blit.
+// A small draw (gated by scene_watched): the final pass or a full-screen copy.
 void observe_scene(VkCommandBuffer cmd,CommandState &s,const SceneDrawArgs &args) noexcept;
 // Everything below runs under rt->guard.
 // At pipeline creation, while the create info is live. Only when HDR output is on.
@@ -65,8 +68,8 @@ void build_scene_twins(const VkGraphicsPipelineCreateInfo &info,VkPipelineCache 
 void forget_scene_twins(const GraphicsPipeline &layout) noexcept;
 // A draw with a pipeline that has scene twins.
 void note_scene_draw(VkCommandBuffer cmd,CommandState &s,const GraphicsPipeline &p,const SceneDrawArgs &args) noexcept;
-// Any small draw: the final blit of this frame's post-processing target to a stand-in.
-void note_final_copy(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeline &p) noexcept;
+// Any other small draw: follows copies of this frame's post-processing target up to the stand-in.
+void note_copy(const CommandState &s,const GraphicsPipeline &p,const SceneDrawArgs &args) noexcept;
 // vkCmdExecuteCommands: a secondary's final pass belongs to the parent's pass.
 void adopt_scene(VkCommandBuffer cmd,const CommandState &parent,u32 count,const VkCommandBuffer *children) noexcept;
 // After the game's vkCmdEndRenderPass*: draw the scene, then restore the game's bindings.

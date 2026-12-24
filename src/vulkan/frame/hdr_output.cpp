@@ -532,7 +532,9 @@ void hdr_configure() {
 void hdr_report(std::ostream &log) {
     auto &c=state.counts;
     if (state.chains.empty() && !c.encoded && !c.failed) return;
-    log<<"HDR encoded="<<c.encoded<<" scene="<<c.scene<<" sdrOnly="<<c.sdrOnly<<" failed="<<c.failed<<'\n';
+    log<<"HDR encoded="<<c.encoded<<" scene="<<c.scene<<" sdrOnly="<<c.sdrOnly<<" failed="<<c.failed;
+    hdr_scene_report(log);
+    log<<'\n';
     c={};
 }
 

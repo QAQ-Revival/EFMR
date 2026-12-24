@@ -1,14 +1,18 @@
 #include "hdr_scene.h"
 #include "vulkan/runtime_state.h"
 #include <algorithm>
+#include <map>
+#include <ostream>
+#include <string_view>
 #include <unordered_map>
+#include <utility>
 
 namespace ef::vk {
 namespace {
 constexpr VkFormat format=VK_FORMAT_R16G16B16A16_SFLOAT;
 
 struct Registered {
-    SceneRecord record;
+    SceneRecord record; // empty once a newer frame was presented first
     uint64_t order{};
 };
 struct State {
@@ -22,6 +26,9 @@ struct State {
     // The encoder reads the last handed-out image after this call returns.
     std::shared_ptr<SceneTarget> shown;
     uint64_t next{};
+    const char *cause{},*expected{};
+    std::map<std::string_view,u32> lost;
+    u32 copied{};
 } state;
 
 VkRenderPass make_pass() {
@@ -119,17 +126,39 @@ std::shared_ptr<SceneTarget> hdr_scene_target(VkExtent2D extent) {
 
 void hdr_scene_register(VkImage standIn,SceneRecord record) {
     state.registered[standIn]={std::move(record),++state.next};
+    state.cause=state.expected=nullptr;
+}
+
+void hdr_scene_lost(const char *cause) noexcept {
+    if (!state.cause) state.cause=cause;
+}
+void hdr_scene_expect(const char *step) noexcept {state.expected=step;}
+
+void hdr_scene_report(std::ostream &log) {
+    if (state.copied) log<<" copied="<<std::exchange(state.copied,0u);
+    const char *separator=" lost=";
+    for (const auto &[cause,count]:state.lost) {
+        log<<separator<<cause<<':'<<count;
+        separator=",";
+    }
+    state.lost.clear();
 }
 
 std::optional<HdrScene> hdr_scene_for(VkImage standIn) {
+    const char *cause=state.cause?state.cause:state.expected?state.expected:"no-scene";
+    state.cause=state.expected=nullptr;
+    auto lost=[](const char *why)->std::optional<HdrScene> {++state.lost[why];return {};};
     const auto found=state.registered.find(standIn);
-    if (found==state.registered.end()) return {};
+    if (found==state.registered.end()) return lost(cause);
     const auto taken=std::move(found->second);
-    std::erase_if(state.registered,[&](const auto &entry){return entry.second.order<=taken.order;});
+    state.registered.erase(found);
     const auto &r=taken.record;
+    if (!r.target) return lost("expired");
+    for (auto &[_,entry]:state.registered) if (entry.order<=taken.order) entry.record={};
     // The game may have destroyed its LUT view since the frame was recorded.
     const auto lut=rt->desc.imageViews.find(r.lut);
-    if (!r.target || lut==rt->desc.imageViews.end() || lut->second.serial!=r.lutSerial) return {};
+    if (lut==rt->desc.imageViews.end() || lut->second.serial!=r.lutSerial) return lost("lut-view");
+    state.copied+=r.copies!=0;
     state.shown=r.target;
     HdrScene scene{r.target->view,r.target->extent,r.lut,r.lutWidth,r.lutHeight};
     std::copy(std::begin(r.scaleBias),std::end(r.scaleBias),scene.scaleBias);

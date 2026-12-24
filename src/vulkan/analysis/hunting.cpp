@@ -327,7 +327,7 @@ void dispatch_vertices(PFN_vkCmdDraw next,VkCommandBuffer cmd,u32 count,u32 inst
         const bool watch=count==3 && instances==1 && !first && !start && rt->watchDepthCopy.load(std::memory_order_relaxed);
         const bool hunt=rt->hunting.nonindexed();
         const bool scripted=rt->watchVertices.load(std::memory_order_relaxed) || rt->scaledVertices.load(std::memory_order_relaxed);
-        const bool scene=count<=6 && instances==1 && !indirect && scene_twins_live();
+        const bool scene=count<=6 && instances==1 && !indirect && scene_watched();
         if (!watch && !hunt && !scripted && !scene) {next(cmd,count,instances,first,start);return;}
         std::unique_lock lock(rt->guard);
         auto state=rt->commands.find(cmd);

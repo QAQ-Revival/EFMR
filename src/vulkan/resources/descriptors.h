@@ -87,6 +87,7 @@ struct GraphicsShader {
     // HDR only: the same program writing its scene colour before grading,
     // from the original and from the postfx edit.
     std::shared_ptr<const ef::PostfxScene> scene,sceneUnblurred;
+    const char *sceneRejected{}; // a static string; null if HDR was off at creation
     ~GraphicsShader() {
         if (replica) api.DestroyShaderModule(device,replica,nullptr);
         for (auto &[_,module]:variants) if (module) api.DestroyShaderModule(device,module,nullptr);

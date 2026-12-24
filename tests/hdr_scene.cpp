@@ -2,11 +2,13 @@
 #include <vulkan/vulkan.h>
 #include <spirv-tools/libspirv.hpp>
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -28,6 +30,8 @@ using u32=uint32_t;
 // stencil and blend constants dynamic, as the game's UberPost does, and their
 // values are set before and after the final draw. The same
 // draws recorded past the hooks are the reference.
+// Later frames insert the copies the game adds while its interface blurs what
+// is behind it, or draw with a program that has no twin.
 // Checks: the scene image holds the LogC input, game targets are byte-identical
 // to the reference, the later pass sees the game's bindings, and the blit's
 // mapping is registered for the stand-in.
@@ -122,13 +126,30 @@ float4 main(float4 p:SV_Position,float2 uv:TEXCOORD0):SV_Target {
     return float4(source.SampleLevel(smp,uv,0).rgb,0);
 })";
 
-std::vector<u32> final_pass() {
+// Hidden/HGRP/Blit pass 0: one block, no flips, alpha kept.
+const char *copyVertex=R"(
+[[vk::binding(4,3)]] cbuffer Globals {float4 scaleBias;float4 rect;float lod;float2 texels;uint slice;int unused;};
+struct O {float4 pos:SV_Position;float2 uv:TEXCOORD0;};
+O main(uint id:SV_VertexID) {
+    float s=float((id<<1)&2),t=float(id&2);
+    float2 c=float2(s,t)*2-1;
+    O o;
+    o.pos=float4(c.x,-c.y,1,1);
+    o.uv=float2(s,1-t)*scaleBias.xy+scaleBias.zw;
+    return o;
+})";
+const char *copyPixel=R"(
+[[vk::binding(3,3)]] Texture2D source;
+[[vk::binding(1,3)]] SamplerState smp;
+float4 main(float4 p:SV_Position,float2 uv:TEXCOORD0):SV_Target {return source.SampleLevel(smp,uv,0);})";
+
+std::vector<u32> final_pass(std::string_view grade=scene_fixture::encode) {
     auto text=scene_fixture::source;
     auto replace=[&](std::string_view from,std::string_view to) {
         for (auto at=text.find(from);at!=text.npos;at=text.find(from,at+to.size())) text.replace(at,from.size(),to);
     };
-    replace("FINAL",scene_fixture::encode);
-    replace("%user Binding 4","%user Binding 7");
+    replace("FINAL",grade);
+    replace("%user Binding 4","%user Binding 35");
     // compile_hlsl moves textures up by 32 and samplers by 224. Match its numbering.
     replace("%lut Binding 2","%lut Binding 34");
     replace("%scene Binding 3","%scene Binding 35");
@@ -253,14 +274,15 @@ int main() {
     };
     constexpr auto sampledDst=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     constexpr auto target=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-    VkImageView sceneView{},lutView{},uberView{},nextView{},uberRefView{},nextRefView{},standInView{};
+    VkImageView sceneView{},lutView{},uberView{},nextView{},uberRefView{},nextRefView{},standInView{},middleView{};
     const auto scene=image(VK_FORMAT_R16G16B16A16_SFLOAT,extent,sampledDst,sceneView);
     const auto lut=image(VK_FORMAT_R16G16B16A16_SFLOAT,{64,4},sampledDst,lutView);
     const auto uber=image(VK_FORMAT_R8G8B8A8_UNORM,extent,target,uberView);
     const auto after=image(VK_FORMAT_R8G8B8A8_UNORM,extent,target,nextView);
     const auto uberRef=image(VK_FORMAT_R8G8B8A8_UNORM,extent,target,uberRefView);
     const auto afterRef=image(VK_FORMAT_R8G8B8A8_UNORM,extent,target,nextRefView);
-    CHECK(scene && lut && uber && after && uberRef && afterRef);
+    const auto middle=image(VK_FORMAT_R8G8B8A8_UNORM,extent,target,middleView);
+    CHECK(scene && lut && uber && after && uberRef && afterRef && middle);
     {
         VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vi.image=standIn;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=VK_FORMAT_R8G8B8A8_UNORM;
@@ -281,7 +303,7 @@ int main() {
         CHECK(submit(cmd));
     }
 
-    // Uniform blocks of the blit: flipY=1, scale 1, bias 0.
+    // Uniform blocks of the blit: flipY=1, scale 1, bias 0. Then two of the plain copy.
     VkBuffer uniforms{};
     {
         VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -298,9 +320,11 @@ int main() {
         VK(BindBufferMemory(device,uniforms,m,0));
         void *data{};
         VK(MapMemory(device,m,0,VK_WHOLE_SIZE,0,&data));
-        const float flips[8]{0,0,1,0,0,0,0,0},scaleBias[4]{1,1,0,0};
+        const float flips[8]{0,0,1,0,0,0,0,0},scaleBias[4]{1,1,0,0},part[4]{0.5f,1,0.25f,0};
+        std::memset(data,0,512);
         std::memcpy(data,flips,sizeof(flips));
         std::memcpy(static_cast<char *>(data)+256,scaleBias,sizeof(scaleBias));
+        std::memcpy(static_cast<char *>(data)+384,part,sizeof(part));
     }
 
     // Set 3 of a four-set layout, as in the game.
@@ -325,16 +349,17 @@ int main() {
     auto uiPl=pl;
     uiPl.pushConstantRangeCount=1;uiPl.pPushConstantRanges=&pushRange;
     VK(CreatePipelineLayout(device,&uiPl,nullptr,&uiLayout));
-    const VkDescriptorPoolSize sizes[]{{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,4},{VK_DESCRIPTOR_TYPE_SAMPLER,2},
-                                       {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,4}};
+    const VkDescriptorPoolSize sizes[]{{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,10},{VK_DESCRIPTOR_TYPE_SAMPLER,5},
+                                       {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,10}};
     VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    dp.maxSets=3;dp.poolSizeCount=3;dp.pPoolSizes=sizes;
+    dp.maxSets=6;dp.poolSizeCount=3;dp.pPoolSizes=sizes;
     VkDescriptorPool descriptorPool{};
     VK(CreateDescriptorPool(device,&dp,nullptr,&descriptorPool));
-    const VkDescriptorSetLayout trio[]{setLayout,setLayout,empty};
+    // Final pass, last copy, nothing; last copy of the middle image, copies onto it.
+    const VkDescriptorSetLayout six[]{setLayout,setLayout,empty,setLayout,setLayout,setLayout};
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    ai.descriptorPool=descriptorPool;ai.descriptorSetCount=3;ai.pSetLayouts=trio;
-    VkDescriptorSet gameSet[3]{};
+    ai.descriptorPool=descriptorPool;ai.descriptorSetCount=6;ai.pSetLayouts=six;
+    VkDescriptorSet gameSet[6]{};
     VK(AllocateDescriptorSets(device,&ai,gameSet));
     VkSamplerCreateInfo smp{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     smp.addressModeU=smp.addressModeV=smp.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -343,8 +368,9 @@ int main() {
     {
         const VkDescriptorImageInfo sampled{sampler},lutInfo{nullptr,lutView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
             sceneInfo{nullptr,sceneView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-            uberInfo{nullptr,uberView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        const VkDescriptorBufferInfo flipInfo{uniforms,0,32},blitInfo{uniforms,256,16};
+            uberInfo{nullptr,uberView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            middleInfo{nullptr,middleView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkDescriptorBufferInfo flipInfo{uniforms,0,32},blitInfo{uniforms,256,64},partInfo{uniforms,384,64};
         auto write=[](VkDescriptorSet set,u32 binding,VkDescriptorType type,const VkDescriptorImageInfo *image,
                       const VkDescriptorBufferInfo *buffer) {
             VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -358,8 +384,18 @@ int main() {
             write(gameSet[1],0,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,nullptr,&flipInfo),
             write(gameSet[1],225,VK_DESCRIPTOR_TYPE_SAMPLER,&sampled,nullptr),
             write(gameSet[1],35,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,&uberInfo,nullptr),
-            write(gameSet[1],4,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,nullptr,&blitInfo)};
-        UpdateDescriptorSets(device,7,writes,0,nullptr);
+            write(gameSet[1],4,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,nullptr,&blitInfo),
+            write(gameSet[3],0,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,nullptr,&flipInfo),
+            write(gameSet[3],225,VK_DESCRIPTOR_TYPE_SAMPLER,&sampled,nullptr),
+            write(gameSet[3],35,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,&middleInfo,nullptr),
+            write(gameSet[3],4,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,nullptr,&blitInfo),
+            write(gameSet[4],225,VK_DESCRIPTOR_TYPE_SAMPLER,&sampled,nullptr),
+            write(gameSet[4],35,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,&uberInfo,nullptr),
+            write(gameSet[4],4,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,nullptr,&blitInfo),
+            write(gameSet[5],225,VK_DESCRIPTOR_TYPE_SAMPLER,&sampled,nullptr),
+            write(gameSet[5],35,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,&uberInfo,nullptr),
+            write(gameSet[5],4,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,nullptr,&partInfo)};
+        UpdateDescriptorSets(device,u32(std::size(writes)),writes,0,nullptr);
     }
 
     // Passes: the game's 8-bit target ends readable; the stand-in ends readable for the test.
@@ -425,7 +461,7 @@ int main() {
     };
     const auto fbUber=framebuffer(gamePass,uberView),fbNext=framebuffer(gamePass,nextView);
     const auto fbUberRef=framebuffer(gamePass,uberRefView),fbNextRef=framebuffer(gamePass,nextRefView);
-    const auto fbStandIn=framebuffer(blitPass,standInView);
+    const auto fbStandIn=framebuffer(blitPass,standInView),fbMiddle=framebuffer(gamePass,middleView);
 
     auto module=[&](const std::vector<u32> &words) {
         VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -442,8 +478,9 @@ int main() {
     };
     const auto vsFull=hlsl(fullscreen,VK_SHADER_STAGE_VERTEX_BIT),psUi=hlsl(interfacePixel,VK_SHADER_STAGE_FRAGMENT_BIT);
     const auto vsBlit=hlsl(blitVertex,VK_SHADER_STAGE_VERTEX_BIT),psBlit=hlsl(blitPixel,VK_SHADER_STAGE_FRAGMENT_BIT);
-    const auto psUber=module(final_pass());
-    CHECK(vsFull && psUi && vsBlit && psBlit && psUber);
+    const auto vsCopy=hlsl(copyVertex,VK_SHADER_STAGE_VERTEX_BIT),psCopy=hlsl(copyPixel,VK_SHADER_STAGE_FRAGMENT_BIT);
+    const auto psUber=module(final_pass()),psUser=module(final_pass(scene_fixture::userLut));
+    CHECK(vsFull && psUi && vsBlit && psBlit && vsCopy && psCopy && psUber && psUser);
     auto pipeline=[&](VkShaderModule vs,VkShaderModule ps,VkRenderPass rp,bool blend,VkPipelineLayout pipeLayout) {
         VkPipelineShaderStageCreateInfo stages[2]{{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
                                                   {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
@@ -484,7 +521,8 @@ int main() {
     const auto uberPipe=pipeline(vsFull,psUber,gamePass,false,layout);
     const auto uiPipe=pipeline(vsFull,psUi,gamePass,true,uiLayout);
     const auto blitPipe=pipeline(vsBlit,psBlit,blitPass,false,layout);
-    CHECK(uberPipe && uiPipe && blitPipe);
+    const auto copyPipe=pipeline(vsCopy,psCopy,gamePass,false,layout),userPipe=pipeline(vsFull,psUser,gamePass,false,layout);
+    CHECK(uberPipe && uiPipe && blitPipe && copyPipe && userPipe);
     {
         std::unique_lock lock(ef::vk::rt->guard);
         const auto &p=ef::vk::rt->pipelines.at(uberPipe);
@@ -661,11 +699,75 @@ int main() {
         CHECK(lines.find("HDR scene blit scale=1,1 bias=0,0 flip=0,1")!=std::string::npos);
         CHECK(lines.find("HDR scene skipped")==std::string::npos);
     }
+
+    // Further frames through the hooks: each picture, then the copy onto the stand-in.
+    auto draw=[&](VkCommandBuffer cmd,VkFramebuffer fb,VkPipeline pipe,VkDescriptorSet set) {
+        VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        rb.renderPass=fb==fbStandIn?blitPass:gamePass;rb.framebuffer=fb;rb.renderArea=whole;
+        rb.clearValueCount=2;rb.pClearValues=clear;
+        CmdBeginRenderPass(cmd,&rb,VK_SUBPASS_CONTENTS_INLINE);
+        CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipe);
+        CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipe==uiPipe?uiLayout:layout,3,1,&set,0,nullptr);
+        CmdSetViewport(cmd,0,1,&full);
+        CmdSetScissor(cmd,0,1,&whole);
+        dynamic(cmd,hooked,1);
+        CmdDraw(cmd,3,1,0,0);
+        // Interface above the copy, as the game draws it below a blurred panel.
+        if (fb==fbMiddle && pipe==copyPipe) {
+            CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,uiPipe);
+            CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,uiLayout,3,1,&gameSet[0],0,nullptr);
+            CmdSetScissor(cmd,0,1,&top);
+            CmdDraw(cmd,3,1,0,0);
+        }
+        CmdEndRenderPass(cmd);
+    };
+    auto present=[&] {
+        std::unique_lock lock(ef::vk::rt->guard);
+        return ef::vk::hdr_scene_for(standIn);
+    };
+    auto same=[](const std::optional<ef::vk::HdrScene> &s,std::array<float,4> map) {
+        return s && std::equal(map.begin(),map.end(),s->scaleBias);
+    };
+    cmd=command(true);
+    draw(cmd,fbUber,uberPipe,gameSet[0]);
+    draw(cmd,fbMiddle,copyPipe,gameSet[4]);
+    draw(cmd,fbStandIn,blitPipe,gameSet[3]);
+    CHECK(same(present(),{1,-1,0,1}));
+    // The first copy's mapping applies after the last one's.
+    draw(cmd,fbUber,uberPipe,gameSet[0]);
+    draw(cmd,fbMiddle,copyPipe,gameSet[5]);
+    draw(cmd,fbStandIn,blitPipe,gameSet[3]);
+    CHECK(same(present(),{0.5f,-1,0.25f,1}));
+    // A final pass without a twin, an interface alone, and a pass that never reaches the screen.
+    draw(cmd,fbUber,userPipe,gameSet[0]);
+    draw(cmd,fbMiddle,copyPipe,gameSet[4]);
+    draw(cmd,fbStandIn,blitPipe,gameSet[3]);
+    CHECK(!present());
+    draw(cmd,fbUber,uiPipe,gameSet[0]);
+    draw(cmd,fbStandIn,blitPipe,gameSet[1]);
+    CHECK(!present());
+    draw(cmd,fbUber,uberPipe,gameSet[0]);
+    CHECK(!present());
+    CHECK(submit(cmd));
+    {
+        std::ostringstream report;
+        std::unique_lock lock(ef::vk::rt->guard);
+        ef::vk::hdr_report(report);
+        std::cout<<report.str();
+        // The second query of the first frame is the one without a scene.
+        CHECK(report.str().find(" copied=2 lost=copy:1,interface:1,no-scene:1,program:1\n")!=std::string::npos);
+    }
+    {
+        std::ifstream log(root/"efmr.log");
+        const std::string lines{std::istreambuf_iterator<char>(log),{}};
+        CHECK(lines.find("HDR scene skipped reason=program(ps=")!=std::string::npos && lines.find(" lut)")!=std::string::npos);
+        CHECK(lines.find("HDR scene skipped reason=interface(ps=")!=std::string::npos);
+    }
     // Everything goes, so the device's own teardown runs under the layer too.
-    for (auto p:{uberPipe,uiPipe,blitPipe}) DestroyPipeline(device,p,nullptr);
-    for (auto fb:{fbUber,fbNext,fbUberRef,fbNextRef,fbStandIn}) vkDestroyFramebuffer(device,fb,nullptr);
+    for (auto p:{uberPipe,uiPipe,blitPipe,copyPipe,userPipe}) DestroyPipeline(device,p,nullptr);
+    for (auto fb:{fbUber,fbNext,fbUberRef,fbNextRef,fbStandIn,fbMiddle}) vkDestroyFramebuffer(device,fb,nullptr);
     for (auto rp:{gamePass,blitPass}) vkDestroyRenderPass(device,rp,nullptr);
-    for (auto m:{vsFull,psUi,vsBlit,psBlit,psUber}) vkDestroyShaderModule(device,m,nullptr);
+    for (auto m:{vsFull,psUi,vsBlit,psBlit,vsCopy,psCopy,psUber,psUser}) vkDestroyShaderModule(device,m,nullptr);
     vkDestroyQueryPool(device,queryPool,nullptr);
     for (auto l:{layout,uiLayout}) vkDestroyPipelineLayout(device,l,nullptr);
     for (auto l:{empty,setLayout}) vkDestroyDescriptorSetLayout(device,l,nullptr);
@@ -673,8 +775,8 @@ int main() {
     vkDestroySampler(device,sampler,nullptr);
     vkDestroyImageView(device,depthView,nullptr);
     vkDestroyImage(device,depthImage,nullptr);
-    for (auto v:{sceneView,lutView,uberView,nextView,uberRefView,nextRefView,standInView}) vkDestroyImageView(device,v,nullptr);
-    for (auto i:{scene,lut,uber,after,uberRef,afterRef}) vkDestroyImage(device,i,nullptr);
+    for (auto v:{sceneView,lutView,uberView,nextView,uberRefView,nextRefView,standInView,middleView}) vkDestroyImageView(device,v,nullptr);
+    for (auto i:{scene,lut,uber,after,uberRef,afterRef,middle}) vkDestroyImage(device,i,nullptr);
     for (auto b:{uniforms,readback}) vkDestroyBuffer(device,b,nullptr);
     for (auto m:memories) vkFreeMemory(device,m,nullptr);
     vkDestroyCommandPool(device,pool,nullptr);

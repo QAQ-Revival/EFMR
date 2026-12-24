@@ -20,14 +20,49 @@ std::atomic_uint twins{};
 // that pass could not be drawn again, so its blit registers nothing.
 struct Latest {
     std::shared_ptr<SceneTarget> scene;
-    VkImage target{};
-    uint64_t targetSerial{};
     u32 targetWidth{},targetHeight{};
     VkExtent2D area{};
     VkImageView lut{};
     uint64_t lutSerial{};
     u32 lutWidth{},lutHeight{};
 } latest;
+
+// An image that a full-screen triangle of this frame filled. The copy onto the
+// stand-in often does not read the final pass's own target: when the interface
+// blurs what is behind it, or a photo needs the finished picture, the game
+// first copies that target to another image and draws interface on it.
+struct Traced {
+    VkImage image{};
+    uint64_t serial{};
+    bool scene{};               // shows latest.scene
+    float map[4]{1,1,0,0};      // image uv -> final-pass target uv (uv*xy+zw)
+    u32 copies{};
+    // Else the program that drew the picture and why it has no twin.
+    uint64_t program{};
+    const char *verdict{};
+};
+std::vector<Traced> traced;
+
+Traced *trace(VkImage image) {
+    const auto it=std::find_if(traced.begin(),traced.end(),[&](const Traced &t){return t.image==image;});
+    if (it==traced.end()) return nullptr;
+    const auto known=rt->desc.images.find(image);
+    return known!=rt->desc.images.end() && known->second.serial==it->serial?&*it:nullptr;
+}
+void place(const Traced &t) {
+    if (auto *known=trace(t.image)) {
+        // Interface over the scene leaves it in place. The encoder compares
+        // every pixel with the predicted scene, so covered ones show SDR.
+        if (t.scene || !known->scene) *known=t;
+        return;
+    }
+    std::erase_if(traced,[&](const Traced &old){return old.image==t.image;});
+    if (traced.size()>=8) {
+        const auto other=std::find_if(traced.begin(),traced.end(),[](const Traced &old){return !old.scene;});
+        traced.erase(other==traced.end()?traced.begin():other);
+    }
+    traced.push_back(t);
+}
 
 struct Blit {
     float scale[2]{},bias[2]{},flip[2]{};
@@ -36,8 +71,10 @@ struct Blit {
 } shownBlit;
 
 std::set<std::string_view> said;
+std::set<uint64_t> programs;
 
 void miss(const char *reason,const char *detail=nullptr) {
+    hdr_scene_lost(reason);
     if (said.size()<32 && said.insert(reason).second) {
         rt->log<<"HDR scene skipped reason="<<reason;
         if (detail && *detail) rt->log<<'('<<detail<<')';
@@ -50,6 +87,21 @@ bool sampled(VkDescriptorType t) {
 }
 bool uniform(VkDescriptorType t) {
     return t==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || t==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+}
+
+const char *verdict(const GraphicsPipeline &p) {
+    const auto *source=p.pixelSource.get();
+    if (source && source->scene) return "twin";
+    return source && source->sceneRejected?source->sceneRejected:"unexamined";
+}
+// The screen shows a picture that no recognised final pass drew. Programs
+// without LogC grade no scene: menus and loading screens.
+void unrecognised(const Traced &t) {
+    const std::string_view why=t.verdict;
+    const char *cause=why=="no-logc" || why=="header"?"interface":"program";
+    hdr_scene_lost(cause);
+    if (programs.size()<16 && programs.insert(t.program).second)
+        rt->log<<"HDR scene skipped reason="<<cause<<"(ps="<<std::hex<<t.program<<std::dec<<' '<<why<<')'<<std::endl;
 }
 
 // The image behind a colour attachment, with its serial and size.
@@ -121,6 +173,7 @@ static bool replayable(const VkGraphicsPipelineCreateInfo &info,const GraphicsPi
 bool scene_twins_live() noexcept {
     return twins.load(std::memory_order_relaxed)!=0 && hdr_wanted();
 }
+bool scene_watched() noexcept {return hdr_wanted();}
 
 void configure_scene() {
     if (!hdr_wanted()) return;
@@ -131,17 +184,20 @@ void configure_scene() {
 
 void release_scene() {
     latest={};
+    traced.clear();
     shownBlit={};
     said.clear();
+    programs.clear();
     twins.store(0,std::memory_order_relaxed);
     release_hdr_scene();
 }
 
 void observe_scene(VkCommandBuffer cmd,CommandState &s,const SceneDrawArgs &args) noexcept {
+    if (!hdr_active()) return;
     const auto p=rt->pipelines.find(s.pipeline);
     if (p==rt->pipelines.end()) return;
     if (p->second.scene[0] || p->second.scene[1]) note_scene_draw(cmd,s,p->second,args);
-    else note_final_copy(cmd,s,p->second);
+    else note_copy(s,p->second,args);
 }
 
 void build_scene_twins(const VkGraphicsPipelineCreateInfo &info,VkPipelineCache cache,GraphicsPipeline &layout) {
@@ -186,7 +242,9 @@ void note_scene_draw(VkCommandBuffer cmd,CommandState &s,const GraphicsPipeline 
         if (!hdr_active()) return;
         auto &record=rt->recordings[cmd];
         record.scene.reset();
+        // It overwrites the single scene image.
         latest.scene.reset();
+        traced.clear();
         const bool unblurred=game_pipeline(s.pipeline)!=s.pipeline;
         if (!p.pixelSource || !p.layout) return miss("twin");
         const auto *edit=unblurred?p.pixelSource->sceneUnblurred.get():p.pixelSource->scene.get();
@@ -250,7 +308,8 @@ void note_scene_draw(VkCommandBuffer cmd,CommandState &s,const GraphicsPipeline 
             d->pass=s.passScope.serial;
         }
         record.scene=std::move(d);
-    } catch (...) {}
+        hdr_scene_expect("pass-end");
+    } catch (...) {hdr_scene_lost("exception");}
 }
 
 void adopt_scene(VkCommandBuffer cmd,const CommandState &parent,u32 count,const VkCommandBuffer *children) noexcept {
@@ -268,14 +327,14 @@ void adopt_scene(VkCommandBuffer cmd,const CommandState &parent,u32 count,const 
             if (!attachment(parent,d->targets,*d)) {miss("target");continue;}
             rt->recordings[cmd].scene=std::move(d);
         }
-    } catch (...) {}
+    } catch (...) {hdr_scene_lost("exception");}
 }
 
 void finish_scene(VkCommandBuffer cmd,Recording &record,const CommandState &s) noexcept {
     if (!record.scene || record.scene->inherited) return;
     const auto d=std::move(record.scene);
-    if (d->pass!=s.passScope.serial) return;
     try {
+        if (d->pass!=s.passScope.serial) return miss("pass");
         // The scene image covers the render area from its origin.
         if (d->area.offset.x || d->area.offset.y) return miss("area");
         // The game continues this recording: restore only the states the twin
@@ -361,74 +420,127 @@ void finish_scene(VkCommandBuffer cmd,Recording &record,const CommandState &s) n
                 else r.dispatch(cmd,r.first,u32(r.values.size()),r.values.data());
             }
         }
-        latest={target,d->target,d->targetSerial,d->targetWidth,d->targetHeight,d->area.extent,
-                d->lut,d->lutSerial,d->lutWidth,d->lutHeight};
-    } catch (...) {}
+        latest={target,d->targetWidth,d->targetHeight,d->area.extent,d->lut,d->lutSerial,d->lutWidth,d->lutHeight};
+        place({d->target,d->targetSerial,true});
+        hdr_scene_expect("copy");
+    } catch (...) {hdr_scene_lost("exception");}
 }
 
-// Hidden/HGRP/Blit, the last copy onto the stand-in. Its vertex program, for
-// vertex index i with s = (i<<1)&2 and t = i&2:
+// Hidden/HGRP/Blit, the game's plain full-screen copy. The vertex program of
+// the last copy onto the stand-in, for vertex index i with s = (i<<1)&2 and
+// t = i&2:
 //   clip       = (2s-1, 2t-1)
 //   position.x = clip.x*(1-2*flipX),  position.y = -clip.y*(1-2*flipY)
 //   texcoord   = (s, 1-t)*scaleBias.xy + scaleBias.zw
 // flipX and flipY are floats 1 and 2 of the 32-byte block; scaleBias is the
-// vec4 at the start of the other block. Interpolation is affine, so s and t
-// may be taken as continuous. With a viewport over the whole stand-in and a
-// positive height, Vulkan puts stand-in uv at u = (x+1)/2, v = (y+1)/2, v down:
+// vec4 at the start of the other block. Copies between the game's own images
+// have only that other block and never flip. Interpolation is affine, so s and
+// t may be taken as continuous. With a viewport over the whole target and a
+// positive height, Vulkan puts target uv at u = (x+1)/2, v = (y+1)/2, v down:
 //   flipX=0: u = s            flipX=1: u = 1-s       so s   = flipX ? 1-u : u
 //   flipY=0: v = 1-t          flipY=1: v = t         so 1-t = flipY ? 1-v : v
 // Each axis is then uv*scale+bias, or uv*(-scale)+(scale+bias) when flipped.
-// The texcoord addresses the whole final-pass target; the scene image holds
-// its render area from the origin, so x and y scale by target / area.
-void note_final_copy(VkCommandBuffer,const CommandState &s,const GraphicsPipeline &p) noexcept {
-    if (!latest.scene) return;
+// Returns why the mapping is unknown, or null.
+static const char *read_copy(const CommandState &s,const GraphicsPipeline &p,Blit &b) {
+    const ef::Register *flips{},*blit{};
+    u32 blocks=0;
+    for (const auto &slot:p.vs.bindings) {
+        if (!uniform(slot.type)) continue;
+        ++blocks;
+        if (slot.size==32 && !flips) flips=&slot;
+        else blit=&slot;
+    }
+    if (blocks!=(flips?2u:1u) || !blit || blit->size<16) return "blit-blocks";
+    float pass[8]{},sb[4];
+    if ((flips && !read_block(s,*flips,pass,32)) || !read_block(s,*blit,sb,16)) return "blit-unmapped";
+    b={{sb[0],sb[1]},{sb[2],sb[3]},{pass[1],pass[2]},true};
+    for (u32 i=0;i<2;++i)
+        if ((b.flip[i]!=0 && b.flip[i]!=1) || !std::isfinite(b.scale[i]) || !std::isfinite(b.bias[i]) ||
+            std::abs(b.scale[i])<=0 || std::abs(b.scale[i])>=4) return "blit-values";
+    return nullptr;
+}
+// The copy's own mapping, then the one from its source to the final pass.
+static void chain_copy(const Blit &b,const float *map,float *out) {
+    for (u32 i=0;i<2;++i) {
+        const bool flipped=b.flip[i]!=0;
+        out[i]=(flipped?-b.scale[i]:b.scale[i])*map[i];
+        out[2+i]=(flipped?b.scale[i]+b.bias[i]:b.bias[i])*map[i]+map[2+i];
+    }
+}
+
+void note_copy(const CommandState &s,const GraphicsPipeline &p,const SceneDrawArgs &args) noexcept {
+    // Interface quads are indexed or larger; every full-screen pass is one triangle.
+    const bool triangle=args.count==3 && !args.indexed;
+    if (!triangle && !latest.scene) return;
     try {
         const auto &targets=s.dynamicTargets.known?s.dynamicTargets:p.targets;
         if (!targets.known || targets.colors!=1) return;
         const auto view=rt->desc.imageViews.find(attachment_view(s,targets,0));
-        if (view==rt->desc.imageViews.end() || !hdr_stand_in(view->second.image)) return;
-        const auto standIn=view->second.image;
-        bool reads=false;
+        if (view==rt->desc.imageViews.end()) return;
+        const auto target=view->second.image;
+        const bool last=hdr_stand_in(target);
+        if (!last && !triangle) return;
+        const Traced *source{};
+        u32 images=0;
         for (const auto &slot:p.ps.bindings) {
             if (!sampled(slot.type)) continue;
+            ++images;
             u32 dynamic{};
             const auto *value=descriptor(s,slot,dynamic);
-            const auto source=value?rt->desc.imageViews.find(value->image.imageView):rt->desc.imageViews.end();
-            if (source==rt->desc.imageViews.end() || source->second.image!=latest.target) continue;
-            const auto image=rt->desc.images.find(latest.target);
-            reads=image!=rt->desc.images.end() && image->second.serial==latest.targetSerial;
+            const auto read=value?rt->desc.imageViews.find(value->image.imageView):rt->desc.imageViews.end();
+            const auto *found=read==rt->desc.imageViews.end()?nullptr:trace(read->second.image);
+            if (found && (!source || found->scene)) source=found;
         }
-        if (!reads) return;
-        const ef::Register *flips{},*blit{};
-        u32 blocks=0;
-        for (const auto &slot:p.vs.bindings) {
-            if (!uniform(slot.type)) continue;
-            ++blocks;
-            if (slot.size==32 && !flips) flips=&slot;
-            else blit=&slot;
+        Blit b;
+        if (!last) {
+            const auto image=rt->desc.images.find(target);
+            if (image==rt->desc.images.end()) return;
+            // A blended triangle lies over the picture that is already there.
+            if (p.colour.slots[0]==ColourOutput::Mode::Blend && trace(target)) return;
+            Traced t{target,image->second.serial};
+            t.program=p.ps.moduleHash;
+            t.verdict=verdict(p);
+            if (source && images==1) {
+                const auto &v=s.raster.viewport;
+                const bool whole=v.mode==RasterMode::Fixed || (!v.value.x && !v.value.y &&
+                    v.value.width==float(image->second.width) && v.value.height==float(image->second.height));
+                const char *why=whole?read_copy(s,p,b):"blit-viewport";
+                if (!why) {
+                    // The copy shows what its source shows.
+                    t.scene=source->scene;t.copies=source->copies+1;
+                    chain_copy(b,source->map,t.map);
+                    t.program=source->program;t.verdict=source->verdict;
+                } else if (source->scene) t.verdict=why;
+            }
+            return place(t);
         }
-        if (blocks!=2 || !flips || !blit || blit->size<16) return miss("blit-blocks");
-        float pass[8],sb[4];
-        if (!read_block(s,*flips,pass,32) || !read_block(s,*blit,sb,16)) return miss("blit-unmapped");
-        Blit b{{sb[0],sb[1]},{sb[2],sb[3]},{pass[1],pass[2]},true};
-        for (u32 i=0;i<2;++i)
-            if ((b.flip[i]!=0 && b.flip[i]!=1) || !std::isfinite(b.scale[i]) || !std::isfinite(b.bias[i]) ||
-                std::abs(b.scale[i])<=0 || std::abs(b.scale[i])>=4) return miss("blit-values");
+        if (!source || !source->scene) {
+            if (triangle && images) {
+                if (source) unrecognised(*source);
+                else if (latest.scene) miss("copy-source");
+                else hdr_scene_lost("untraced");
+                // The next frame's programs are its own.
+                std::erase_if(traced,[](const Traced &t){return !t.scene;});
+            }
+            return;
+        }
+        if (const char *why=read_copy(s,p,b)) return miss(why);
         if (b!=shownBlit) {
             rt->log<<"HDR scene blit scale="<<b.scale[0]<<','<<b.scale[1]<<" bias="<<b.bias[0]<<','<<b.bias[1]
                    <<" flip="<<b.flip[0]<<','<<b.flip[1]<<std::endl;
             shownBlit=b;
         }
+        // Each axis now addresses the whole final-pass target; the scene image
+        // holds its render area from the origin, so it scales by target / area.
         SceneRecord r{latest.scene,latest.lut,latest.lutSerial,latest.lutWidth,latest.lutHeight};
+        r.copies=source->copies;
+        chain_copy(b,source->map,r.scaleBias);
         const float size[2]{float(latest.targetWidth)/float(latest.area.width),float(latest.targetHeight)/float(latest.area.height)};
-        for (u32 i=0;i<2;++i) {
-            const bool flipped=b.flip[i]!=0;
-            r.scaleBias[i]=(flipped?-b.scale[i]:b.scale[i])*size[i];
-            r.scaleBias[2+i]=(flipped?b.scale[i]+b.bias[i]:b.bias[i])*size[i];
-        }
-        hdr_scene_register(standIn,std::move(r));
-        // One blit per final pass; later interface draws on the stand-in skip at once.
+        for (u32 i=0;i<4;++i) r.scaleBias[i]*=size[i&1];
+        hdr_scene_register(target,std::move(r));
+        // One last copy per final pass; later interface draws on the stand-in skip at once.
         latest={};
-    } catch (...) {}
+        traced.clear();
+    } catch (...) {hdr_scene_lost("exception");}
 }
 }

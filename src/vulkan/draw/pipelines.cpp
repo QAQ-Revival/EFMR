@@ -82,6 +82,7 @@ VkResult VKAPI_CALL onCreateShaderModule(VkDevice d,const VkShaderModuleCreateIn
                 }
                 source->rain=rain;
                 if (!post.words.empty()) source->postfx=std::make_shared<const ef::PostfxEdit>(std::move(post));
+                source->sceneRejected=scene.rejected;
                 if (!scene.words.empty()) source->scene=std::make_shared<const ef::PostfxScene>(std::move(scene));
                 if (!unblurred.words.empty()) source->sceneUnblurred=std::make_shared<const ef::PostfxScene>(std::move(unblurred));
                 rt->desc.graphicsShaders[*out]=std::move(source);
