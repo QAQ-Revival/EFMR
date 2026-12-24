@@ -68,7 +68,12 @@ void append_argument(std::wstring &line, const std::wstring &value) {
 
 // 0 while the snapshot is unavailable or the module is absent.
 uintptr_t module_base(DWORD pid, const fs::path &wanted, bool by_name) {
-    Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid));
+    // A list that changes while it is read fails this way and is to be read again. The game maps modules all through
+    // its start, so taking it for "absent" would report a loaded runtime as missing.
+    HANDLE taken;
+    do taken = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
+    while (taken == INVALID_HANDLE_VALUE && GetLastError() == ERROR_BAD_LENGTH);
+    Handle snapshot(taken);
     MODULEENTRY32W module{};
     module.dwSize = sizeof(module);
     if (!snapshot.valid() || !Module32FirstW(snapshot.value, &module)) return 0;
