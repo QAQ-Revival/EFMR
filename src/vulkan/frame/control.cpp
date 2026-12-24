@@ -67,6 +67,7 @@ bool take_control() {
                 rt->scripts.hotkeys(snapshot,{uid::hud_shortcut_enabled(),rt->mods.enabled(),squad::shortcut_enabled(),
                                               camera::published_settings(),rt->hunting.enabled(),
                                               rt->shortcuts.capture.code!=0,rt->shortcuts.skip.code!=0});
+                snapshot.outline=squad::outline_shown();
                 reply(*exchange,control::hotkeys_reply(request.id,c.generation,rt->mods.hidden(),snapshot));
             } catch (...) {reply(*exchange,control::error_reply(request.id,Error::Failed));}
             break;

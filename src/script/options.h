@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace ef {
 struct NativeOptions {
@@ -29,8 +30,8 @@ struct NativeOptions {
     // channel and the runtime's own shortcuts still act.
     bool menuOnly{};
     // Outline of the squad members with the game's own photo-mode effect
-    // (game/squad_fx.h): switch, shortcut that hides and shows it, RGB
-    // colour and width.
+    // (game/squad_fx.h): switch, shortcut that flips and saves the switch,
+    // RGB colour and width.
     bool outline{};
     std::string outlineKey;
     uint32_t outlineColor=0xffffff;
@@ -49,4 +50,8 @@ struct NativeOptions {
     bool valid=true;
 };
 NativeOptions read_options(const std::filesystem::path &base,const NativeOptions &previous);
+// Changes one option in efmr-options.ini and keeps every other byte: comments,
+// order, spacing and line endings. False leaves the file as it was, also when
+// it is not a valid options file.
+bool save_option(const std::filesystem::path &base,std::string_view key,std::string_view value);
 }

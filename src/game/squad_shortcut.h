@@ -7,18 +7,20 @@ namespace ef {
 class Scripts;
 struct Frame;
 namespace squad {
-// outline_key: one press hides the squad outline, the next shows it again.
-// Only the render thread samples keys; the main thread reads hidden().
+// The outline switch and outline_key, which flips it. A press is a choice to
+// keep: the caller saves it as the outline option, so a reload or the next
+// start begins with it. Render thread only, except shown().
 class Shortcut {
     std::string key;
     bool held{};
-    std::atomic<bool> hide{};
+    std::atomic<bool> on{};
 public:
-    // Every load and reload shows the outline again.
+    // Every load and reload starts from the saved option.
     void configure(const Scripts &scripts,std::ostream &log);
-    void sample(const Frame &input,std::ostream &log);
+    // True once for each press that flipped the switch.
+    bool sample(const Frame &input);
     bool enabled() const {return !key.empty();}
-    bool hidden() const {return hide.load(std::memory_order_relaxed);}
+    bool shown() const {return on.load(std::memory_order_relaxed);}
 };
 }
 }

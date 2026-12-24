@@ -18,6 +18,7 @@ constexpr bool known_channel(Kind k,int64_t type,int64_t bit,int64_t bias) {
     return bias==8 && type==bit && bit==bias+8*k;
 }
 constexpr uint8_t intensity(uint32_t packed,Kind k) {return uint8_t(packed>>(8*k));}
+constexpr uint8_t unorm(float value) {return !(value>0)?0:value>=1?255:uint8_t(value*255.f+0.5f);}
 
 struct Wetness {
     std::array<float,KindCount> value{-1,-1,-1,-1};
@@ -28,8 +29,9 @@ struct Wetness {
     }
 };
 
-// Per-member observations, one bit per channel. Only verified writes
-// confer ownership. A change to any other byte is immaterial.
+// Per-member observations, one bit per channel. A channel is held from its
+// first verified match, and owned while its byte differs from the game's.
+// A change to any other byte is immaterial.
 struct WetResult {
     unsigned matched{},written{},drift{},restored{},kept{},unavailable{};
 };
@@ -69,8 +71,11 @@ struct WetState {
                 if (release) {result.kept|=bit;continue;}
             }
             const float value=release?float(record.original)/255.f:want.value[i];
-            const auto rounded=uint8_t(value*255.f+0.5f);
+            const auto rounded=unorm(value);
             if (!release && (current==rounded || (record.requested==value && current==record.written))) {
+                if (!record.owned()) record.original=current;
+                record.written=current;
+                record.requested=value;
                 result.matched|=bit;
                 continue;
             }
@@ -101,6 +106,15 @@ struct WetState {
         }
         return result;
     }
+    // The game is about to write one channel of this member. While the channel
+    // is held, the game's value becomes the one to hand back later, and the
+    // returned override is written instead.
+    std::optional<float> hold(Kind k,float game) {
+        auto &record=records[k];
+        if (record.requested<0 || (failed&channel(k))) return {};
+        record.original=unorm(game);
+        return record.requested;
+    }
 };
 
 // Match by live helper and material controller before releasing departed
@@ -108,6 +122,8 @@ struct WetState {
 struct WetMember {
     uint32_t helper{},perDraw{};
     WetState state;
+    // Channels the game already wrote, with the override, since the last scan.
+    unsigned forwarded{};
 };
 struct WetTeam {
     std::array<WetMember,slotCount> slots{};

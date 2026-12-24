@@ -68,7 +68,7 @@ void reload_scripts(bool pressed,bool requested) {
     rt->mods.configure(rt->scripts,rt->log);
     lod::configure(rt->scripts.options().lod0,rt->log);
     camera::configure(rt->base,rt->scripts,rt->log);
-    squad::configure(rt->scripts,rt->log);
+    squad::configure(rt->base,rt->scripts,rt->log);
     crash_upload::configure(rt->scripts.options().blockLogUpload,rt->log);
     if (stats.uidLegacy || stats.uidConflicts) rt->log<<"UID scripts verified="<<stats.uidLegacy
         <<" unrecognised="<<stats.uidConflicts<<'\n';

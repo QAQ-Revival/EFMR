@@ -1175,7 +1175,7 @@ void claim(Settings &s,Key key,const std::string &name,const Scripts &scripts,st
     if (!s.keys[key]) return;
     const auto &options=scripts.options();
     if (options.reloadKey==name || scripts.uses_single_key(name) || options.hudKey==name ||
-        options.modsKey==name || (options.outline && options.outlineKey==name)) {
+        options.modsKey==name || options.outlineKey==name) {
         log<<"Free camera "<<label<<" conflict key="<<name<<'\n';
         s.keys[key]=0;
     } else log<<"Free camera "<<label<<" key="<<name<<'\n';
@@ -1196,7 +1196,7 @@ void configure(const std::filesystem::path &base,const Scripts &scripts,std::ost
                 const int code=name[1]=='8'?VK_F8:VK_F9;
                 if (std::find(next.keys.begin(),next.keys.end(),code)!=next.keys.end() ||
                     scripts.uses_single_key(name) || o.modsKey==name || o.reloadKey==name ||
-                    o.captureKey==name || o.skipKey==name || (o.outline && o.outlineKey==name)) continue;
+                    o.captureKey==name || o.skipKey==name || o.outlineKey==name) continue;
                 next.keys[Hold]=code;
                 next.hold=next.names[Hold]=name;
                 next.autoHold=true;

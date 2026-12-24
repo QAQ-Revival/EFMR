@@ -61,7 +61,7 @@ Use one key per binding, with no leading zeros or `vk_` prefix. All except `relo
 
 Use the current reload key to apply a new one. References to F10 in this guide and the existing reload log lines refer to that operation. The default F10 works with or without modifiers. Other single keys require Shift, Ctrl and Alt to be up. After loading or returning to the game, release any held shortcut before using it. Hold the skip chord to keep skipping draws.
 
-Reload always works, even if a script shares the key. For other single keys the first claimant wins in this order: script or enabled menu, HUD, mods, outline, capture, skip. A Ctrl chord can share its main key with a single-key binding. If both hunting chords are identical, capture wins. Check the [hotkeys reply](control.md#hotkeys) for the actual conflicts. A mod's own chord can still respond alongside a Ctrl chord.
+Reload always works, even if a script shares the key. For other single keys the first claimant wins in this order: script or enabled menu, HUD, mods, outline, capture, skip. `outline_key` takes part with the outline off as well (from 1.1.0.278). A Ctrl chord can share its main key with a single-key binding. If both hunting chords are identical, capture wins. Check the [hotkeys reply](control.md#hotkeys) for the actual conflicts. A mod's own chord can still respond alongside a Ctrl chord.
 
 ### HUD and mod visibility
 

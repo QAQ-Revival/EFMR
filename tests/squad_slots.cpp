@@ -1,4 +1,5 @@
 #include "game/squad_slots.h"
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -84,6 +85,31 @@ int wetness() {
     m.change(WetGlobal,7);
     const auto release=m.apply(state,{});
     if (release.kept!=channel(WetGlobal) || release.restored!=channel(Rain) || m.word!=0x4d072a10 || m.writes!=7) return 27;
+
+    // While a channel is held, the game's writes carry the override. The last
+    // value it wanted comes back on release, without a drift in between.
+    {
+        WetState held;
+        Material g;
+        const Wetness rain{{1,-1,-1,-1}};
+        if (held.hold(Rain,0.5f)) return 35;
+        g.apply(held,rain);
+        for (float value:{0.f,0.4f,1.f,0.2f}) {
+            const auto stands=held.hold(Rain,value);
+            if (!stands || *stands!=1 || held.hold(Wet,value)) return 36;
+        }
+        const auto again=g.apply(held,rain);
+        if (again.drift || again.written || again.matched!=channel(Rain) || g.writes!=1) return 37;
+        const auto back=g.apply(held,{});
+        if (back.restored!=channel(Rain) || intensity(g.word,Rain)!=51 || held.hold(Rain,0)) return 38;
+        // The game already has the override's value: held all the same.
+        g.change(Rain,255);
+        g.apply(held,rain);
+        if (g.writes!=2 || held.owned() || !held.hold(Rain,0) || !held.owned()) return 39;
+        g.apply(held,{});
+        if (intensity(g.word,Rain)) return 40;
+        if (unorm(-1)!=0 || unorm(NAN)!=0 || unorm(2)!=255 || unorm(0.5f)!=128) return 41;
+    }
 
     // An unavailable read must never cause a blind write. A broken setter
     // is isolated and does not keep trying the same channel.

@@ -110,12 +110,12 @@ void Scripts::hotkeys(control::Hotkeys &out,const control::RuntimeKeys &runtime)
             s.binding=owner->binding;
         } else if (key==o.hudKey) s.row="framework:hud_key";
         else if (key==o.modsKey) s.row="framework:mods_key";
-        else if (o.outline && key==o.outlineKey) s.row="framework:outline_key";
+        else if (key==o.outlineKey) s.row="framework:outline_key";
         else if (key==o.captureKey) s.row="framework:capture";
     };
     shortcut("framework:hud_key",o.hudKey,!runtime.hud);
     shortcut("framework:mods_key",o.modsKey,!runtime.mods);
-    shortcut("framework:outline_key",o.outlineKey,o.outline && !runtime.outline);
+    shortcut("framework:outline_key",o.outlineKey,!runtime.outline);
     shortcut("framework:reload",o.reloadKey,false);
     shortcut("framework:capture",o.captureKey,runtime.hunting && !runtime.capture);
     shortcut("framework:skip",o.skipKey,runtime.hunting && !runtime.skip);

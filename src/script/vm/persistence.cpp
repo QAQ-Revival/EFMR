@@ -1,8 +1,8 @@
 #include "machine.h"
+#include "script/replace_file.h"
 #include <algorithm>
 #include <fstream>
 #include <sstream>
-#include <windows.h>
 
 namespace ef {
 namespace fs = std::filesystem;
@@ -102,26 +102,7 @@ bool Scripts::persist(const fs::path &path) {
     text.precision(9);
     text<<"[Constants]\r\n";
     for(const auto &[name,value]:updated) text<<name<<" = "<<value<<"\r\n";
-    const auto bytes=text.str();
-    // The new contents reach the disk before they replace the file. A crash
-    // at any point leaves either the previous file or the complete new one.
-    auto tmp=path;tmp+=".tmp";
-    const HANDLE file=CreateFileW(tmp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
-    if (file==INVALID_HANDLE_VALUE) return false;
-    DWORD written=0;
-    const bool stored=WriteFile(file,bytes.data(),DWORD(bytes.size()),&written,nullptr) &&
-        written==bytes.size() && FlushFileBuffers(file);
-    CloseHandle(file);
-    if (!stored) return false;
-    // A just-closed file can remain briefly locked on Windows. Retry
-    // only this rename, without sleeping or rewriting the settings.
-    bool moved=false;
-    for (unsigned attempt=0;attempt<5 && !moved;++attempt) {
-        moved=MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
-        const auto error=moved?DWORD(ERROR_SUCCESS):GetLastError();
-        if (error!=ERROR_ACCESS_DENIED && error!=ERROR_SHARING_VIOLATION && error!=ERROR_LOCK_VIOLATION) break;
-    }
-    if (!moved) return false;
+    if (!replace_file(path,text.str())) return false;
     impl->saved=std::move(updated);
     impl->changedValues.clear();
     return true;

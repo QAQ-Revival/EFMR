@@ -224,21 +224,31 @@ material=textures
         bool down=false;
         Frame input;
         input.pressed=[&](std::string_view key) {return (key=="f9" || key=="f9 no_modifiers") && down;};
-        auto press=[&](bool key) {down=key;outline.sample(input,log);return outline.hidden();};
-        // The key alone does nothing while the outline is off.
+        auto press=[&](bool key) {down=key;return outline.sample(input);};
+        // The key switches the outline on as well as off. A key held across
+        // a reload needs a fresh press.
         load("[native]\noutline_key=f9\n");
         outline.configure(vm,log);
-        CHECK(!outline.enabled() && !press(true));
-        load("[native]\noutline=on\noutline_key=f9\n");
-        outline.configure(vm,log);
-        CHECK(outline.enabled() && log.str().find("Outline shortcut toggle key=f9")!=std::string::npos);
-        CHECK(!press(true) && !press(false) && press(true) && press(false) && !press(true));
-        CHECK(log.str().find("Outline hidden")!=std::string::npos && log.str().find("Outline shown")!=std::string::npos);
-        press(false);
-        press(true);
-        // A reload shows the outline again.
-        outline.configure(vm,log);
-        CHECK(!outline.hidden());
+        CHECK(outline.enabled() && !outline.shown() && log.str().find("Outline shortcut toggle key=f9")!=std::string::npos);
+        CHECK(!press(true) && !press(false) && press(true) && outline.shown() && !press(true));
+        CHECK(!press(false) && press(true) && !outline.shown());
+        // The saved switch survives a reload, and nothing else in the file changes.
+        const auto file=root/"efmr-options.ini";
+        auto text=[&] {
+            std::ifstream in(file,std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in),{});
+        };
+        auto write=[&](std::string_view bytes) {std::ofstream(file,std::ios::binary)<<bytes;};
+        write("; mine\r\n[native]\r\nglow=off\r\n  outline =\ton  \r\n;outline=on\r\noutline_key=f9");
+        CHECK(save_option(root,"outline","off"));
+        CHECK(text()=="; mine\r\n[native]\r\nglow=off\r\n  outline =\toff  \r\n;outline=on\r\noutline_key=f9");
+        const auto saved=read_options(root,{});
+        CHECK(saved.valid && !saved.outline && saved.outlineKey=="f9" && !saved.glow);
+        write("[native]\noutline_key=f9");
+        CHECK(save_option(root,"outline","on") && text()=="[native]\noutline_key=f9\noutline=on\n" && read_options(root,{}).outline);
+        // A file the runtime does not accept is left alone.
+        write("[native]\noutline=on\nunknown=1\n");
+        CHECK(!save_option(root,"outline","off") && text()=="[native]\noutline=on\nunknown=1\n");
         // Script bindings, the HUD and the mods shortcut take precedence.
         for (const auto &taken:{"[native]\noutline=on\noutline_key=f8\n","[native]\noutline=on\noutline_key=f9\nhud_key=f9\n",
                                 "[native]\noutline=on\noutline_key=f9\nmods_key=f9\n"}) {

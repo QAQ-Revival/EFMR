@@ -109,7 +109,7 @@ The pipe answers `status` itself, even before the game's first frame or while th
 
 Send `efmr/1 h hotkeys` to inspect the current bindings. Older runtimes return `unknown_command`. A client can still use their `list` for script keys, subject to its size limit.
 
-The reply carries `generation`, `hidden`, `menuOnly`, `menu` and `outline` from the running game. `camera` contains the switches `present`, `enabled`, `padToggle`, `dof` and `path`. From 1.1.0.261, `camera.pad` contains the eleven [gamepad bindings](camera.md#gamepad-bindings) as strings under their original `pad_` names, including defaults for omitted fields. The chord stays in the reply when `padToggle` is false. Changes to files on disk enter this snapshot only when the runtime loads them. This request never builds the menu control list, reads script variables or executes expressions.
+The reply carries `generation`, `hidden`, `menuOnly`, `menu` and `outline` from the running game. From 1.1.0.278, `outline` follows `outline_key` at once. `camera` contains the switches `present`, `enabled`, `padToggle`, `dof` and `path`. From 1.1.0.261, `camera.pad` contains the eleven [gamepad bindings](camera.md#gamepad-bindings) as strings under their original `pad_` names, including defaults for omitted fields. The chord stays in the reply when `padToggle` is false. Changes to files on disk enter this snapshot only when the runtime loads them. This request never builds the menu control list, reads script variables or executes expressions.
 
 | Field | Meaning |
 |---|---|

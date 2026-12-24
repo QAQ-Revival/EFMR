@@ -61,14 +61,14 @@ bool KeyFrame::chord(std::string_view chord) {
 void FrameworkKeys::configure(const Scripts &scripts,bool hunting,std::ostream &log) {
     const auto &o=scripts.options();
     reload={input_code(o.reloadKey)};
-    toggles={input_code(o.hudKey),input_code(o.modsKey),o.outline?input_code(o.outlineKey):0};
+    toggles={input_code(o.hudKey),input_code(o.modsKey),input_code(o.outlineKey)};
     if (o.reloadKey!="f10") log<<"Reload shortcut key="<<o.reloadKey<<'\n';
     if (scripts.uses_single_key(o.reloadKey)) log<<"Reload shortcut shared with script key="<<o.reloadKey<<'\n';
     auto bind=[&](std::string_view key,const char *label,bool taken) -> Binding {
         if (!hunting || key.empty()) return {};
         const bool ctrl=key.starts_with("ctrl ");
         if (taken || (!ctrl && (key==o.reloadKey || scripts.uses_single_key(key) || key==o.hudKey ||
-                                key==o.modsKey || (o.outline && key==o.outlineKey)))) {
+                                key==o.modsKey || key==o.outlineKey))) {
             log<<label<<" shortcut conflict key="<<key<<'\n';
             return {};
         }

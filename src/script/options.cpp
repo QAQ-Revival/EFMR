@@ -1,4 +1,5 @@
 #include "options.h"
+#include "replace_file.h"
 #include "efmi/rules.h"
 #include "syntax.h"
 #include "vulkan/slot.h"
@@ -6,6 +7,7 @@
 #include <array>
 #include <charconv>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <windows.h>
 
@@ -123,5 +125,38 @@ NativeOptions read_options(const std::filesystem::path &base,const NativeOptions
         else return invalid();
     }
     return seen.empty()?invalid():selected;
+}
+
+bool save_option(const std::filesystem::path &base,std::string_view key,std::string_view value) {
+    const auto file=base/"efmr-options.ini";
+    std::error_code ec;
+    std::string text;
+    if (std::filesystem::exists(file,ec)) {
+        if (!read_options(base,{}).valid) return false;
+        std::ifstream in(file,std::ios::binary);
+        text.assign(std::istreambuf_iterator<char>(in),{});
+        if (in.bad()) return false;
+    } else if (ec) return false;
+    else text="[native]\r\n";
+    const std::string_view newline=text.find("\r\n")!=text.npos?"\r\n":"\n";
+    constexpr std::string_view blank=" \t\r";
+    bool found=false;
+    for (size_t at=0;at<text.size() && !found;) {
+        const auto end=std::min(text.find('\n',at),text.size());
+        const std::string_view line(text.data()+at,end-at);
+        const auto eq=line.find('=');
+        if (eq!=line.npos && script::trim(line.substr(0,eq))==key) {
+            // read_options accepted the line, so the value is not empty.
+            const auto from=line.find_first_not_of(blank,eq+1),to=line.find_last_not_of(blank)+1;
+            text.replace(at+from,to-from,value);
+            found=true;
+        }
+        at=end+1;
+    }
+    if (!found) {
+        if (!text.ends_with('\n')) text+=newline;
+        text.append(key).append("=").append(value).append(newline);
+    }
+    return text.size()<=4096 && replace_file(file,text);
 }
 }

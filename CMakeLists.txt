@@ -81,6 +81,7 @@ add_library(efrules STATIC
   src/script/material_fields.h
   src/script/scripts.cpp src/script/scripts.h
   src/script/options.cpp src/script/options.h
+  src/script/replace_file.cpp src/script/replace_file.h
   src/script/mods_shortcut.cpp src/script/mods_shortcut.h
   src/script/virtual_key.cpp src/script/virtual_key.h
   src/script/key_latch.cpp src/script/key_latch.h

@@ -4,6 +4,7 @@
 #include "squad_slots.h"
 #include "world_tick.h"
 #include "script/scripts.h"
+#include <MinHook.h>
 #include <windows.h>
 #include <algorithm>
 #include <array>
@@ -25,6 +26,15 @@ constexpr const char *labels[]={"off","waiting for Unity","starting","unavailabl
 constexpr const char *effectPath="assets/beyond/dynamicassets/gameplay/effects/vfx/p_fxgp_common_char_outline_01_nofade_asset.asset";
 // Properties of HGRP/Effect/VFXCharacterOutline.
 constexpr const char *tintColor="_TintColor",*outlineWidth="_OutlineWidth";
+// The effect is made for a short flash. It asks the upscaler to ignore history,
+// leaves no motion vectors and adds up wherever two renderers overlap, so a
+// thin line that stays on shimmers, more so with generated frames. The private
+// copy takes part in history with its own motion and draws one even colour.
+constexpr struct {const char *name;float value;} steady[]={
+    {"_Responsive",0},{"_EnableTransparentMV",1},
+    // Blend factors: One, Zero.
+    {"_MVSrcColorBlend",1},{"_MVDstColorBlend",0},{"_SrcBlend",1},{"_DstBlend",0}
+};
 // A load that is not done after this long counts as failed.
 constexpr uint64_t loadTimeout=30000;
 constexpr uint64_t scanInterval=250;
@@ -73,7 +83,6 @@ constexpr const char *channelNames[]={"CHARACTER_RAIN_EFFECT_INTENSITY_CHANNEL_B
 constexpr const char *wetLabels[]={"rain","wet","wetGlobal","snow"};
 
 struct Settings {
-    bool outline{};
     struct Style {uint32_t color;float width;};
     std::array<Style,slotCount> styles{};
     Wetness wetness;
@@ -104,13 +113,15 @@ struct Fx {
     std::atomic<State> state{State::Idle};
     // Either effect is switched on; each one on its own.
     std::atomic<bool> wanted{},outlineWanted{},wetWanted{};
+    // outline_key is bound: the loaded effect stays for its next press.
+    std::atomic<bool> switchable{};
     std::atomic<DWORD> mainThread{};
     // Method infos, passed back to the methods they describe.
     struct {
         Object tick{},player{},loading{},count{},member{},model{},helper{};
         Object initialized{},initing{},hash{},load{},get{},done{},error{},dispose{};
         Object copy{},setFloat{},getColor{},setColor{},add{},remove{},destroy{};
-        Object setPerDraw{};
+        Object setPerDraw{},writePerDraw{};
     } m;
     GetStatic player{};
     GetBool loading{};
@@ -146,15 +157,20 @@ struct Fx {
     unsigned available{};
     int32_t allRenderers{};
     size_t perDraw=SIZE_MAX,packed=SIZE_MAX;
+    // EntityRenderHelperMaterialController.SetFloatToCustomPerDraw behind the
+    // detour, set before it is enabled. Every write of the game ends here.
+    std::atomic<SetPerDraw> writePerDraw{};
     // Written by the connecting thread before it publishes the state: what
     // the squad scan lacks, and what each effect lacks on its own.
     std::string missing,outlineMissing,wetMissing,wetNote;
-    bool outlineReady{},wetReady{};
+    bool outlineReady{},wetReady{},holding{};
     // Published by the render thread under guard.
     std::mutex guard;
     Settings published;
     std::atomic<unsigned> revision{};
     Shortcut shortcut;
+    // Render thread only: where outline_key saves the switch.
+    std::filesystem::path base;
     // Main thread only.
     unsigned applied{};
     Settings active;
@@ -167,6 +183,8 @@ struct Fx {
     int32_t rendererMask{};
     Roster<Ops> roster;
     WetTeam wet;
+    // This module is writing: the detour lets the value through.
+    bool writing{};
     // Report.
     std::atomic<int> assetState{};
     std::atomic<const char *> failure{};
@@ -176,7 +194,7 @@ struct Fx {
     std::atomic<uint64_t> pushes{},rewrites{},returns{};
     std::array<std::atomic<int64_t>,slotCount> packedShown{};
     struct Counters {
-        std::atomic<unsigned> drift{},restored{},kept{},missed{};
+        std::atomic<unsigned> drift{},restored{},kept{},missed{},held{};
     };
     std::array<Counters,KindCount> counters{};
     // Four slot bits per channel.
@@ -188,7 +206,6 @@ struct Fx {
         const char *failure{};
         std::array<int32_t,slotCount> handles{};
         uint64_t loads{},attaches{},removals{},refusals{},failures{};
-        bool hidden{};
         bool operator==(const Snapshot &) const=default;
     } reported;
     struct WetSnapshot {
@@ -197,7 +214,7 @@ struct Fx {
         uint64_t pushes{},rewrites{},returns{},failures{};
         unsigned requested{},matched{},unavailable{};
         struct Channel {
-            unsigned drift{},restored{},kept{},missed{};
+            unsigned drift{},restored{},kept{},missed{},held{};
             bool operator==(const Channel &) const=default;
         };
         std::array<Channel,KindCount> channels{};
@@ -246,6 +263,7 @@ bool Ops::attach(size_t index,const void *controller,Slot &slot) {
         color.b=float(style.color&0xff)/255;
         s.setColor(material,tint,color,s.m.setColor);
         s.setFloat(material,s.api.string_new(outlineWidth),style.width,s.m.setFloat);
+        for (const auto &[name,value]:steady) s.setFloat(material,s.api.string_new(name),value,s.m.setFloat);
         const auto added=s.add(const_cast<void *>(controller),material,s.rendererMask,AddConfig{},s.m.add);
         if (added>=0) {
             slot.handle=added;
@@ -312,6 +330,7 @@ WetResult apply_wet(Fx &s,WetMember &member,const Wetness &want,std::optional<ui
         try {
             const auto method=s.object_get_virtual_method(helper,s.m.setPerDraw);
             if (auto write=reinterpret_cast<SetPerDraw>(entry(method,s.game))) {
+                struct Scope {bool &flag;~Scope() {flag=false;}} scope{s.writing=true};
                 write(helper,s.kinds[kind],value,s.allRenderers,method);
                 return read();
             }
@@ -334,6 +353,33 @@ WetResult apply_wet(Fx &s,WetMember &member,const Wetness &want,std::optional<ui
         if (result.unavailable&releasing&bit) ++c.missed;
     }
     return result;
+}
+
+// Ticks of the game write a channel again and again while its own rain or
+// wetness changes. For a held channel the override goes through instead, once
+// per scan so that renderers added meanwhile get it too; the rest are dropped.
+void write_per_draw(Object self,int32_t type,float value,int32_t mask,const void *method) {
+    auto &s=fx();
+    const auto next=s.writePerDraw.load(std::memory_order_acquire);
+    if (on_main(s) && !s.writing && !s.wet.empty()) {
+        unsigned k{};
+        while (k<KindCount && !((s.available&channel(Kind(k))) && s.kinds[k]==type)) ++k;
+        const auto controller=k<KindCount?field(self,s.perDraw):nullptr;
+        if (controller) for (auto &member:s.wet.slots) {
+            if (!member.perDraw || s.api.gchandle_get_target(member.perDraw)!=controller) continue;
+            const auto held=member.state.hold(Kind(k),value);
+            if (!held) break;
+            s.counters[k].held.fetch_add(1,std::memory_order_relaxed);
+            uint32_t bits;
+            std::memcpy(&bits,static_cast<char *>(controller)+s.packed,sizeof(bits));
+            const auto bit=channel(Kind(k));
+            if ((member.forwarded&bit) && intensity(bits,Kind(k))==member.state.records[k].written) return;
+            member.forwarded|=bit;
+            value=*held;
+            break;
+        }
+    }
+    next(self,type,value,mask,method);
 }
 
 void release_wet(Fx &s,WetMember &member) {
@@ -380,6 +426,7 @@ void update_wet(Fx &s,const std::array<Object,slotCount> &helpers) {
                 }
             }
             WetResult result;
+            member.forwarded=0;
             if (member.helper) result=apply_wet(s,member,s.active.wetness,word);
             else result.unavailable=s.active.wetness.mask();
             for (unsigned k=0;k<KindCount;++k) {
@@ -481,11 +528,11 @@ bool members(Fx &s,std::array<const void *,slotCount> &out,std::array<Object,slo
 }
 
 void scan(Fx &s,uint64_t now) {
-    const bool outline=s.active.outline && s.outlineReady && !s.shortcut.hidden();
+    const bool outline=s.shortcut.shown() && s.outlineReady;
     const bool wet=s.wetReady && (s.active.wetness.mask()&s.available);
     if (!outline) {
         clear(s);
-        if (!s.active.outline) release_asset(s,s.asset==Asset::Failed?Asset::Failed:Asset::None);
+        if (!s.switchable.load(std::memory_order_relaxed)) release_asset(s,s.asset==Asset::Failed?Asset::Failed:Asset::None);
     }
     if (!wet) clear_wet(s);
     if (!outline && !wet) return;
@@ -516,13 +563,13 @@ void tick(void *,float) {
     const auto revision=s.revision.load(std::memory_order_acquire);
     // Off and nothing held: a few comparisons per frame.
     if (!wanted && revision==s.applied && s.roster.empty() && s.wet.empty() && s.asset!=Asset::Loading &&
-        s.asset!=Asset::Ready) return;
+        (s.asset!=Asset::Ready || s.switchable.load(std::memory_order_relaxed))) return;
     try {
         if (revision!=s.applied) {
             // Keep weather ownership across reloads. The next scan releases
             // only channels that were turned off or members that left.
             clear(s);
-            release_asset(s,Asset::None);
+            if (s.asset!=Asset::Ready) release_asset(s,Asset::None);
             {
                 std::lock_guard lock(s.guard);
                 s.active=s.published;
@@ -650,6 +697,7 @@ bool discover(Fx &s,Object domain) {
     list=&s.wetMissing;
     need(m.setPerDraw,helper,"EntityRenderHelper","SetFloatToCustomPerDraw",Void,{integer,{Float},integer});
     if (int64_t all{};member(rendererMask,"EntityVFXRendererMask","All",all)) s.allRenderers=int32_t(all);
+    m.writePerDraw=controller?find(api,controller,"SetFloatToCustomPerDraw",Void,{integer,{Float},integer}):nullptr;
     // Without a readable pre-write value there is no safe hand-back.
     size_t perDraw=SIZE_MAX;
     const auto perDrawField=controller?s.fields.class_get_field_from_name(controller,"m_customPerDrawDataController"):nullptr;
@@ -716,6 +764,19 @@ bool link(Fx &s,HMODULE game) {
     return true;
 }
 
+// Without the detour the scan still restores the override four times a second.
+bool hold_writes(Fx &s) {
+    if (s.writePerDraw.load(std::memory_order_relaxed)) return true;
+    const auto target=entry(s.m.writePerDraw,s.game);
+    void *next{};
+    if (!target || MH_CreateHook(target,reinterpret_cast<void *>(&write_per_draw),&next)!=MH_OK) return false;
+    s.writePerDraw.store(reinterpret_cast<SetPerDraw>(next),std::memory_order_release);
+    if (MH_EnableHook(target)==MH_OK) return true;
+    MH_RemoveHook(target);
+    s.writePerDraw.store(nullptr,std::memory_order_release);
+    return false;
+}
+
 State connect(Fx &s) {
     const auto game=GetModuleHandleW(L"GameAssembly.dll");
     if (!game) return State::Pending;
@@ -744,6 +805,7 @@ State connect(Fx &s) {
     const auto main=game_thread();
     if (!main) return State::Pending;
     s.mainThread.store(main);
+    s.holding=s.wetReady && hold_writes(s);
     if (!world::attach(entry(s.m.tick,game),world::Squad,&tick)) {
         s.missing="TailLateTick hook";
         return State::Unavailable;
@@ -752,22 +814,9 @@ State connect(Fx &s) {
 }
 }
 
-void configure(const Scripts &scripts,std::ostream &log) {
-    auto &s=fx();
-    const auto &options=scripts.options();
-    const Wetness strengths{{options.squadRain,options.squadWet,options.squadWetGlobal,options.squadSnow}};
-    s.requested=strengths.mask();
-    s.shortcut.configure(scripts,log);
-    {
-        std::lock_guard lock(s.guard);
-        s.published.outline=options.outline;
-        static_assert(slotCount==std::tuple_size_v<decltype(options.outlineSlots)>);
-        for (size_t i=0;i<slotCount;++i)
-            s.published.styles[i]={options.outline_color(i),options.outline_width(i)};
-        s.published.wetness=strengths;
-    }
-    s.revision.fetch_add(1,std::memory_order_release);
-    const bool outline=options.outline,wet=s.requested!=0;
+// Render thread. Connects to the game the first time an effect is wanted.
+static void request(Fx &s,std::ostream &log) {
+    const bool outline=s.shortcut.shown(),wet=s.requested!=0;
     if (s.outlineWanted.exchange(outline)!=outline) log<<"Squad outline "<<(outline?"requested":"released")<<'\n';
     if (s.wetWanted.exchange(wet)!=wet) log<<"Squad wetness "<<(wet?"requested":"released")<<'\n';
     const bool wanted=outline || wet;
@@ -780,8 +829,37 @@ void configure(const Scripts &scripts,std::ostream &log) {
     } else if (!wanted && state==State::Pending) s.state.store(State::Idle);
 }
 
-void sample(const Frame &input,std::ostream &log) {fx().shortcut.sample(input,log);}
+void configure(const std::filesystem::path &base,const Scripts &scripts,std::ostream &log) {
+    auto &s=fx();
+    s.base=base;
+    const auto &options=scripts.options();
+    const Wetness strengths{{options.squadRain,options.squadWet,options.squadWetGlobal,options.squadSnow}};
+    s.requested=strengths.mask();
+    s.shortcut.configure(scripts,log);
+    s.switchable.store(s.shortcut.enabled(),std::memory_order_relaxed);
+    {
+        std::lock_guard lock(s.guard);
+        static_assert(slotCount==std::tuple_size_v<decltype(options.outlineSlots)>);
+        for (size_t i=0;i<slotCount;++i)
+            s.published.styles[i]={options.outline_color(i),options.outline_width(i)};
+        s.published.wetness=strengths;
+    }
+    s.revision.fetch_add(1,std::memory_order_release);
+    request(s,log);
+}
+
+void sample(const Frame &input,std::ostream &log) {
+    auto &s=fx();
+    if (!s.shortcut.sample(input)) return;
+    const bool shown=s.shortcut.shown();
+    const bool saved=save_option(s.base,"outline",shown?"on":"off");
+    log<<(shown?"Outline on":"Outline off")<<(saved?"":", not saved: efmr-options.ini cannot be updated")<<'\n';
+    request(s,log);
+    // The game is long past its launch: connect at once.
+    if (s.state.load()==State::Pending && !s.nextAttempt) s.nextAttempt=GetTickCount64();
+}
 bool shortcut_enabled() noexcept {return fx().shortcut.enabled();}
+bool outline_shown() noexcept {return fx().shortcut.shown();}
 
 void on_frame() {
     auto &s=fx();
@@ -808,7 +886,7 @@ void report(std::ostream &log) {
     // Written by the connecting thread before it publishes the state.
     const bool written=state==State::Ready || state==State::Unavailable;
     Fx::Snapshot now{state,s.assetState.load(),s.failure.load(),{},s.loads.load(),s.attaches.load(),
-        s.removals.load(),s.refusals.load(),s.failures.load(),s.shortcut.hidden()};
+        s.removals.load(),s.refusals.load(),s.failures.load()};
     for (size_t i=0;i<slotCount;++i) now.handles[i]=s.handles[i].load();
     // Each line once its effect was requested.
     s.outlineReported|=s.outlineWanted.load();
@@ -823,7 +901,7 @@ void report(std::ostream &log) {
             if (now.handles[i]<0) log<<'-';
             else log<<now.handles[i];
         }
-        log<<" hidden="<<now.hidden<<" loads="<<now.loads<<" attaches="<<now.attaches<<" removals="<<now.removals
+        log<<" loads="<<now.loads<<" attaches="<<now.attaches<<" removals="<<now.removals
            <<" refusals="<<now.refusals<<" failures="<<now.failures;
         if (now.state==State::Unavailable && !s.missing.empty()) log<<" missing="<<s.missing;
         else if (written && !s.outlineMissing.empty()) log<<" missing="<<s.outlineMissing;
@@ -836,7 +914,7 @@ void report(std::ostream &log) {
     wet.unavailable=s.unavailable.load();
     for (unsigned k=0;k<KindCount;++k) {
         const auto &c=s.counters[k];
-        wet.channels[k]={c.drift.load(),c.restored.load(),c.kept.load(),c.missed.load()};
+        wet.channels[k]={c.drift.load(),c.restored.load(),c.kept.load(),c.missed.load(),c.held.load()};
     }
     s.wetReportedOnce|=s.wetWanted.load();
     if (s.wetReportedOnce && !(wet==s.wetReported)) {
@@ -856,10 +934,11 @@ void report(std::ostream &log) {
             else if (!written) log<<"pending";
             else if (state!=State::Ready || !s.wetReady || !(s.available&bit)) log<<"unavailable";
             else log<<"slots:"<<((wet.matched>>(k*slotCount))&15)<<" unavailable:"<<((wet.unavailable>>(k*slotCount))&15);
-            log<<" drift:"<<c.drift<<" restored:"<<c.restored<<" kept:"<<c.kept<<" missed:"<<c.missed;
+            log<<" held:"<<c.held<<" drift:"<<c.drift<<" restored:"<<c.restored<<" kept:"<<c.kept<<" missed:"<<c.missed;
         }
         if (wet.state==State::Unavailable && !s.missing.empty()) log<<" missing="<<s.missing;
         else if (written && !s.wetMissing.empty()) log<<" missing="<<s.wetMissing;
+        if (state==State::Ready && s.wetReady && !s.holding) log<<" (game writes not held)";
         if (written && !s.wetNote.empty()) log<<" (unavailable channels: "<<s.wetNote<<')';
         log<<std::endl;
     }
