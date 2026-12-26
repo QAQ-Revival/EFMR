@@ -47,7 +47,7 @@ function build({ output = path.join(__dirname, 'out'), work = path.join(__dirnam
   pack('licenses/SPIRV-Headers.txt', path.join(__dirname, 'vendor/SPIRV-Headers/LICENSE'));
   pack('licenses/Vulkan-Headers.txt', path.join(__dirname, 'vendor/Vulkan-Headers/LICENSES/MIT.txt'));
   const manifest = {
-    source: 'https://github.com/QAQ-Revival/EFMR', sourceCommit,
+    source: 'https://github.com/Mira-Tools/EFMR', sourceCommit,
     sourceDirty: !!git('status', '--porcelain', '--untracked-files=no'),
     version, backend: 'vulkan-native', vendor: 'nvidia', activityProtocol: 1,
     runtime: 'efmr.dll', loader: 'EFMRLoader.exe', files

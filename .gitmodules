@@ -21,4 +21,4 @@
 	url = https://github.com/PCRE2Project/pcre2.git
 [submodule "vendor/efmi-package"]
 	path = vendor/efmi-package
-	url = https://github.com/QAQ-Revival/EFMI-Package.git
+	url = https://github.com/Mira-Tools/EFMI-Package.git
