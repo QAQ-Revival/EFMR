@@ -77,6 +77,7 @@ std::vector<fs::path> Scripts::compute_files() const {
 }
 void Scripts::present(const Frame &frame) { impl->present_frame(frame); }
 const std::vector<OverlayItem> &Scripts::overlay() const {return impl->menu;}
+bool Scripts::gamepad_menu() const {return impl->menuFocus.pointer==menu::Pointer::Gamepad;}
 const std::vector<ShaderRule> &Scripts::shader_rules() const {return impl->program.patches;}
 const std::vector<ShaderIssue> &Scripts::shader_issues() const {return impl->program.shaderIssues;}
 const std::vector<ShaderPredicate> &Scripts::shader_predicates() const {return impl->program.predicates;}

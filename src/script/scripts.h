@@ -156,6 +156,7 @@ struct Frame {
     float dpi=96;
     bool focused=true;
     std::span<ControlAction> actions;
+    bool mouseActivity{}; // device input, independent of the system cursor position
 };
 struct OverlayItem {
     std::filesystem::path vertex,pixel;
@@ -191,6 +192,7 @@ public:
     bool reads_game_texture(u32 width,u32 height) const;
     void present(const Frame &frame = {});
     const std::vector<OverlayItem> &overlay() const;
+    bool gamepad_menu() const;
     const std::vector<ShaderRule> &shader_rules() const;
     const std::vector<ShaderIssue> &shader_issues() const;
     const std::vector<ShaderPredicate> &shader_predicates() const;

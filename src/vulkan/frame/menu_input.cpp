@@ -19,6 +19,7 @@ std::atomic<HWND> attached{};   // the window currently subclassed
 std::atomic<bool> failed{};
 std::atomic<DWORD> failure{};
 std::atomic<unsigned> swallowed{},swallowedRaw{};
+std::atomic<bool> padPointer{},mouseActivity{};
 
 // Window thread only.
 menu::PointerGate gate;
@@ -52,13 +53,20 @@ menu::Buttons button_of(UINT msg,WPARAM wp,bool &down) {
     default: return 0;
     }
 }
+void mouse_activity() {
+    if (padPointer.exchange(false)) mouseActivity.store(true);
+}
 std::optional<menu::RawButtons> raw_mouse(LPARAM lp) {
     // A packet that does not fit is from a larger HID device, not a mouse.
     RAWINPUT input{};
     UINT size=sizeof(input);
     if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp),RID_INPUT,&input,&size,sizeof(RAWINPUTHEADER))==UINT(-1) ||
         input.header.dwType!=RIM_TYPEMOUSE) return {};
-    return menu::raw_buttons(input.data.mouse.usButtonFlags);
+    const auto &mouse=input.data.mouse;
+    const auto buttons=menu::raw_buttons(mouse.usButtonFlags);
+    if (buttons.down || buttons.wheel || (input.header.hDevice && !(mouse.usFlags&MOUSE_MOVE_ABSOLUTE) &&
+        (mouse.lLastX || mouse.lLastY))) mouse_activity();
+    return buttons;
 }
 
 LRESULT CALLBACK filter(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR) {
@@ -72,10 +80,20 @@ LRESULT CALLBACK filter(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PT
     std::optional<LRESULT> result;
     if (msg==WM_KILLFOCUS || msg==WM_CANCELMODE) {
         gate.reset();
+        padPointer.store(false);
+    } else if (msg==WM_MOUSEMOVE && padPointer.load() && w==target.load()) {
+        // A cursor warp during a UI rebuild is not a mouse gesture.
+        // A game window need not subscribe to raw mouse packets.
+        INPUT_MESSAGE_SOURCE source{};
+        if (GetCurrentInputMessageSource(&source) && source.deviceType==IMDT_MOUSE && source.originId==IMO_HARDWARE)
+            mouse_activity();
+        else result=0;
     } else if (const auto bit=button_of(msg,wp,down)) {
+        if (down) mouse_activity();
         if (gate.button(bit,down,on_menu(w,client_point(w,lp,false))))
             result=msg>=WM_XBUTTONDOWN && msg<=WM_XBUTTONDBLCLK?TRUE:0;
     } else if (msg==WM_MOUSEWHEEL || msg==WM_MOUSEHWHEEL) {
+        mouse_activity();
         if (gate.wheel(on_menu(w,client_point(w,lp,true)))) result=0;
     } else if (msg==WM_INPUT && GET_RAWINPUT_CODE_WPARAM(wp)==RIM_INPUT) {
         // A swallowed packet still goes to DefWindowProc, which frees it.
@@ -107,8 +125,11 @@ LRESULT CALLBACK install(int code,WPARAM wp,LPARAM lp) {
 }
 } // namespace
 
-void filter_menu_input(HWND window,std::span<const menu::Rect> widgets,std::ostream &log) {
+bool menu_mouse_activity() {return mouseActivity.exchange(false);}
+
+void filter_menu_input(HWND window,std::span<const menu::Rect> widgets,bool gamepad,std::ostream &log) {
     const bool want=window && !widgets.empty() && window!=refused;
+    padPointer.store(want && gamepad);
     {
         std::lock_guard lock(regionLock);
         if (want) region.assign(widgets.begin(),widgets.end());

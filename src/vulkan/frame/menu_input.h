@@ -11,5 +11,6 @@ namespace ef::vk {
 // normalized client coordinates. A non-empty region subclasses the window
 // from its own thread; an empty one removes the subclass once no menu press
 // is outstanding. Logs attach, detach and failures.
-void filter_menu_input(HWND window,std::span<const menu::Rect> region,std::ostream &log);
+void filter_menu_input(HWND window,std::span<const menu::Rect> region,bool gamepad,std::ostream &log);
+bool menu_mouse_activity();
 } // namespace ef::vk

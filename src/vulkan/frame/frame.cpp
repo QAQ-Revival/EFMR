@@ -32,6 +32,7 @@ static void present_scripts() {
     const auto now=std::chrono::steady_clock::now();
     ef::Frame f;
     f.focused=focused;
+    f.mouseActivity=menu_mouse_activity();
     f.time=std::chrono::duration<float>(now-rt->started).count();
     if (focused) {
         RECT rect{}; POINT p{};
@@ -85,7 +86,7 @@ static void present_scripts() {
     widgets.clear();
     for (const auto &item:rt->scripts.overlay())
         if (item.widget) widgets.push_back({item.params[0],item.params[1],item.params[2],item.params[3]});
-    filter_menu_input(focused && !hidden?hwnd:nullptr,widgets,rt->log);
+    filter_menu_input(focused && !hidden?hwnd:nullptr,widgets,rt->scripts.gamepad_menu(),rt->log);
     if (menuEdge) {
         rt->log<<"Menu shortcut frame="<<rt->frame<<" accepted="<<rt->scripts.stats().keyActivations-before<<std::endl;
         rt->traceMenu=3;

@@ -96,9 +96,14 @@ struct Definition {
     std::optional<std::array<Id,4>> screenOpener;
     std::optional<Tooltip> defaultTip;
 };
+enum class Pointer { Mouse, Keyboard, Gamepad };
 struct Focus {
     Id owner{}; // zero means free
     std::optional<std::uint64_t> toggled;
+    Pointer pointer=Pointer::Mouse;
+    // An absent outfit owns no input. Only its controller may resume.
+    struct Pending {Id owner;float since;};
+    std::optional<Pending> resume;
 };
 // A control used from outside the game. A button runs its primary or
 // secondary action. A slider takes a value it can reach. The page and the
@@ -122,6 +127,7 @@ struct Input {
     std::function<std::span<const float>()> fields;
     float time{};
     std::optional<Remote> remote;
+    bool mouseActivity{},allowResume{};
 };
 struct Item {
     Id id,image;
@@ -155,7 +161,7 @@ class Controller {
     std::vector<unsigned char> held;
     Id page,drag=none;
     Point pad,lastCursor{};
-    bool open{},usingPad{};
+    bool open{};
     Id hovered=none;
     float hoverSince{};
 public:

@@ -13,6 +13,10 @@ void Machine::update_menus() {
     event.time=frame.time;
     event.scalar=[&](Id id){return eval(id);};
     event.focused=frame.focused;
+    event.mouseActivity=frame.mouseActivity;
+    const bool enabled=options.menu && !occupied;
+    event.allowResume=enabled;
+    bool anyActive=false;
     const auto begin=menu.size();
     for (auto &action:frame.actions)
         if (action.kind!=ControlAction::Key && action.target>=program.menus.size()) action.outcome=ControlAction::NotFound;
@@ -29,7 +33,8 @@ void Machine::update_menus() {
         event.remote.reset();
         try {
             if (panel.held) set(std::exchange(panel.held,0),0.f);
-            event.active=options.menu && !occupied && eval(panel.enabled)!=0;
+            event.active=enabled && eval(panel.enabled)!=0;
+            anyActive|=event.active;
             // A focused legacy menu blocks clicks, not remote actions.
             if (remote) {
                 if (!options.menu) remote->outcome=ControlAction::MenuDisabled;
@@ -114,6 +119,8 @@ void Machine::update_menus() {
             if (remote) remote->outcome=ControlAction::Failed;
         }
     }
+    // If a different outfit is available, this was a character change.
+    if (anyActive) menuFocus.resume.reset();
     // A later shortcut can take ownership from an earlier panel. Publish
     // only after every controller has settled, before the post lists run.
     for (auto &panel:program.menus) {

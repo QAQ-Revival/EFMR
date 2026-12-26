@@ -98,6 +98,9 @@ public:
 // Button bits of a DirectInput controller with its hat as d-pad bits.
 uint32_t pad_buttons(uint32_t buttons,uint32_t pov);
 
+// A negated controller button is only a constraint on the other keys.
+bool presses_pad(std::string_view chord);
+
 // Completes one binding's alternatives for controllers it does not name.
 // A family named anywhere in the binding keeps exactly its own names.
 // Each unnamed family copies the chords of the PlayStation names, or else

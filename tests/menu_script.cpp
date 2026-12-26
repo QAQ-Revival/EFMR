@@ -77,9 +77,9 @@ close=1
     CHECK(vm.overlay().empty() && std::abs(vm.value("$\\wardrobe\\size")-1.5f)<.001f);
     f.focused=true;
     frame("xb_start");
-    CHECK(vm.overlay().size()==5);
+    CHECK(vm.gamepad_menu() && vm.overlay().size()==6 && vm.overlay().back().params[12]==4);
     frame("lbutton",.35f,.1f);
-    CHECK(vm.overlay().size()==2);
+    CHECK(!vm.gamepad_menu() && vm.overlay().size()==2);
     frame();
     frame("lbutton",.35f,.1f);
     CHECK(vm.overlay().empty() && vm.persist(saved));

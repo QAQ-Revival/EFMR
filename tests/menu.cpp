@@ -150,6 +150,40 @@ int focus_and_drag() {
     return 0;
 }
 
+int gamepad_reload() {
+    Simulation s;
+    s.input.allowResume=true;
+    s.input.cursor={0,0};
+    auto result=s.frame("xb_guide");
+    CHECK(result.padPointer && result.hot==11 && result.changes.writes.empty());
+    s.input.cursor={1599,899};
+    CHECK(s.frame().hot==11);
+    s.input.active=false;
+    CHECK(s.frame("xb_left_thumb").items.empty() && !s.focus.owner);
+    s.input.active=true;
+    result=s.frame("xb_left_thumb");
+    CHECK(result.open && result.padPointer && result.changes.writes.empty());
+    s.frame();
+    CHECK(s.frame("xb_left_thumb").changes.writes.size()==1);
+    s.input.active=false;
+    s.frame();s.frame("escape");
+    s.input.active=true;
+    CHECK(!s.frame().open);
+    s.frame("xb_guide");
+    s.input.active=false;
+    s.frame();s.frame("xb_guide");
+    s.input.active=true;
+    CHECK(!s.frame().open);
+    s.frame("xb_guide");
+    s.input.active=false;
+    s.input.allowResume=false;
+    s.frame();
+    s.input.active=true;
+    s.input.allowResume=true;
+    CHECK(!s.frame().open);
+    return 0;
+}
+
 int preset_button() {
     Simulation s;
     auto d=panel();
@@ -186,4 +220,4 @@ int assignments() {
 }
 }
 
-int main() {return controls() || focus_and_drag() || preset_button() || assignments();}
+int main() {return controls() || focus_and_drag() || gamepad_reload() || preset_button() || assignments();}

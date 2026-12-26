@@ -18,7 +18,9 @@ state_pad_y = $pad_y
 
 The controller publishes once after all menus have processed keys, page changes, pointer capture and focus transfers. Ordinary `[Present]` lines read the previous update. Use `post run = CommandListPalette` to consume the new values on the same frame. Only the final owner reports an open menu. Closing, deactivation or focus loss clears all six outputs. Reopening restores the controller's selected page.
 
-`state_held` follows an active slider or drag control. `state_pad` indicates that the controller cursor drives hit testing. The cursor coordinates are in design units and remain available while the menu is open. Mouse movement returns control to the mouse. These outputs never save or restore an outfit.
+`state_held` follows an active slider or drag control. `state_pad` indicates that the virtual cursor drives hit testing. The cursor coordinates are in design units and remain available while the menu is open. These outputs never save or restore an outfit.
+
+When a gamepad controls the pointer and the outfit's `active` expression becomes false, the menu hides and releases input. If the same outfit returns in less than 750 ms, its menu reopens on the same page at the previous pointer position. A drag does not resume. Another active menu, a close or toggle press, loss of window focus or disabling menus cancels recovery. Keyboard and mouse menus stay closed after deactivation.
 
 ## Declaring controls
 
@@ -100,7 +102,7 @@ An active shortcut can open a page outside the character screen. Like an explici
 
 A drag starts inside the rectangle and updates the two variables relative to its top-left corner. Its bottom-right corner is (1,1). Coordinates can extend beyond the rectangle during capture so the action can apply a circular limit without losing direction. Use a nonpersistent variable for the held flag. Release, page changes and loss of focus clear it. The move action runs on each captured frame. The optional secondary action can reset the control.
 
-Hold `accept` while using `move` to drag with the keyboard or controller. The pointer ring marks the point used for hit testing, sliders, drag pads and the native palette. Mouse movement returns control to the mouse and releases the controller's drag.
+Opening a menu with a controller button or chord shows the virtual pointer immediately. The matched alternative determines the device, so a keyboard toggle in the same binding still opens with the mouse. Hold `accept` while using `move` to drag with the keyboard or controller. The pointer ring marks the point used for hit testing, sliders, drag pads and the native palette.
 
 ## Key names and short presses
 
@@ -143,7 +145,9 @@ The wheel and numpad Enter are read from the game window's messages through a ho
 
 ## Mouse input over menus
 
-While any native menu widget is on screen, including a closed menu's opener and a showing tooltip, the runtime subclasses the game window. A mouse button pressed on a drawn widget does not reach the game, and neither does its release, even when the pointer leaves the widget first. Wheel input over a widget, or during such a press, is also withheld. Presses that start elsewhere, their releases and pointer movement still reach the game. Window messages and raw mouse input are filtered separately, so the game never sees half of a press. Menus still read buttons from the hardware state. Keyboard input is not filtered.
+While any native menu widget is on screen, including a closed menu's opener and a showing tooltip, the runtime subclasses the game window. A mouse button pressed on a drawn widget does not reach the game, and neither does its release, even when the pointer leaves the widget first. Wheel input over a widget, or during such a press, is also withheld. Presses that start elsewhere and their releases still reach the game. Window messages and raw mouse input are filtered separately, so the game never sees half of a press. Menus still read buttons from the hardware state. Keyboard input is not filtered.
+
+While the gamepad pointer is active, changes to the system cursor position alone do not interrupt navigation or dragging. The window filter drops `WM_MOUSEMOVE` messages without a hardware mouse source. Relative raw mouse motion, a hardware mouse move, a mouse press or a wheel event returns control to the mouse. The keyboard pointer still yields to a change of cursor position.
 
 The subclass is installed on the window's own thread when the first widget appears. It is removed after the last widget disappears and no swallowed press is still held. Focus loss forgets held presses. The log records `Menu input filter attached`, then `Menu input filter detached` with the number of swallowed window messages and raw packets. If installation fails, the log reports `Menu input filter unavailable` once and the menu works without filtering.
 

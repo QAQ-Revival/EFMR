@@ -140,6 +140,12 @@ void KeyLatches::consume(KeyFrame &frame) {
     }
 }
 
+bool presses_pad(std::string_view chord) {
+    return !each_token(chord,[](std::string_view name) {
+        return !pad_family(input_code(name));
+    });
+}
+
 void follow_pad_layout(std::vector<std::string> &chords) {
     using namespace input;
     constexpr int families[]={PlayStation,Xbox,Switch};

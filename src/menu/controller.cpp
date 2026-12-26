@@ -1,5 +1,6 @@
 #include "controller.h"
 #include "layout.h"
+#include "script/key_latch.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -69,7 +70,7 @@ void Controller::release_toggle_alias(std::string_view key) {
         // Preserve the author's primary shortcut and gamepad controls.
         if (b.event!=Event::Toggle || b.chords.size()<2) continue;
         const std::string_view first=b.chords.front();
-        if (first.starts_with("xb_") || first.starts_with("ps_") || first.starts_with("ns_")) continue;
+        if (presses_pad(first)) continue;
         b.chords.erase(std::remove_if(b.chords.begin()+1,b.chords.end(),[&](std::string_view s) {
             if (s.starts_with("vk_")) s.remove_prefix(3);
             return s==key;
@@ -78,29 +79,50 @@ void Controller::release_toggle_alias(std::string_view key) {
 }
 
 void Controller::hide(Focus &focus) noexcept {
-    if (focus.owner==model.owner) focus.owner=0;
-    open=usingPad=false;
+    if (focus.owner==model.owner) {focus.owner=0;focus.pointer=Pointer::Mouse;}
+    if (focus.resume && focus.resume->owner==model.owner) focus.resume.reset();
+    open=false;
     hovered=none;
     drag=none;
 }
 
 Status Controller::status(const Focus &focus) const noexcept {
     if (!open || focus.owner!=model.owner) return {};
-    return {true,drag!=none,usingPad,page,pad};
+    return {true,drag!=none,focus.pointer!=Pointer::Mouse,page,pad};
 }
 
 Result Controller::update(const Input &input,Focus &focus,std::span<const float> values) {
     const Geometry geometry(model,input);
-    const bool active=model.owner && input.active && input.focused &&
-        usable({0,0,input.viewport.x,input.viewport.y}) && usable(geometry.canvas);
-    if (!active || !open || focus.owner!=model.owner) hide(focus);
+    const bool ready=model.owner && input.focused && usable({0,0,input.viewport.x,input.viewport.y});
+    const bool active=ready && input.active && usable(geometry.canvas);
+    // The game can stop drawing the outfit while it rebuilds a page.
+    // Drop capture and consume edges normally, but keep the page and pad.
+    constexpr float resumeSeconds=.75f;
+    if (focus.resume && focus.resume->owner==model.owner) {
+        const float elapsed=input.time-focus.resume->since;
+        if (!ready || !input.allowResume || focus.owner || elapsed<0 || elapsed>=resumeSeconds)
+            focus.resume.reset();
+        else if (active) {
+            focus.resume.reset();
+            focus.owner=model.owner;
+            focus.pointer=Pointer::Gamepad;
+            open=true;
+        }
+    }
+    if (open && (!active || focus.owner!=model.owner)) {
+        const bool pause=ready && input.allowResume && !input.active &&
+            focus.owner==model.owner && focus.pointer==Pointer::Gamepad;
+        hide(focus);
+        if (pause) focus.resume=Focus::Pending{model.owner,input.time};
+    }
     const bool wasOpen=open;
     Point cursor=input.cursor;
     if (input.cursorUnit==Unit::Normalized) {
         cursor.x*=input.viewport.x;cursor.y*=input.viewport.y;
     }
-    if (usingPad && (cursor.x!=lastCursor.x || cursor.y!=lastCursor.y)) {
-        usingPad=false;
+    const bool moved=cursor.x!=lastCursor.x || cursor.y!=lastCursor.y;
+    if (open && focus.pointer!=Pointer::Mouse && (input.mouseActivity || (focus.pointer==Pointer::Keyboard && moved))) {
+        focus.pointer=Pointer::Mouse;
         drag=none;
     }
     lastCursor=cursor;
@@ -135,12 +157,12 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
         if (a.page!=none) nextPage=a.page;
         dismiss|=a.close;
     };
-    auto activate=[&](bool padInput,bool secondary,bool hold) {
+    auto activate=[&](Pointer source,bool secondary,bool hold) {
         // A new device must not inherit the other pointer's captured control.
-        if (usingPad!=padInput) drag=none;
-        usingPad=padInput;
+        if (focus.pointer!=source) drag=none;
+        focus.pointer=source;
         if (secondary) cancelDrag=true;
-        const Point point=padInput?geometry.pointer(pad):cursor;
+        const Point point=source!=Pointer::Mouse?geometry.pointer(pad):cursor;
         const auto index=hit(point);
         if (index==none) return;
         const auto &c=model.controls[index];
@@ -159,16 +181,21 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
     bool down=false,padDown=false;
     for (size_t i=0;i<held.size();++i) {
         const auto &b=model.bindings[i];
-        const bool pressed=input.focused && input.pressed && std::any_of(b.chords.begin(),b.chords.end(),
-            [&](const std::string &chord){return input.pressed(chord);});
+        const auto match=input.focused && input.pressed ?
+            std::find_if(b.chords.begin(),b.chords.end(),std::ref(input.pressed)):b.chords.end();
+        const bool pressed=match!=b.chords.end();
         const bool edge=pressed && !held[i];
         held[i]=pressed;
+        if (edge && focus.resume && focus.resume->owner==model.owner &&
+            (b.event==Event::Toggle || b.event==Event::Close)) focus.resume.reset();
         // Consume inactive edges too. An opening click never reaches a
         // newly exposed button or starts a drag underneath the launcher.
         if (!pressed || !b.enabled(active,wasOpen && open,input.character)) continue;
         if (b.event==Event::Hold || b.event==Event::Primary) down=true;
         if (b.event==Event::Accept) padDown=true;
         if (!edge) continue;
+        const bool gamepad=presses_pad(*match);
+        const auto pointer=gamepad?Pointer::Gamepad:Pointer::Keyboard;
         switch (b.event) {
         case Event::OpenAt:
             if (!launcher() || !model.opener->enabled || !contains(geometry.opener,cursor)) break;
@@ -177,22 +204,26 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
             if (focus.toggled==input.frame || (focus.owner && focus.owner!=model.owner)) break;
             focus.toggled=input.frame;
             if (open) hide(focus);
-            else {open=true;focus.owner=model.owner;}
+            else {
+                open=true;focus.owner=model.owner;
+                focus.pointer=gamepad?Pointer::Gamepad:Pointer::Mouse;
+            }
             break;
         case Event::Shortcut:
+            if (gamepad || !open) focus.pointer=gamepad?Pointer::Gamepad:Pointer::Mouse;
             focus.owner=model.owner;open=true;drag=none;
             if (b.page!=none) page=b.page;
             break;
         case Event::Close: hide(focus);break;
         case Event::Move:
             if (!open) break;
-            if (!usingPad) drag=none;
-            usingPad=true;
+            if (focus.pointer==Pointer::Mouse) drag=none;
+            focus.pointer=pointer;
             pad.x=std::clamp(pad.x+b.step.x,model.padMin.x,std::max(model.padMin.x,model.padMax.x));
             pad.y=std::clamp(pad.y+b.step.y,model.padMin.y,std::max(model.padMin.y,model.padMax.y));
             break;
         default:
-            if (open && wasOpen) activate(b.event==Event::Accept || b.event==Event::Alternate,
+            if (open && wasOpen) activate(b.event==Event::Accept || b.event==Event::Alternate?pointer:Pointer::Mouse,
                 b.event==Event::Secondary || b.event==Event::Alternate,b.event==Event::Hold);
             break;
         }
@@ -223,6 +254,7 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
         }
     }
     Result result;
+    const bool usingPad=focus.pointer!=Pointer::Mouse;
     if (!open || !(usingPad?padDown:down) || cancelDrag || dismiss || (nextPage!=none && nextPage!=page)) drag=none;
     if (drag!=none && (!visible(model.controls[drag]) || !geometry.enabled(model.controls[drag]) ||
         !usable(geometry.bounds(model.controls[drag])))) drag=none;
