@@ -294,6 +294,10 @@ The log also records `Control reload request=<id>` when a reload request arrives
 
 With `menu_only=on` in `efmr-options.ini`, the keys of script `[Key…]` sections no longer respond. See [Native feature settings](visibility.md#native-feature-settings). The pipe can still use those keys.
 
+To silence just one Mod, leave the global switch off, put an empty `efmr-menu-only.txt` in the Mod's folder and press F10. Remove the file and press F10 to restore its bindings. This covers scripts in that folder and its subfolders. Joined parts follow the location of their entry. A shared script outside that tree keeps its keys.
+
+The `keys` and `back` lists for those sections become empty. The runtime releases the shortcuts for other Mods or the camera. A native menu keeps its own shortcuts. A legacy menu implemented with `[Key…]` stops taking input. Control clients can still trigger supported actions by index after reading the new generation.
+
 ## Example
 
 The client connects to `\\.\pipe\EFMR.Control.12345` and sends these messages in turn. Each line after `>` is a request and each line after `<` is the reply.

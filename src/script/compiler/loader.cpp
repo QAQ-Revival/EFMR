@@ -1,6 +1,7 @@
 #include "compiler.h"
 #include "entries.h"
 #include "recursive.h"
+#include "script/functions.h"
 #include "script/vm/machine.h"
 #include <algorithm>
 
@@ -16,6 +17,7 @@ std::optional<bool> Compiler::include_condition(SV text) {
         if (!id) return {};
         for (auto &expr:program.exprs) {
             if (expr.op==Code::Query || expr.op==Code::Index || expr.op==Code::Identity) return {};
+            if (expr.op==Code::Func && !pure_function(expr)) return {};
             if (expr.op!=Code::Value) continue;
             const auto &name=program.symbols[expr.a].name;
             if (name=="true" || name=="false" || name.empty() || name.starts_with("dxgi_format_")) continue;
@@ -274,7 +276,17 @@ static void specialize_reads(Program &p) {
 void Compiler::load(const fs::path &mods,std::stop_token stop) {
     root=fs::absolute(mods).parent_path();
     RecursiveIncludes search(fs::absolute(mods));
-    search.walk([&](const File &file){load_file(file);},stop);
+    search.walk([&](const File &file) {
+        const auto first=program.keys.size();
+        load_file(file);
+        // Leave the compiled actions and their control indices intact.
+        // Releasing both bindings also frees conflicting runtime shortcuts.
+        if (first==program.keys.size() || !search.entries.menu_only(file.dir)) return;
+        for (auto i=first;i<program.keys.size();++i) {
+            program.keys[i].forward.chords.clear();
+            program.keys[i].back.chords.clear();
+        }
+    },stop);
     if (stop.stop_requested()) return;
     // Legacy material callbacks must be scoped by their own file first.
     program.stats.nativeTranslucency|=program.stats.features.translucentDraws;

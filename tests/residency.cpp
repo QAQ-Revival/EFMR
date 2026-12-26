@@ -64,6 +64,28 @@ int reload_meshes() {
     return 0;
 }
 
+int shared_images() {
+    FileTextures files;
+    const FileVersion version{4,9,8,1,2,3,42};
+    Data first,other,color;
+    first.file="a.dds";other.file="b.dds";color.file="c.dds";
+    color.format="r8g8b8a8_unorm_srgb";
+    files.add(first,image(),version);
+    CHECK(!files.alias(other,{}) && !files.alias(color,version) && !files.alias(other,version,1024));
+    auto pin=files.alias(other,version);
+    CHECK(pin && pin==first.uploaded() && files.bytes==64*MiB && files.shared==1);
+    files.frame(3500);
+    files.budget(1100*MiB,1000*MiB,1600*MiB);
+    files.frame(3600);
+    CHECK(!files.evicted && other.uploaded()==pin);
+    pin.reset();
+    files.budget(1100*MiB,1000*MiB,1600*MiB);
+    files.frame(3700);
+    CHECK(files.evicted==1 && !files.bytes && files.freed==64*MiB);
+    CHECK(!other.uploaded() && !first.uploaded() && !files.alias(other,version));
+    return 0;
+}
+
 int reload_images() {
     FileTextures files;
     // An F10 that only changes menu scripts should not upload an
@@ -83,6 +105,22 @@ int reload_images() {
     files.reload();
     CHECK(!files.get(first) && old && !files.bytes);
     if (!version) {fs::remove(path);return 0;}
+    {
+        // A second path is replaced between reloads. Revalidating the
+        // original first must not let the replaced path skip its own check.
+        FileTextures aliases;
+        Data a,b;
+        a.file=path;
+        b.file=swap;
+        aliases.add(a,image(),version);
+        auto pin=aliases.alias(b,version);
+        std::ofstream(swap)<<"two";
+        aliases.reload();
+        CHECK(aliases.get(a)==pin && !aliases.get(b) && !b.uploaded());
+        CHECK(aliases.invalidated==1 && aliases.bytes==64*MiB);
+        aliases.add(b,image(),file_version(swap));
+        CHECK(aliases.get(b)!=pin && aliases.bytes==128*MiB);
+    }
     files.add(first,image(),version);
     auto pinned=first.uploaded();
     files.reload();
@@ -191,6 +229,7 @@ int main() {
     CHECK(files.bytes==64*MiB && files.peak==9*64*MiB);
     files.clear();
 
+    CHECK(!shared_images());
     CHECK(!reload_images());
     CHECK(!reload_meshes());
     vk::MemoryBudget budget;

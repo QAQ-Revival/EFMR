@@ -26,7 +26,7 @@ Machine::Range Machine::resolve_range(const Address &a) {
 View &Machine::range_view(const Range &r,u32 i) {
     const auto index=r.first+int(i);
     if (r.pool) return pool_item(r.name,pool_index(r.name,float(index)));
-    return view(program.intern(program.symbols[r.name].name+std::to_string(index)));
+    return view(program.element(r.name,index));
 }
 
 // An unreadable source later in a batch must not leave earlier replacements
@@ -88,7 +88,7 @@ void Machine::bind_range(const Transfer &transfer) {
         const int index=dst.first+int(i);
         if (dst.pool) assign(single,value,write_element(dst.name,index,false));
         else {
-            single.to.name=program.intern(program.symbols[dst.name].name+std::to_string(index));
+            single.to.name=program.element(dst.name,index);
             assign(single,value);
         }
     }

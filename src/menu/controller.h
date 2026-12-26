@@ -38,7 +38,13 @@ struct Changes {
     bool valid=true;
     std::vector<Change> writes;
 };
-Changes evaluate(std::span<const Assignment> program,std::span<const float> values,float aspect);
+// Read only fields used by an edit or a visible slider. After commit the
+// same view sees the final values, including writes from command lists.
+struct Fields {
+    std::size_t count;
+    std::function<float(Id)> read;
+};
+Changes evaluate(std::span<const Assignment> program,const Fields &fields,float aspect);
 
 struct Action {
     std::vector<Assignment> fields;
@@ -124,7 +130,6 @@ struct Input {
     // callbacks before a page switch. No callback is invoked on drag alone.
     std::function<bool(const Changes &,std::span<const Id>)> commit;
     std::function<float(Id)> scalar;
-    std::function<std::span<const float>()> fields;
     float time{};
     std::optional<Remote> remote;
     bool mouseActivity{},allowResume{};
@@ -172,6 +177,6 @@ public:
     Id current_page() const noexcept {return page;}
     void hide(Focus &focus) noexcept;
     Status status(const Focus &focus) const noexcept;
-    Result update(const Input &input,Focus &focus,std::span<const float> values);
+    Result update(const Input &input,Focus &focus,const Fields &fields);
 };
 }

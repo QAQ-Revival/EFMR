@@ -870,9 +870,11 @@ ${end} = OpLabel\n
         k.advance_images(tick+3020);
         CHECK(!one.data->uploaded() && !two.data->uploaded());
         CHECK(k.image(two) && two.data->width==2 && two.data->height==1);
+        CHECK(reload_fixture::texture_aliases(k));
         CHECK(reload_fixture::verify(k));
         CHECK(iteration_fixture::verify(k));
         CHECK(dispatch_fixture::verify(k));
+        CHECK(dispatch_fixture::sparse_poses(k));
         CHECK(dispatch_fixture::vector_pairs(k));
         CHECK(dispatch_fixture::signed_loads(k));
     }

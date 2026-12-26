@@ -4,6 +4,67 @@
 #include <fstream>
 
 namespace dispatch_fixture {
+inline bool sparse_poses(ef::Kernels &kernels) {
+    using namespace ef;
+    const auto path=std::filesystem::absolute("gpu-case/sparse-poses.hlsl");
+    std::ofstream(path)<<R"(
+        StructuredBuffer<uint> a : register(t0);
+        StructuredBuffer<uint> b : register(t1);
+        RWStructuredBuffer<uint4> result : register(u0);
+        [numthreads(1,1,1)] void main() {
+            uint n,m,s;
+            a.GetDimensions(n,s);
+            b.GetDimensions(m,s);
+            result[0]=uint4(a[0],b[0],n+a[1]+a[n-1],m+b[1]+b[m-1]);
+        }
+    )";
+    auto update=[](const View &v,u32 first,u32 second) {
+        const u32 values[]{first,second};
+        std::memcpy(v.write().data(),values,sizeof(values));
+        v.data->zeroFrom=second?8:4;
+    };
+    auto pose=[&](u32 first,size_t size=2u<<20) {
+        View v{std::make_shared<Data>()};
+        v.data->bytes=std::make_shared<Bytes>(size);
+        v.data->stride=4;
+        update(v,first,first+100);
+        return v;
+    };
+    Compute cs{};
+    cs.groups={1,1,1};
+    auto &out=cs.uav[0];
+    out.data=std::make_shared<Data>();
+    out.data->stride=16;
+    out.data->bytes=std::make_shared<Bytes>(16);
+    auto run=[&](const View &a,const View &b) {
+        cs.inputs[0]=a;cs.inputs[1]=b;
+        std::memset(out.write().data(),0,16);
+        u32 x[2],y[2];
+        std::memcpy(x,a.read().data(),8);
+        std::memcpy(y,b.read().data(),8);
+        const u32 expected[]{x[0],y[0],u32(a.size()/4)+x[1],u32(b.size()/4)+y[1]};
+        return kernels.execute(path,cs) && !std::memcmp(out.read().data(),expected,16);
+    };
+    const auto a=pose(1),b=pose(2),c=pose(3),d=pose(4);
+    kernels.take_stats();
+    if (!run(a,b) || !run(c,d)) return false;
+    update(a,1,101);
+    if (!run(a,b) || !run(c,d)) return false;
+    const auto warm=kernels.take_stats();
+    if (warm.sparseUploads!=4 || warm.sparseHits!=4 || warm.replays!=2 || warm.dispatches!=2) return false;
+    // Shrinking a prefix must clear its tail and invalidate only its own replays.
+    update(a,5,0);
+    if (!run(a,b) || !run(c,d)) return false;
+    const auto changed=kernels.take_stats();
+    if (changed.sparseUploads!=1 || changed.sparseHits!=3 || changed.replays!=1 ||
+        changed.dispatches!=1 || changed.inputBytes!=8+16) return false;
+    // Only one of these two inputs can fit. Keep it pinned until submission,
+    // then allow the two smaller windows to share the budget again.
+    if (!run(pose(6,8u<<20),pose(7,8u<<20))) return false;
+    if (kernels.take_stats().sparseUploads!=1 || !run(a,b)) return false;
+    return kernels.take_stats().sparseUploads==2;
+}
+
 inline bool vector_pairs(ef::Kernels &kernels) {
     using namespace ef;
     const auto path=std::filesystem::absolute("gpu-case/vector-pairs.hlsl");

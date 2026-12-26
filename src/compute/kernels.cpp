@@ -43,7 +43,8 @@ void Kernels::Impl::clear_cache(bool reloading) {
     recent.reset();
     if (reloading) files.reload();
     else files.clear();
-    clear_sparse();
+    for (auto &input:sparseInputs) release_sparse(input);
+    sparseInputs.clear();
     release_iterations();
     paths.clear();
     reported.clear();

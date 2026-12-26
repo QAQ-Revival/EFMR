@@ -174,6 +174,18 @@ Entries::Path Entries::select(const Path &logical) const {
     return found==replacements.end()?logical:found->second;
 }
 
+bool Entries::menu_only(const Path &directory) const {
+    if (menuOnly.empty()) return false;
+    const auto path=key(directory);
+    std::wstring_view part=path;
+    for (;;) {
+        if (menuOnly.contains(part)) return true;
+        const auto sep=part.find_last_of(L"\\/");
+        if (sep==part.npos) return false;
+        part=part.substr(0,sep);
+    }
+}
+
 bool Entries::native_package(std::wstring_view path) const {
     if (packages.empty()) return false;
     for (;;) {
@@ -200,7 +212,8 @@ Entries scan_directory(const fs::path &directory,bool native,const Exclusions &e
             continue;
         }
         if (!it->is_regular_file()) continue;
-        if (native && name=="ef-vulkan.mod") manifests.push_back(path);
+        if (native && name=="efmr-menu-only.txt") result.menuOnly.insert(key(path.parent_path()));
+        else if (native && name=="ef-vulkan.mod") manifests.push_back(path);
         else if (native && (name.ends_with(".efvk") || name.ends_with(".efpart"))) {
             if (name.ends_with(".efvk") && exclude.matches(name.substr(0,name.size()-5)+".ini")) continue;
             available.emplace(key(path),path);

@@ -4,6 +4,7 @@
 #include "menu/controller.h"
 #include "script/key_latch.h"
 #include "script/mods_shortcut.h"
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -539,6 +540,28 @@ set=$flag,1
     camera::Settings camera;
     vm.hotkeys(h,{false,shortcut.enabled(),false,camera});
     CHECK(h.shortcuts.size()==6 && h.shortcuts[1].index==0 && !h.shortcuts[1].binding);
+    // A marker covers children, including backward bindings. A sibling
+    // with the same path prefix keeps its own bindings.
+    fs::create_directories(mods/"Keys"/"Child");
+    fs::create_directories(mods/"KeysOther");
+    std::ofstream(mods/"Keys"/"efmr-menu-only.txt");
+    std::ofstream(mods/"Keys"/"Child"/"extra.ini")<<"[KeyExtra]\nkey=f5\n$test=1\n";
+    std::ofstream(mods/"KeysOther"/"other.ini")<<"namespace=Other\n[KeyOther]\nkey=j\n$x=7\n";
+    vm.load(mods);
+    shortcut.configure(vm,log);
+    CHECK(!vm.options().menuOnly && !vm.uses_single_key("f8") && shortcut.enabled());
+    CHECK(!vm.uses_single_key("f6") && !vm.uses_single_key("f5") && vm.uses_single_key("j"));
+    run({});run({},{"j","f8"});run({});
+    CHECK(value("$\\other\\x")==7 && !value("$\\test\\act") && !value("$\\test\\cyc"));
+    vm.hotkeys(h,{false,shortcut.enabled(),false,camera});
+    const auto cycle=std::find_if(h.keys.begin(),h.keys.end(),[](const auto &k){return k.section=="keycycle";});
+    CHECK(cycle!=h.keys.end() && cycle->keys.empty() && cycle->back.empty());
+    CHECK(run({key(u32(cycle-h.keys.begin()))})[0].outcome==ControlAction::Applied && value("$\\test\\cyc")==1);
+    fs::remove(mods/"Keys"/"efmr-menu-only.txt");
+    fs::remove(mods/"Keys"/"Child"/"extra.ini");
+    fs::remove(mods/"KeysOther"/"other.ini");
+    vm.load(mods);
+    CHECK(vm.uses_single_key("f8") && vm.uses_single_key("f6"));
     std::ofstream(root/"efmr-options.ini")<<"[native]\nmods_key=f8\nmenu_only=on\n";
     vm.load(mods);
     shortcut.configure(vm,log);

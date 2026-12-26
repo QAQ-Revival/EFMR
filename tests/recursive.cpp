@@ -88,9 +88,12 @@ include_recursive=..\outside
         "[TextureOverrideEnabled]\r\nhash=55000003\r\nhandling=skip\r\n");
     write(root/"selection"/"dynamic.ini","condition=1 || frame_number\n"
         "[TextureOverrideDynamic]\nhash=55000004\nhandling=skip\n");
+    write(root/"selection"/"random.ini","condition=1 || random(1)\n"
+        "[TextureOverrideRandom]\nhash=55000005\nhandling=skip\n");
     vm.load(mods);
     CHECK(!vm.interested(0x55000001,3,0) && !vm.interested(0x55000002,3,0));
     CHECK(vm.interested(0x55000003,3,0) && !vm.interested(0x55000004,3,0));
+    CHECK(!vm.interested(0x55000005,3,0));
     CHECK(vm.diagnostics(3).find("invalid include condition")!=std::string::npos);
     const auto selected=ef::load(mods);
     CHECK(selected.by_hash.size()==1 && selected.by_hash.contains(0x55000003));

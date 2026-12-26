@@ -264,7 +264,7 @@ void Machine::run(Id id,unsigned depth) {
             for (u32 n=0;n<range.count && !aborted;++n) {
                 const int k=range.first+int(n);
                 if (range.pool) check_texture(range.name,k,depth,i.c);
-                else check_texture(program.intern(program.symbols[range.name].name+std::to_string(k)),{},depth,i.c);
+                else check_texture(program.element(range.name,k),{},depth,i.c);
             }
             break;
         }

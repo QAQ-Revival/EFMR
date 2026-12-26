@@ -27,11 +27,13 @@ struct Entries {
     // The closest manifest decides the draw type for shared INI helpers.
     // Keep failed children so they cannot inherit a native parent's mode.
     std::map<std::wstring,bool,std::less<>> packages;
+    std::set<std::wstring,std::less<>> menuOnly;
     std::vector<std::string> warnings;
     JoinedEntries joined;
     ProportionFiles proportionFiles;
 
     Path select(const Path &logical) const;
+    bool menu_only(const Path &directory) const;
     bool native_package(std::wstring_view foldedPath) const;
 };
 Entries scan_entries(const std::filesystem::path &directory,bool native=true);

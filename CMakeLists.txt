@@ -77,7 +77,7 @@ add_library(efrules STATIC
   src/efmi/weighted_bones.cpp src/efmi/weighted_bones.h
   src/efmi/views.cpp
 
-  src/script/program.h src/script/symbols.h
+  src/script/program.h src/script/symbols.h src/script/functions.h
   src/script/material_fields.h
   src/script/scripts.cpp src/script/scripts.h
   src/script/options.cpp src/script/options.h

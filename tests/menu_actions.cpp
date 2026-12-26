@@ -48,7 +48,7 @@ run=CommandListPublish
 [CommandListPublish]
 )"<<body<<"\n";
     };
-    constexpr auto success=R"($\Panel\result=clamp($\Panel\ear,0,1))";
+    constexpr auto success=R"($\Panel\result=saturate(clamp($\Panel\ear,0,1)))";
     button();commands(success);
     Scripts vm;
     manifest("");
@@ -91,7 +91,7 @@ $\Panel\hat=1/0)");
     std::ofstream(mods/"conflict.ini").close();
     for (auto invalid:{"drawindexed=3,0,0","ps-t0=ResourceImage","x9=4","$x=@ResourceImage",
                        "$x=vs-cb0->Size","run=CommandListChoose","run=CommandListMissing",
-                       "CommandListA=ref CommandListB","dispatch=1,1,1"}) {
+                       "CommandListA=ref CommandListB","dispatch=1,1,1","$x=random(1)","$x=unknown(1)"}) {
         commands(invalid);
         vm.load(mods);
         CHECK(vm.stats().fallbackPacks==1 && !vm.stats().nativeEntries);

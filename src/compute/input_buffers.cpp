@@ -14,19 +14,22 @@ void Kernels::Impl::clear_buffer() {
     if (memory) FreeMemory(d,memory,nullptr);
     mapped=nullptr;scratch=nullptr;memory=nullptr;capacity=0;
 }
-void Kernels::Impl::clear_sparse() {
+void Kernels::Impl::release_sparse(SparseInput &sparse) {
     if (sparse.mapped) UnmapMemory(d,sparse.memory);
     if (sparse.buffer) {
         recent.invalidate(sparse.buffer);
         DestroyBuffer(d,sparse.buffer,nullptr);
     }
     if (sparse.memory) FreeMemory(d,sparse.memory,nullptr);
-    sparse={};
 }
 
 bool Kernels::Impl::host_buffer(const VkBufferCreateInfo &bi,VkMemoryPropertyFlags preferred,
                  VkBuffer &buffer,VkDeviceMemory &allocation,unsigned char *&ptr) {
-    if (CreateBuffer(d,&bi,nullptr,&buffer)!=VK_SUCCESS) return false;
+    // Failed Vulkan calls can leave output parameters undefined. Only
+    // pass successfully created handles and mappings to the cleanup path.
+    VkBuffer created{};
+    if (CreateBuffer(d,&bi,nullptr,&created)!=VK_SUCCESS) return false;
+    buffer=created;
     VkMemoryRequirements r{};
     GetBufferMemoryRequirements(d,buffer,&r);
     VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
@@ -39,8 +42,10 @@ bool Kernels::Impl::host_buffer(const VkBufferCreateInfo &bi,VkMemoryPropertyFla
         VkDeviceMemory result{};
         if (AllocateMemory(d,&ai,nullptr,&result)!=VK_SUCCESS) continue;
         allocation=result;
+        void *mapping{};
         if (BindBufferMemory(d,buffer,allocation,0)!=VK_SUCCESS ||
-            MapMemory(d,allocation,0,bi.size,0,reinterpret_cast<void **>(&ptr))!=VK_SUCCESS) return false;
+            MapMemory(d,allocation,0,bi.size,0,&mapping)!=VK_SUCCESS) return false;
+        ptr=static_cast<unsigned char *>(mapping);
         return true;
     }
     return false;
@@ -68,33 +73,63 @@ void Kernels::Impl::release_input(StaticInput &input) {
 // full descriptor range. Refill the active prefix after a mutation.
 // The compute fence completes before the next dispatch is prepared.
 VkBuffer Kernels::Impl::sparse_input(const View &v,std::span<const unsigned char> bytes) {
-    if (!v.data || v.data->mapped || bytes.size()<(512u<<10) || bytes.size()>(8u<<20) ||
+    constexpr size_t limit=8u<<20;
+    if (!v.data || v.data->mapped || bytes.size()<(512u<<10) || bytes.size()>limit ||
         v.data->zeroFrom>=v.offset+bytes.size()) return {};
-    if (sparse.buffer && sparse.revision==v.data->revision && sparse.offset==v.offset &&
-        sparse.length==bytes.size() && sparse.source.lock()==v.data) {
-        sparse.lastUse=serial;
-        ++stats.sparseHits;
-        stats.sparseBytesSaved+=bytes.size();
-        return sparse.buffer;
+    // Keep similar sizes together so a former 8 MiB slot cannot crowd
+    // out every other binding when a smaller skeleton takes its place.
+    const size_t slotSize=(bytes.size()+65535)&~size_t(65535);
+    // Keep alternating poses resident. Refill a changed pose in place,
+    // preserving dispatch replays for other characters and input windows.
+    SparseInput *slot=nullptr;
+    size_t used=0,pinned=0;
+    for (auto &input:sparseInputs) {
+        const bool same=input.offset==v.offset && input.length==bytes.size() && input.source.lock()==v.data;
+        if (same && input.revision==v.data->revision) {
+            input.lastUse=serial;
+            ++stats.sparseHits;
+            stats.sparseBytesSaved+=bytes.size();
+            return input.buffer;
+        }
+        used+=input.capacity;
+        if (input.lastUse==serial) pinned+=input.capacity;
+        else if (same || (!slot && input.capacity==slotSize && input.source.expired())) slot=&input;
     }
-    // Another binding of this dispatch still needs the earlier data.
-    if (sparse.lastUse==serial) return {};
-    if (bytes.size()>sparse.capacity) {
-        clear_sparse();
+    // Earlier bindings of this dispatch cannot be evicted. If they leave
+    // too little room, let this binding use scratch without disturbing the cache.
+    if (pinned+slotSize>limit) return {};
+    while (!slot && used+slotSize>limit) {
+        auto oldest=std::min_element(sparseInputs.begin(),sparseInputs.end(),
+            [](const auto &a,const auto &b){return a.lastUse<b.lastUse;});
+        if (oldest->capacity==slotSize) {slot=&*oldest;break;}
+        used-=oldest->capacity;
+        release_sparse(*oldest);
+        sparseInputs.erase(oldest);
+    }
+    if (!slot) {
         VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bi.size=bytes.size();bi.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-        if (!host_buffer(bi,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,sparse.buffer,sparse.memory,sparse.mapped)) {
-            clear_sparse();
+        bi.size=slotSize;bi.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        slot=&sparseInputs.emplace_back();
+        if (!host_buffer(bi,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,slot->buffer,slot->memory,slot->mapped)) {
+            release_sparse(*slot);
+            sparseInputs.pop_back();
             return {};
         }
-        sparse.capacity=bytes.size();
-    } else recent.invalidate(sparse.buffer);
+        slot->capacity=slotSize;
+    }
+    auto &sparse=*slot;
     const auto prefix=v.data->zeroFrom>v.offset?v.data->zeroFrom-v.offset:0;
     sparse.ranges.rewind();
-    const auto written=sparse.ranges.put(sparse.mapped,0,sparse.capacity,bytes.first(prefix));
+    // Scripts can rewrite the same pose. Compare small prefixes against
+    // host memory, never the device mapping. A byte-identical input keeps
+    // its replays even when the script incremented its revision.
+    const auto written=sparse.ranges.put(sparse.mapped,0,sparse.capacity,bytes.first(prefix),64u<<10);
     sparse.source=v.data;sparse.revision=v.data->revision;
     sparse.offset=v.offset;sparse.length=bytes.size();sparse.lastUse=serial;
-    ++stats.sparseUploads;
+    if (written) {
+        recent.invalidate(sparse.buffer);
+        ++stats.sparseUploads;
+    } else ++stats.sparseHits;
     stats.inputBytes+=written;
     if (written<bytes.size()) stats.sparseBytesSaved+=bytes.size()-written;
     return sparse.buffer;

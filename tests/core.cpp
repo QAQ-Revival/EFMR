@@ -229,6 +229,11 @@ int main() {
         for (size_t i:{0,1024,3072,4096}) ++source[i];
         CHECK(upload(256)==3073 && saved==1024);
         CHECK(upload(256)==0 && saved==4097);
+        // A short pose still needs one allocation page. Retain that page
+        // so repeating the prefix can skip the write.
+        source.resize(64);
+        CHECK(upload(256)==4097 && history.memory()==4096);
+        CHECK(upload(256)==0 && saved==64);
     }
     {
         ef::UploadRanges history;

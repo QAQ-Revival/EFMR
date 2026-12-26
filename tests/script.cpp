@@ -83,6 +83,22 @@ match_index_count=3
 if asdf ? 1
 handling=skip
 endif
+[TextureOverrideFunctions]
+hash=ff000001
+match_index_count=3
+local $v=first_vertex
+$clamped=saturate($v)
+$direction=sign($v)
+$halved=$v >> 1
+$high=1 << 31
+$sample=random($v)
+if abs(tan(atan(0.75))-0.75)<0.00001 && abs(sin(asin(0.5))-cos(acos(0.5)))<0.00001
+    if trunc(-1.75)==-1 && rsqrt(4)==0.5 && abs(log(exp(2))-2)<0.00001 && exp2(3)==8
+        if saturate(nan)===0 && sign(nan)==0 && sign(-0)===0 && random(-0)===0
+            handling=skip
+        endif
+    endif
+endif
 [TextureOverrideOnlyRegion]
 hash=0fab0fab
 match_index_count=55
@@ -192,6 +208,18 @@ post vs-cb2=null
     CHECK(f.failed && !f.skip && f.draws.empty());
     in.hash=0xff000000;
     CHECK(vm.execute(in).failed);
+    ef::Input math{0xff000001,3};
+    for (int baseVertex:{-3,3}) {
+        math.base=baseVertex;
+        const auto result=vm.execute(math);
+        CHECK(!result.failed && result.skip);
+        CHECK(vm.value("$\\test\\clamped")==float(baseVertex>0));
+        CHECK(vm.value("$\\test\\direction")==(baseVertex>0?1:-1));
+        CHECK(vm.value("$\\test\\halved")==(baseVertex>0?1:-2));
+        CHECK(vm.value("$\\test\\high")==-2147483648.f);
+        const auto normalized=vm.value("$\\test\\sample")/baseVertex;
+        CHECK(normalized>=0 && normalized<1);
+    }
     in.hash=0xbabababa;
     in.first=18;in.instances=2;in.start=4;
     for(int i=0;i<2;++i) {

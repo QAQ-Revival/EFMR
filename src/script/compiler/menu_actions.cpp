@@ -1,5 +1,5 @@
 #include "compiler.h"
-#include <algorithm>
+#include "script/functions.h"
 
 namespace ef::script {
 namespace {
@@ -22,10 +22,7 @@ struct MenuGraph {
         case Code::Index: case Code::Identity: case Code::Query:return false;
         case Code::Neg: case Code::Not: case Code::Inv:return scalar(e.a,depth+1);
         case Code::Func: {
-            constexpr SV functions[]={"min","max","abs","ceil","floor","round","sqrt",
-                "log2","sin","cos","frac","countbits","clamp"};
-            const auto &name=program.symbols[e.a].name;
-            if (std::find(std::begin(functions),std::end(functions),name)==std::end(functions)) return false;
+            if (!pure_function(e)) return false;
             for (auto arg:program.args[e.c]) if (arg && !scalar(arg,depth+1)) return false;
             return true;
         }

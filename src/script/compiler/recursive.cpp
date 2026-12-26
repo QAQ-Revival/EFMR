@@ -113,6 +113,7 @@ void RecursiveIncludes::scan(Path directory) {
                          std::make_move_iterator(batch.files.end()));
     entries.replacements.merge(batch.replacements);
     entries.packages.merge(batch.packages);
+    entries.menuOnly.merge(batch.menuOnly);
     entries.joined.merge(batch.joined);
     entries.proportionFiles.merge(batch.proportionFiles);
     for (auto &warning:batch.warnings) entries.warnings.push_back(std::move(warning));

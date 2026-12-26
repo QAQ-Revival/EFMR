@@ -44,13 +44,7 @@ void Machine::update_menus() {
                 if (!event.remote) remote=nullptr;
             }
             event.character=event.active && (!panel.character || eval(panel.character)!=0);
-            auto &values=panel.values;
-            values.clear();
-            event.fields=[&]() -> std::span<const float> {
-                values.reserve(panel.variables.size());
-                for (auto id:panel.variables) values.push_back(read(id));
-                return values;
-            };
+            const menu::Fields fields{panel.variables.size(),[&](Id field){return read(panel.variables[field]);}};
             event.commit=[&](const menu::Changes &changes,std::span<const menu::Id> commands) {
                 struct Transaction {
                     Machine &vm;
@@ -60,11 +54,10 @@ void Machine::update_menus() {
                 menuTransaction=true;
                 for (auto edit:changes.writes) set(panel.variables.at(edit.field),edit.value);
                 for (auto command:commands) run(command);
-                for (size_t i=0;i<panel.variables.size();++i) values[i]=read(panel.variables[i]);
                 transaction.failed=false;
                 return true;
             };
-            auto result=panel.controller.update(event,menuFocus,values);
+            auto result=panel.controller.update(event,menuFocus,fields);
             if (remote) {
                 using Remote=menu::RemoteResult;
                 switch (result.remote) {

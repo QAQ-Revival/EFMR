@@ -1,4 +1,5 @@
 #include "compiler.h"
+#include "script/functions.h"
 #include "script/material_fields.h"
 
 namespace ef::script {
@@ -100,8 +101,8 @@ struct Compiler::Parser {
         const Id id=compiler.resolve(n);
         if (exists) return compiler.program.expr({Code::Identity,id,index});
         const bool property=eat("->");
-        const auto method=property?compiler.program.intern(name()):id;
         if (property || s.starts_with('(')) {
+            const auto method=property?compiler.program.intern(name()):Id(function_of(n));
             std::array<Id,5> a{};
             if (eat("(") && !eat(")")) {
                 size_t i=0;

@@ -18,7 +18,7 @@ struct Texture {
     VkImageView alternate{};
     VkImageView base{};
     VkDeviceMemory memory{};
-    uint64_t allocation{},lastSampleMs{},fileGeneration{};
+    uint64_t allocation{},lastSampleMs{};
     std::shared_ptr<const GlyphWidths> glyphs;
     VkFormat format{};
     VkComponentMapping components{};

@@ -11,23 +11,24 @@
 namespace ef::menu {
 namespace {
 float unit(float value) {return std::clamp(value,0.f,1.f);}
+bool interactive(const Control &c) {return c.slider || c.pad || c.primary!=none || c.secondary!=none;}
 struct Invalid {};
 }
 
-Changes evaluate(std::span<const Assignment> program,std::span<const float> values,float aspect) {
+Changes evaluate(std::span<const Assignment> program,const Fields &fields,float aspect) {
     Changes changes;
     if (program.empty()) return changes;
     // Reads see earlier assignments in this action, while the caller retains
     // the original values until the whole action succeeds.
     std::unordered_map<Id,size_t> pending;
     auto read=[&](Id field) {
-        if (field>=values.size()) throw Invalid{};
+        if (field>=fields.count) throw Invalid{};
         auto it=pending.find(field);
-        return it==pending.end()?values[field]:changes.writes[it->second].value;
+        return it==pending.end()?fields.read(field):changes.writes[it->second].value;
     };
     try {
         for (const auto &[field,expression]:program) {
-            if (field>=values.size()) throw Invalid{};
+            if (field>=fields.count) throw Invalid{};
             float next=std::visit([&](const auto &v)->float {
                 using T=std::decay_t<decltype(v)>;
                 if constexpr (std::is_same_v<T,float>) return v;
@@ -56,7 +57,7 @@ Changes evaluate(std::span<const Assignment> program,std::span<const float> valu
         }
     } catch (Invalid) {return {false,{}};}
     std::erase_if(changes.writes,[&](const Change &c) {
-        return std::bit_cast<Id>(values[c.field])==std::bit_cast<Id>(c.value);
+        return std::bit_cast<Id>(fields.read(c.field))==std::bit_cast<Id>(c.value);
     });
     return changes;
 }
@@ -91,7 +92,7 @@ Status Controller::status(const Focus &focus) const noexcept {
     return {true,drag!=none,focus.pointer!=Pointer::Mouse,page,pad};
 }
 
-Result Controller::update(const Input &input,Focus &focus,std::span<const float> values) {
+Result Controller::update(const Input &input,Focus &focus,const Fields &fields) {
     const Geometry geometry(model,input);
     const bool ready=model.owner && input.focused && usable({0,0,input.viewport.x,input.viewport.y});
     const bool active=ready && input.active && usable(geometry.canvas);
@@ -130,7 +131,7 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
     auto hit=[&](Point p) {
         for (size_t i=model.controls.size();i>0;--i) {
             const auto &c=model.controls[i-1];
-            if (!visible(c) || (!c.slider && !c.pad && c.primary==none && c.secondary==none)) continue;
+            if (!interactive(c) || !visible(c)) continue;
             if (contains(geometry.bounds(c),p)) return geometry.enabled(c)?Id(i-1):none;
         }
         return none;
@@ -276,11 +277,9 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
             }
         }
     }
-    if (input.fields && (open || !edits.empty() || !commands.empty())) values=input.fields();
-    result.changes=valid?evaluate(edits,values,model.aspect):Changes{false,{}};
+    result.changes=valid?evaluate(edits,fields,model.aspect):Changes{false,{}};
     if (result.changes.valid && (!commands.empty() || (input.commit && !result.changes.writes.empty()))) {
         result.changes.valid=input.commit && input.commit(result.changes,commands);
-        // The caller has committed the writes and refreshed the values.
         result.changes.writes.clear();
     }
     if (!result.changes.valid) drag=none;
@@ -291,27 +290,33 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
     result.remote=remote==RemoteResult::Applied && !result.changes.valid?RemoteResult::Failed:remote;
     result.open=open;result.page=page;result.pad=pad;
     result.inputActive=active;
-    const auto render=[&](const Control &c,bool highlighted,bool dragging,bool opener=false) {
+    Id hot=none;
+    size_t hotItem{};
+    const auto render=[&](const Control &c,Id index,Point point,bool opener=false) {
         Rect uv{0,0,1,1};
         const auto r=opener?geometry.opener:geometry.bounds(c,&uv);
         if (!usable(r)) return;
         Item item{c.id,c.image,r,scaled(r,{1/input.viewport.x,1/input.viewport.y}),
-                  geometry.enabled(c),highlighted,dragging,{},uv};
-        if (c.slider && c.slider->field<values.size() && c.slider->length) {
+                  geometry.enabled(c),false,!opener && index==drag,{},uv};
+        if (c.slider && c.slider->field<fields.count && c.slider->length) {
             const auto &s=*c.slider;
-            float x=values[s.field];
+            float x=fields.read(s.field);
             for (const auto &v:result.changes.writes) if (v.field==s.field) x=v.value;
             if (s.inset<.5f) item.fraction=unit(((x-s.origin)/s.length-s.inset)/(1-2*s.inset));
         }
-        if (highlighted) result.hot=c.id;
+        // Reuse the final layout for hover. A disabled control covers
+        // earlier hits, while a decorative panel leaves them alone.
+        if ((opener || interactive(c)) && contains(r,point)) {
+            hot=item.enabled?index:none;
+            hotItem=result.items.size();
+        }
         result.items.push_back(item);
     };
     if (open) {
         const auto point=usingPad?geometry.pointer(pad):cursor;
         if (usingPad) result.padPointer=Point{point.x/input.viewport.x,point.y/input.viewport.y};
-        const auto hot=hit(point);
         for (size_t i=0;i<model.controls.size();++i)
-            if (visible(model.controls[i])) render(model.controls[i],i==hot,i==drag);
+            if (visible(model.controls[i])) render(model.controls[i],Id(i),point);
         const auto hover=(drag==none && !down)?hot:none;
         if (hover!=hovered || input.time<hoverSince) {
             hovered=hover;
@@ -328,7 +333,12 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
                 scaled(area,{1/input.viewport.x,1/input.viewport.y}),true,false,false,{}});
         }
     } else if (launcher()) {
-        render(*model.opener,model.opener->enabled && contains(geometry.opener,cursor),false,true);
+        render(*model.opener,0,cursor,true);
+    }
+    if (hot!=none) {
+        auto &item=result.items[hotItem];
+        item.highlighted=true;
+        result.hot=item.id;
     }
     return result;
 }

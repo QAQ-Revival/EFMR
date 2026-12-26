@@ -53,6 +53,8 @@ Use `python -B tools/entry_parts.py Menu.efvk preview` to partition a file witho
 
 ## Applying textures
 
+Immutable textures share one GPU allocation across paths to the same file when the filesystem supplies both file identity and a change number. This includes hard links and alternate paths. Separate copies of a file are independent. Explicit colour formats and reduced mip chains keep separate entries. Each path is checked independently on first use after F10. A shader write still gets a private texture.
+
 Inside an `.efvk` draw callback, stage the textures for one material and apply them together.
 
 ```ini

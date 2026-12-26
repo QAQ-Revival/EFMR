@@ -46,6 +46,7 @@ struct Simulation {
     Focus focus;
     Input input;
     std::array<float,5> values{0,0,0,0,74};
+    std::array<unsigned,5> reads{};
     Simulation() {
         input.active=true;
         input.viewport={1600,900};
@@ -55,11 +56,51 @@ struct Simulation {
     Result frame(std::string_view key={},bool advance=true,std::string_view other={}) {
         if (advance) ++input.frame;
         input.pressed=[key,other](auto chord){return key==chord || other==chord;};
-        auto result=menu.update(input,focus,values);
+        reads.fill(0);
+        auto result=menu.update(input,focus,{values.size(),[&](Id field){
+            ++reads.at(field);
+            return values.at(field);
+        }});
         for (const auto &w:result.changes.writes) values.at(w.field)=w.value;
         return result;
     }
 };
+
+int live_layout() {
+    Simulation s;
+    auto d=panel();
+    auto &top=d.controls[1];
+    top.visibleIf=0;top.enabledIf=1;top.dx=2;top.dy=3;
+    auto clipped=d.controls[3];
+    clipped.page=1;clipped.clip=Area{{0,0,50,50}};
+    d.controls.push_back(clipped);
+    s.menu=Controller(std::move(d));
+    std::array<float,4> state{1,0,0,0};
+    std::array<unsigned,4> calls{};
+    s.input.scalar=[&](Id id){++calls.at(id);return state.at(id);};
+    auto r=s.frame("/");
+    CHECK(r.hot==none && !r.items[0].highlighted && !r.items[1].highlighted);
+    for (auto n:calls) CHECK(n==1);
+    for (auto n:s.reads) CHECK(n==0); // No reads for buttons, other pages or clipped sliders.
+    CHECK(s.frame("vk_lbutton").changes.writes.empty()); // Disabled top button blocks the one below.
+    state[1]=1;
+    r=s.frame();
+    CHECK(r.hot==11 && !r.items[0].highlighted && r.items[1].highlighted);
+    state[2]=100;
+    CHECK(s.frame().hot==10);
+    s.values[2]=.5f;
+    r=s.frame("ctrl no_alt no_shift b");
+    CHECK(r.page==2 && r.items[0].fraction && s.reads[2]==1);
+    const auto previous=*r.items[0].fraction;
+    s.values[2]=-.5f;
+    r=s.frame();
+    CHECK(r.items[0].fraction && *r.items[0].fraction<previous && s.reads[2]==1);
+    s.input.cursor={800,430};
+    s.input.commit=[&](const Changes &,std::span<const Id>){s.values[2]=.5f;return true;};
+    r=s.frame("vk_lbutton");
+    CHECK(r.items[0].fraction && near(*r.items[0].fraction,previous));
+    return 0;
+}
 
 int controls() {
     auto pad=panel();
@@ -203,7 +244,7 @@ int preset_button() {
 int assignments() {
     std::array<float,9> values{.25f,2,1,0,0,0,0,0,87};
     auto apply=[&](std::initializer_list<Assignment> program) {
-        auto result=evaluate({program.begin(),program.size()},values,.5f);
+        auto result=evaluate({program.begin(),program.size()},{values.size(),[&](Id id){return values.at(id);}},.5f);
         for (const auto &w:result.writes) values.at(w.field)=w.value;
         return result;
     };
@@ -220,4 +261,4 @@ int assignments() {
 }
 }
 
-int main() {return controls() || focus_and_drag() || gamepad_reload() || preset_button() || assignments();}
+int main() {return controls() || live_layout() || focus_and_drag() || gamepad_reload() || preset_button() || assignments();}

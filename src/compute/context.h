@@ -84,7 +84,8 @@ struct Kernels::Impl {
         UploadRanges ranges;
         std::weak_ptr<Data> source;
         uint64_t revision{},lastUse{};
-    } sparse;
+    };
+    std::vector<SparseInput> sparseInputs;
     size_t staticBytes{};
     uint64_t serial{};
     std::vector<VkBufferView> views;
@@ -114,7 +115,7 @@ struct Kernels::Impl {
     void setup_timestamps(PFN_vkGetDeviceProcAddr get,const ComputeQueue &info);
     void clear_views();
     void clear_buffer();
-    void clear_sparse();
+    void release_sparse(SparseInput &input);
     bool host_buffer(const VkBufferCreateInfo &bi,VkMemoryPropertyFlags preferred,
                      VkBuffer &buffer,VkDeviceMemory &allocation,unsigned char *&ptr);
     bool allocate(size_t size);

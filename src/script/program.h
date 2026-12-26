@@ -207,7 +207,6 @@ struct NativeMenu {
     menu::Controller controller;
     std::vector<Id> variables;
     Id enabled{},character{};
-    std::vector<float> values;
     Id held{};
     std::array<Id,6> outputs{};
     string scope,section;

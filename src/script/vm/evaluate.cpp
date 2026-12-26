@@ -1,8 +1,11 @@
 #include "machine.h"
+#include "script/functions.h"
 #include "shader_query.h"
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cstring>
+#include <random>
 
 namespace ef::script {
 // A resource in an expression reads as its filter index. The convention
@@ -129,30 +132,50 @@ void Machine::set(Id id,float value) {
 
 float Machine::query(const Expr &e) {
     auto &n=program.symbols[e.a].name;
-    auto &method=program.symbols[e.b].name;
     auto &a=program.args[e.c];
     auto arg=[&](int k){return eval(a[k]);};
     if (e.op==Code::Func) {
-        float v=arg(0);
-        if (pose_field(n)) {
+        const float v=arg(0);
+        using enum Function;
+        switch (Function(e.b)) {
+        case Pose:
             if (!a[0] || a[1] || v!=std::trunc(v)) throw Fault{"expected one component index"};
             return pose_status(n,positive(v));
+        case Min: return std::min(v,arg(1));
+        case Max: return std::max(v,arg(1));
+        case Clamp: return std::max(arg(1),std::min(v,arg(2)));
+        case CountBits: return float(std::popcount(u32(integer(v))));
+        case Sin: return std::sin(v);
+        case Cos: return std::cos(v);
+        case Tan: return std::tan(v);
+        case Asin: return std::asin(v);
+        case Acos: return std::acos(v);
+        case Atan: return std::atan(v);
+        case Abs: return std::fabs(v);
+        case Sign: return float((v>0)-(v<0));
+        case Ceil: return std::ceil(v);
+        case Floor: return std::floor(v);
+        case Trunc: return std::trunc(v);
+        case Round: return std::round(v);
+        case Frac: return v-std::floor(v);
+        case Sqrt: return std::sqrt(v);
+        case Rsqrt: return 1.f/std::sqrt(v);
+        case Exp: return std::exp(v);
+        case Exp2: return std::exp2(v);
+        case Log: return std::log(v);
+        case Log2: return std::log2(v);
+        case Saturate: return std::max(0.f,std::min(v,1.f));
+        case Random: {
+            if (v==0.f) return 0.f;
+            static thread_local std::minstd_rand generator{
+                u32(std::chrono::steady_clock::now().time_since_epoch().count())};
+            return v*(float(generator()&0xffffffu)/16777216.f);
         }
-        if (n=="min") return std::min(v,arg(1));
-        if (n=="max") return std::max(v,arg(1));
-        if (n=="abs") return std::fabs(v);
-        if (n=="ceil") return std::ceil(v);
-        if (n=="floor") return std::floor(v);
-        if (n=="round") return std::round(v);
-        if (n=="sqrt") return std::sqrt(v);
-        if (n=="log2") return std::log2(v);
-        if (n=="sin") return std::sin(v);
-        if (n=="cos") return std::cos(v);
-        if (n=="frac") return v-std::floor(v);
-        if (n=="countbits") return float(std::popcount(u32(integer(v))));
-        if (n=="clamp") return std::max(arg(1),std::min(v,arg(2)));
+        case Unknown: break;
+        }
         throw Fault{"function "+n};
     }
+    auto &method=program.symbols[e.b].name;
     if (n=="vs" || n=="ps") return shader_query(*this,n,method,a[0]);
     if (method=="index") return float(pool_index(target(e.a),eval(Id(e.value))));
     auto &v=view(e.a,Id(e.value));
@@ -180,16 +203,32 @@ float Machine::query(const Expr &e) {
         const auto size=method=="width"?v.data->width:method=="height"?v.data->height:v.data->mips;
         return size?float(size):unknown;
     }
-    if (method=="offset") {
-        // Offset queries include the caller's first element. Region and
-        // copy still address the start of the bound buffer.
+    if (method=="offset" || method=="hashregion") {
+        // Both properties include the draw's first element. Keep byte
+        // offsets integral even for buffers larger than 16 MiB.
         if (!v.data) return missing;
         if (v.data->image) return notBuffer;
+        int64_t start{};
         if (input) {
-            if (n=="ib") return float(v.offset+uint64_t(input->first)*v.data->stride);
-            if (n=="vb" || slot(n,"vb",16)>=0) return float(int64_t(v.offset)+int64_t(input->base)*v.data->stride);
+            if (n=="ib") start=int64_t(input->first)*(method=="offset"?v.data->stride:v.index_width());
+            if (n=="vb" || slot(n,"vb",16)>=0) start=int64_t(input->base)*v.data->stride;
         }
-        return constant || n=="ib" || n.starts_with("vb")?float(v.offset):unknown;
+        if (method=="offset") return constant || n=="ib" || n.starts_with("vb")?
+            float(int64_t(v.offset)+start):unknown;
+        if (!a[0] || !a[1] || a[2]) throw Fault{"expected hashregion(offset, size)"};
+        const auto offset=arg(0),size=arg(1);
+        if (!(offset>=0 && offset<4294967296.f && size>=1 && size<4294967296.f)) return unknown;
+        start+=int64_t(offset);
+        if (start<0) return unknown;
+        const auto bytes=v.read();
+        if (size_t(start)>=bytes.size()) return unknown;
+        const auto region=bytes.subspan(size_t(start),std::min(size_t(size),bytes.size()-size_t(start)));
+        u32 hash=v.data->mapped?mapped_crc(region.data(),region.size()):crc32c(region.data(),region.size());
+        if (!hash) return unknown;
+        // XXMI's 30-bit float identifier reserves exponent zero.
+        hash=(hash^(hash>>16))*0x85ebca6bu;
+        hash^=hash>>13;
+        return std::bit_cast<float>((hash&0x3fffffffu)+0x00800000u);
     }
     if (method=="format") {
         if (!v.data) {
@@ -307,8 +346,8 @@ float Machine::evaluate(const Expr &e) {
     case Code::Bor: return float(integer(x)|integer(y));
     case Code::Band: return float(integer(x)&integer(y));
     case Code::Bxor: return float(integer(x)^integer(y));
-    case Code::Shl: return float(u32(integer(x))<<(integer(y)&31));
-    case Code::Shr: return float(u32(integer(x))>>(integer(y)&31));
+    case Code::Shl: return float(std::bit_cast<int32_t>(u32(integer(x))<<(integer(y)&31)));
+    case Code::Shr: return float(integer(x)>>(integer(y)&31));
     default: throw Fault{"bad expression"};
     }
 }

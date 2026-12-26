@@ -15,11 +15,7 @@ std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,
     // Only an unmodified file can have a reduced copy. A file without
     // enough of its own levels shares the full-size upload instead.
     if (write || data->file.empty() || data->gamePixels) limit=0;
-    if (limit && data->reducedLimit!=limit) {
-        data->reducedLimit=limit;
-        data->reducedLevels=skipped_levels(data->file,limit);
-    }
-    if (limit && !data->reducedLevels) limit=0;
+    if (limit) limit=files.material_limit(*data,limit);
     auto old=data->texture;
     // A write gets a private copy even when it starts from a cached
     // file. Other views can continue sampling the unmodified source.
@@ -32,7 +28,11 @@ std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,
     const bool fromGame=!old && bool(data->gamePixels);
     // Capture before reading. An edit during decoding must invalidate
     // the upload on the next reload even if the file length is unchanged.
-    const auto version=fromFile && !fromGame && !write?file_version(data->file):FileVersion{};
+    FileVersion version;
+    if (fromFile && !fromGame && !write) {
+        version=file_version(data->file);
+        if (auto resident=files.alias(*data,version,limit)) return resident;
+    }
     if (fromGame && !data->gamePixels(&pixels)) return {};
     if (fromFile) {
         const auto decoding=Clock::now();

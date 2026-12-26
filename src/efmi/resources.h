@@ -23,6 +23,7 @@ struct Data {
     // A smaller copy for material sampling only. It never changes the
     // description above, which scripts and texture checks still read.
     std::weak_ptr<Texture> reducedTexture;
+    uint64_t fileGeneration{};
     u32 reducedLimit{},reducedLevels{};
     std::shared_ptr<Texture> uploaded() const {return texture?texture:fileTexture.lock();}
     std::filesystem::path file;

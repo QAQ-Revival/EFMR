@@ -78,12 +78,13 @@ public:
             budget=0;
         }
         bool compare=same && old.prefix;
-        if (!budget || data.empty() || old.capacity<data.size() || old.capacity/4>data.size()) {
+        const auto needed=std::min(size,(data.size()+4095)&~size_t(4095));
+        const bool shrink=old.capacity>needed && old.capacity/4>data.size();
+        if (!budget || data.empty() || old.capacity<data.size() || shrink) {
             reserved-=old.capacity;
             old.prefix.reset();
             old.capacity=0;
             compare=false;
-            const auto needed=std::min(size,(data.size()+4095)&~size_t(4095));
             if (needed && reserved<=budget && needed<=budget-reserved) {
                 old.prefix.reset(new(std::nothrow) unsigned char[needed]);
                 if (old.prefix) {
