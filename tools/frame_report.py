@@ -28,11 +28,20 @@ RELOAD_PHASES = ("save", "kernels", "activate", "graphics", "resources")
 RELOAD_FIELDS = tuple(f"reload_{part}_ms" for part in RELOAD_PHASES)
 SCRIPT_COUNTERS = ("errors", "dispatches", "unavailableTextures", *VM_FIELDS)
 PATCH_COUNTERS = ("patched", "patchFailures")
+QUEUE_TOTALS = {
+    "measured": "measured_frames", "focused": "focused_frames", "over20": "frames_20ms",
+    "focusedOver20": "focused_20ms", "over50": "frames_50ms",
+    "submitCalls": "queue_submit_calls", "submitMs": "queue_submit_ms",
+    "presentCalls": "queue_present_calls", "presentMs": "queue_present_ms",
+}
+QUEUE_PEAKS = {"submitMaxMs": "queue_submit_max_ms", "presentMaxMs": "queue_present_max_ms"}
 OPTIONAL_COUNTS = {
     **MATERIAL_COUNTS,
     "prewarm queued=": {"queued": "prewarm_queued", "ready": "prewarm_ready",
                         "waited": "prewarm_waited", "waitMs": "prewarm_wait_ms",
-                        "takenOver": "prewarm_taken_over", "failed": "prewarm_failed"},
+                        "takenOver": "prewarm_taken_over", "failed": "prewarm_failed",
+                        "evicted": "prewarm_evicted", "late": "prewarm_late",
+                        "throttled": "prewarm_throttled", "queueFull": "prewarm_queue_full"},
     "compute batches=": {"batches": "compute_batches", "deviceLocal": "device_batches",
                          "avoidedSubmissions": "avoided_submissions"},
     "private passes submissions=": {"submissions": "private_submissions", "reused": "private_reused",
@@ -90,7 +99,16 @@ def add_line(row, line):
             "menus": "menus", "recorded": "menu_recorded", "replayed": "menu_replayed", "menuCPU": "menu_ms_f",
             "refreshed": "menu_refreshed", "menuWait(included)": "menu_wait_ms_f",
             "menuSubmit(included)": "menu_submit_ms_f",
+            "spare": "menu_spare", "saturated": "menu_saturated",
         })
+    elif line.startswith("queue driver "):
+        copy_values(row, numbers(line), QUEUE_TOTALS | QUEUE_PEAKS)
+    elif line.startswith("slow frame="):
+        sample = numbers(line)
+        if "intervalMs" in sample and "frame" in sample:
+            if by := re.search(r"\bby=([PDR])\b", line):
+                sample["by"] = by[1]
+            row.setdefault("slow_frames", []).append(sample)
     elif line.startswith("scripts=") and "fallback=" in line:
         values = numbers(line)
         copy_values(row, values, {k: k for k in (
@@ -279,7 +297,8 @@ def summarize(rows):
               "reloads", "graphics_setup_ms", "patch_ms", "hlsl_ms", "decode_ms", "compute_pipelines_ms",
               "lock_waits", "gpu_dispatches", "host_replays", "texture_hash_ms", "texture_hash_kb",
               "cpu_shape", "zero_shape", "gpu_shape", "buffer_refs", "cpu_weighted", "gpu_weighted",
-              "mesh_upload_kb", "mesh_reuses", "mesh_saved_kb", "mesh_changes", "menu_refreshed")
+              "mesh_upload_kb", "mesh_reuses", "mesh_saved_kb", "mesh_changes",
+              "menu_refreshed", "menu_spare", "menu_saturated", *QUEUE_TOTALS.values())
     for key in totals:
         if key in common:
             out[key] = sum(r[key] for r in rows)
@@ -309,8 +328,9 @@ def summarize(rows):
         out["graphics_ms_s"] = out["graphics_setup_ms"] / seconds
     if "errors" in out:
         out["zero_new_errors"] = out["errors"] == 0
-    if "lock_max_ms" in common:
-        out["lock_max_ms"] = max(r["lock_max_ms"] for r in rows)
+    for key in ("lock_max_ms", *QUEUE_PEAKS.values()):
+        if key in common:
+            out[key] = max(r[key] for r in rows)
     if "fallback_packs" in common:
         out["max_fallback_packs"] = max(r["fallback_packs"] for r in rows)
     samples = sum(r.get("compute_samples", 0) for r in rows)
@@ -367,6 +387,8 @@ def table(report, summary_only):
             columns += ("slowest_intervalMs", "slowest_gamePipelineMs", "slowest_setupMs", "slowest_firstDrawMs")
         if "max_files_mib" in s:
             columns += ("usage_mib", "budget_mib", "files_mib", "evicted", "released_mib")
+        columns += tuple(k for k in ("game_low_1_fps", "frames_20ms", "focused_20ms", "frames_50ms",
+                                     *QUEUE_PEAKS.values(), "menu_spare", "menu_saturated") if k in report["windows"][0])
         for prefix, group in OPTIONAL_COUNTS.items():
             if prefix in MATERIAL_COUNTS:
                 continue
@@ -380,6 +402,8 @@ def table(report, summary_only):
                 print("  VM diagnostics (cumulative)", r["script_diagnostics_total"])
             if r.get("fallback_reasons"):
                 print("  Draw fallback", r["fallback_reasons"])
+            for sample in r.get("slow_frames", []):
+                print("  Slow frame", *[f"{k}={fmt(v)}" for k, v in sample.items()])
     for label, keys in (
         ("Summary", "windows start_s end_s seconds frames fps presents_s worst_window worst_p99_ms"),
         ("Setup", "graphics_setup_ms patch_ms graphics_ms_s hlsl_ms compute_pipelines_ms decode_ms"),
@@ -407,7 +431,10 @@ def table(report, summary_only):
             continue
         print("  " + label, " ".join(f"{k}={fmt(s.get(k))}" for k in keys.split()))
     events = ("reload_switch_ms", "reload_longest_ms", "reload_background_ms", "reload_hits", "reload_failures", *RELOAD_FIELDS)
-    additional = [("F10", events), ("Character", VM_FIELDS), ("Menu", ("menus", "menu_recorded", "menu_replayed", "menu_ms_f"))]
+    additional = [("F10", events), ("Character", VM_FIELDS),
+                  ("Menu", ("menus", "menu_recorded", "menu_replayed", "menu_ms_f", "menu_spare",
+                            "menu_saturated", "menu_wait_ms_f", "menu_submit_ms_f")),
+                  ("Queue", (*QUEUE_TOTALS.values(), *QUEUE_PEAKS.values()))]
     for prefix, group in OPTIONAL_COUNTS.items():
         additional.append((prefix.split()[0].rstrip("="), group.values()))
     for label, keys in additional:

@@ -192,6 +192,55 @@ int main() {
         failed.release_variants(nullptr);
         rt->variantWarmer.reset();
     }
+    {
+        std::unique_lock lock(rt->guard);
+        failWarm=false;
+        cache.handle=local;
+        auto seed=layout;
+        seed.wide=nullptr;seed.wideTried=false;
+        seed.perVertex[0]=true;
+        seed.vs.t.push_back({0,0,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,0,16});
+        const auto before=destroyed;
+        auto &m=rt->metrics;
+        // Keep all game owners alive across the scene change. Gate the
+        // last compile so reclamation can be checked without any sleeps.
+        std::vector<GraphicsPipeline> full(64,seed);
+        for (auto &slot:full) {
+            prewarm_variants(slot);
+            CHECK(slot.warmWide && entered.try_acquire_for(std::chrono::seconds(5)));
+            if (&slot!=&full.back()) resume.release();
+        }
+        auto next=seed;
+        prewarm_variants(next);
+        CHECK(!next.warmWide && m.warmThrottled==1 && !m.warmEvicted);
+        rt->frame+=1200;
+        prewarm_variants(next);
+        CHECK(next.warmWide && m.warmEvicted==1 && destroyed==before);
+        // The oldest draw falls back to its own recipe, and the next one
+        // can still claim its exact prediction even though both are old.
+        cache.handle=nullptr;
+        CHECK(wide_pipeline(full[0])==handle<VkPipeline>(14) && m.warmLate==1);
+        CHECK(wide_pipeline(full[1])==handle<VkPipeline>(15));
+        resume.release();
+        CHECK(entered.try_acquire_for(std::chrono::seconds(5)) && destroyed==before+1);
+        cache.handle=local;
+        auto reused=seed,cancelled=seed;
+        prewarm_variants(reused);
+        CHECK(reused.warmWide && m.warmEvicted==1);
+        prewarm_variants(cancelled);
+        CHECK(cancelled.warmWide && m.warmEvicted==2 && !take_warmed(cancelled.warmWide));
+        resume.release();
+        CHECK(entered.try_acquire_for(std::chrono::seconds(5)));
+        CHECK(wide_pipeline(next)==handle<VkPipeline>(15));
+        resume.release();
+        rt->variantWarmer.reset();
+        CHECK(destroyed==before+2 && !invalid);
+        CHECK(wide_pipeline(reused)==handle<VkPipeline>(15));
+        next.release_variants(nullptr);
+        reused.release_variants(nullptr);
+        for (auto &slot:full) slot.release_variants(nullptr);
+        cache.handle=nullptr;
+    }
     auto &time=rt->metrics.currentPipelines;
     time.record_driver(300,2,2,true,false);
     time.record_driver(100,2,1,false,true);
@@ -210,6 +259,6 @@ int main() {
     CHECK(rt->metrics.slowestPipelines.frame==4 && !rt->metrics.slowestPipelines.original);
     layout.release_variants(nullptr);
     layout={};
-    CHECK(destroyed==3 && released==5);
+    CHECK(destroyed+1==created && released==modules+2); // one failed build, one layout and one pass
     return 0;
 }

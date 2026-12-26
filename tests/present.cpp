@@ -17,6 +17,17 @@ namespace fs=std::filesystem;
 #define VK(x) CHECK((x)==VK_SUCCESS)
 #define API(x) auto x=reinterpret_cast<PFN_vk##x>(get(device,"vk" #x)); CHECK(x)
 using u32=uint32_t;
+namespace {
+// The fixture normally drains the queue for pixel comparisons. Defer only
+// the zero-time polls to exercise an in-flight image deterministically.
+PFN_vkWaitForFences waitForFences{};
+VkFence waited{};
+VkResult VKAPI_CALL busy(VkDevice d,u32 count,const VkFence *fences,VkBool32 all,uint64_t timeout) {
+    if (!timeout) return VK_TIMEOUT;
+    waited=fences[0];
+    return waitForFences(d,count,fences,all,timeout);
+}
+}
 int main(int argc,char **argv) {
     const bool native=argc==2 && std::string_view(argv[1])=="--native";
     const bool layers=argc==2 && std::string_view(argv[1])=="--layers";
@@ -199,8 +210,9 @@ void main(V v,out float4 c:SV_Target0){
     std::vector<bool> dimmed(n);
     u32 checked=0;
     const auto nextFrame=n+4;
-    bool sawDimmed=false;
-    for(u32 i=0;i<(animate?nextFrame*2:nextFrame);++i) {
+    bool sawDimmed=false,sawSpare=false,sawFull=false;
+    const auto reloadAt=nextFrame*4;
+    for(u32 i=0;i<(animate?reloadAt+nextFrame:nextFrame);++i) {
         u32 index=0;
         VK(vkAcquireNextImageKHR(device,swap,5000000000ull,acquire,nullptr,&index));
         VK(vkResetCommandPool(device,pool,0));
@@ -242,7 +254,31 @@ void main(V v,out float4 c:SV_Target0){
         // Extra presents replay the same frame. Once every image can
         // have a recording, advance the game once and change just x87.
         if (animate && i==nextFrame) ef::vk::rt->clock.drew=true;
+        const bool defer=animate && i>=nextFrame*2 && i<reloadAt && shown[index];
+        if (defer) {
+            waited={};
+            waitForFences=ef::vk::api.WaitForFences;
+            ef::vk::api.WaitForFences=busy;
+        }
+        if (animate && i==reloadAt) ef::vk::rt->reloadUI.store(true);
         VK(QueuePresentKHR(q,&pi));
+        if (defer) {
+            ef::vk::api.WaitForFences=waitForFences;
+            const auto &image=registered.slots[index];
+            const auto &[primary,spare]=image.recordings;
+            CHECK(primary.submitted && spare.submitted && primary.command!=spare.command);
+            CHECK(primary.complete!=spare.complete && primary.descriptorPool!=spare.descriptorPool);
+            CHECK(primary.draws.size()==1 && spare.draws.size()==1 && primary.draws[0].params!=spare.draws[0].params);
+            if (!waited) {
+                CHECK(image.lastWasSpare);
+                sawSpare=true;
+            } else {
+                CHECK(waited==(image.lastWasSpare?spare.complete:primary.complete));
+                sawFull=true;
+            }
+        }
+        if (animate && i==reloadAt) for (const auto &image:registered.slots)
+            CHECK(!image.recordings[1].submitted && !image.recordings[1].recordedFrame);
         VK(vkQueueWaitIdle(q));
         if (shown[index]) {
             auto c=static_cast<const unsigned char *>(mapped);
@@ -277,7 +313,8 @@ void main(V v,out float4 c:SV_Target0){
         dimmed[index]=i>=nextFrame;
     }
     CHECK(checked);
-    if (animate) CHECK(sawDimmed && ef::vk::rt->metrics.menuRefreshes);
+    if (animate) CHECK(sawDimmed && ef::vk::rt->metrics.menuRefreshes && sawSpare && sawFull);
+    if (animate) CHECK(ef::vk::rt->metrics.menuSpare && ef::vk::rt->metrics.menuSaturated);
     if (palette) {
         const auto &scripts=ef::vk::rt->scripts;
         CHECK(!scripts.stats().errors && scripts.stats().features.menuPalette);

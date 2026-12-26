@@ -379,7 +379,19 @@ For native character draws with a rolling bone buffer, EFMR can prepare the wide
 
 The `prewarm` line reports queued jobs, ready hits, in-progress waits and their total milliseconds, queued jobs taken over by a draw, and consumed failures. Queueing and first use can fall in different intervals. A pipeline discarded without a draw need never appear as a hit or miss.
 
+The worker queues up to 24 jobs and tracks up to 64 unclaimed predictions. When all slots are occupied, completed predictions become eligible for replacement 1,200 game frames after queueing. The worker retires the old handle before building the replacement. `evicted` counts those replacements and `late` counts later draws that had to rebuild their own retired variant. `throttled` counts requests deferred by the retention policy, while `queueFull` counts requests that found the worker queue full.
+
+## Game frame timing
+
 `gameLow1Fps` divides the count of the slowest 1% of game intervals (rounded up) by their combined seconds. It excludes extra presents and is local to one report window. The `refreshed` count is the subset of menu replays that update uniform values for a later game frame. The menu wait and submission costs are included in `menuCPU`, in milliseconds per game frame.
+
+SDR menus without private targets can record into a second command pool and upload page per swapchain image while the first is in use. The presentation semaphore stays with the image. `spare` counts successful submissions on the second recording and `saturated` counts occasions when both fences were busy.
+
+`queue driver` reports the number of game intervals measured, the number ending in focus, counts at or above 20 and 50 ms and the focused subset at or above 20 ms. Submit (including Submit2) and Present totals and maxima measure CPU time inside the original Vulkan calls. A call crossing a frame boundary contributes its full duration when it returns. A generated present contributes a call without advancing the game clock. EFMR's own menu submissions are measured separately.
+
+The six longest intervals of at least 20 ms per window appear as `slow frame` rows. The boundary can be a present (P), the next scripted draw (D) or a Reflex marker (R). `thread` is the thread observing that boundary. When consecutive boundaries run on the same thread, `threadMcycles` gives its CPU cycle delta in millions. `drawThread` identifies the first scripted draw and the two script timestamps are entry offsets from the previous boundary. These observations cover the render path only. Thread activity can overlap. Shader work can run inside scripts, input and VM work inside UI, menu waits inside menu rendering, and prewarm waits inside first use. Avoid adding those figures together. The JSON output of `tools/frame_report.py` retains each sample in its window's `slow_frames` list.
+
+## Pipeline cache storage
 
 The runtime saves its private graphics pipeline cache under `ShaderCache/EFMR/graphics.vkcache` beside the active DLL. If the cache was used, a background worker can save it during a reporting interval, at most once every 30 seconds. An orderly shutdown waits for that worker and saves any further changes. The payload is limited to 64 MiB. Larger caches use the subset returned by [vkGetPipelineCacheData](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetPipelineCacheData.html). An unchanged payload leaves the file untouched.
 

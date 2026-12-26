@@ -11,10 +11,83 @@
 #include <utility>
 
 namespace ef::vk {
+void Metrics::finish_frame(u32 frame,uint64_t start,uint64_t end,char boundary,bool focused,u32 thread,uint64_t cycles) {
+    FrameSample s{};
+    s.frame=frame;
+    s.elapsed=start && end>start?end-start:0;
+    s.boundary=boundary;
+    s.focused=focused;
+    s.thread=thread;
+    if (thread==lastThread && lastCycles && cycles>lastCycles) s.cycles=cycles-lastCycles;
+    lastThread=thread;
+    lastCycles=cycles;
+    s.drawThread=std::exchange(drawThread,0u);
+    if (firstDraw>=start && lastDraw<=end) {
+        s.firstDraw=firstDraw-start;
+        s.lastDraw=lastDraw-start;
+    }
+    firstDraw=lastDraw=0;
+    s.driver=queues.take();
+    s.hash=hashCost.frame_delta();
+    s.prepare=prepareCost.frame_delta();
+    s.script=scriptCost.frame_delta();
+    s.binding=bindCost.frame_delta();
+    s.shader=gpuCost.frame_delta();
+    s.ui=uiCost.frame_delta();
+    s.input=inputCost.frame_delta();
+    s.vm=presentScriptCost.frame_delta();
+    s.menu=menuCost.frame_delta();
+    s.menuWait=menuWait.frame_delta();
+    s.menuSubmit=menuSubmit.frame_delta();
+    s.lock=lockWait.frame_delta();
+    s.pipeline=currentPipelines.original;
+    s.firstUse=currentPipelines.firstUse;
+    s.warmWait=warmWait.frame_delta();
+    s.maintenance=maintenanceCost.frame_delta();
+    s.report=reportCost.frame_delta();
+    samplesByTime.add(s);
+    finish_pipelines(frame,s.elapsed);
+}
+
+void Metrics::reset_frames() {
+    // Discard any unfinished measurements from a previous device.
+    currentPipelines={};
+    slowestPipelines={};
+    finish_frame(0,0,0,0,false,0,0);
+    samplesByTime={};
+}
+
+static void report_costs(std::ostream &log,FrameSamples &window) {
+    auto driver=[&](const QueueCosts::Snapshot &q) {
+        log<<" submitCalls="<<q.submit.calls<<" submitMs="<<q.submit.total/1e6<<" submitMaxMs="<<q.submit.peak/1e6
+           <<" presentCalls="<<q.present.calls<<" presentMs="<<q.present.total/1e6<<" presentMaxMs="<<q.present.peak/1e6;
+    };
+    log<<"queue driver measured="<<window.measured<<" focused="<<window.focused
+       <<" over20="<<window.over20<<" focusedOver20="<<window.focusedOver20<<" over50="<<window.over50;
+    driver(window.driver);
+    log<<'\n';
+    for (u32 i=0;i<window.kept;++i) {
+        const auto &s=window.slow[i];
+        log<<"slow frame="<<s.frame<<" intervalMs="<<s.elapsed/1e6<<" by="<<s.boundary<<" focus="<<s.focused
+           <<" thread="<<s.thread<<" drawThread="<<s.drawThread;
+        if (s.cycles) log<<" threadMcycles="<<s.cycles/1e6;
+        if (s.drawThread) log<<" firstScriptAtMs="<<s.firstDraw/1e6<<" lastScriptAtMs="<<s.lastDraw/1e6;
+        driver(s.driver);
+        log<<" hashMs="<<s.hash/1e6<<" prepareMs="<<s.prepare/1e6<<" scriptMs="<<s.script/1e6
+           <<" bindingMs="<<s.binding/1e6<<" shaderMs="<<s.shader/1e6<<" uiMs="<<s.ui/1e6
+           <<" inputMs="<<s.input/1e6<<" vmMs="<<s.vm/1e6<<" menuMs="<<s.menu/1e6
+           <<" menuWaitMs="<<s.menuWait/1e6<<" menuSubmitMs="<<s.menuSubmit/1e6<<" lockMs="<<s.lock/1e6
+           <<" pipelineMs="<<s.pipeline/1e6<<" firstUseMs="<<s.firstUse/1e6<<" warmWaitMs="<<s.warmWait/1e6
+           <<" maintenanceMs="<<s.maintenance/1e6<<" reportMs="<<s.report/1e6<<'\n';
+    }
+    window={};
+}
+
 void log_frame() {
     using namespace std::chrono;
     const auto now = steady_clock::now();
     if (now - rt->last < seconds(10)) return;
+    Timing::Measure reportTime{rt->metrics.reportCost};
     rt->graphicsCache.checkpoint(rt->device,rt->log,GetTickCount64());
     uid::report(rt->log);
     lod::report(rt->log);
@@ -48,6 +121,7 @@ void log_frame() {
            <<" menus="<<std::exchange(rt->metrics.painted,0ull)<<" menuCPU="<<rt->metrics.menuCost.per(frames)
            <<" recorded="<<std::exchange(rt->metrics.menuRecordings,0ull)<<" replayed="<<std::exchange(rt->metrics.menuReplays,0ull)
            <<" refreshed="<<std::exchange(rt->metrics.menuRefreshes,0ull)
+           <<" spare="<<std::exchange(rt->metrics.menuSpare,0ull)<<" saturated="<<std::exchange(rt->metrics.menuSaturated,0ull)
            <<" menuWait(included)="<<rt->metrics.menuWait.per(frames)<<" menuSubmit(included)="<<rt->metrics.menuSubmit.per(frames)
            <<" input(included)="<<rt->metrics.inputCost.per(frames)
            <<" presentVM(included)="<<rt->metrics.presentScriptCost.per(frames)
@@ -161,10 +235,14 @@ void log_frame() {
                <<" failed="<<std::exchange(m.failedVariants,0ull)<<" createMs="<<m.variantCost.per(1)
                <<" longestMs="<<std::exchange(m.longestVariantNs,0ull)/1e6
                <<" firstDrawMs="<<m.variantFirstUse.per(1)<<" firstPatchMs="<<m.variantPatch.per(1)<<std::endl;
-    if (m.warmQueued || m.warmHits || m.warmWaits || m.warmMisses || m.warmFailed)
+    report_costs(rt->log,m.samplesByTime);
+    if (m.warmQueued || m.warmHits || m.warmWaits || m.warmMisses || m.warmFailed ||
+        m.warmEvicted || m.warmLate || m.warmThrottled || m.warmQueueFull)
         rt->log<<"prewarm queued="<<std::exchange(m.warmQueued,0u)<<" ready="<<std::exchange(m.warmHits,0u)
                <<" waited="<<std::exchange(m.warmWaits,0u)<<" waitMs="<<m.warmWait.per(1)
-               <<" takenOver="<<std::exchange(m.warmMisses,0u)<<" failed="<<std::exchange(m.warmFailed,0u)<<'\n';
+               <<" takenOver="<<std::exchange(m.warmMisses,0u)<<" failed="<<std::exchange(m.warmFailed,0u)
+               <<" evicted="<<std::exchange(m.warmEvicted,0u)<<" late="<<std::exchange(m.warmLate,0u)
+               <<" throttled="<<std::exchange(m.warmThrottled,0u)<<" queueFull="<<std::exchange(m.warmQueueFull,0u)<<'\n';
     // Driver calls on game threads can overlap. These are costs observed
     // during the longest game frame, not a partition of its wall time.
     if (m.driverFrames)

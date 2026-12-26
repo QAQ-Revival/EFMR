@@ -41,12 +41,8 @@ struct OverlayDraw {
     unsigned char *params{};
 };
 struct SurfaceSlot {
-    VkImage image{};
-    VkImageView view{};
-    VkFramebuffer framebuffer{};
     VkCommandPool pool{};
     VkCommandBuffer command{};
-    VkSemaphore ready{};
     VkFence complete{};
     VkDescriptorPool descriptorPool{};
     std::vector<VkDescriptorSet> sets;
@@ -54,6 +50,16 @@ struct SurfaceSlot {
     std::vector<OverlayDraw> draws;
     uint32_t recordedFrame{};
     bool submitted{};
+};
+struct SurfaceImage {
+    VkImage image{};
+    VkImageView view{};
+    VkFramebuffer framebuffer{};
+    // Reacquiring this image orders the next signal after the previous
+    // present wait. A recording fence alone cannot establish that order.
+    VkSemaphore ready{};
+    std::array<SurfaceSlot,2> recordings;
+    bool lastWasSpare{},spareFailed{};
 };
 struct Surface {
     VkFormat format{};
@@ -63,7 +69,7 @@ struct Surface {
     VkDescriptorSetLayout descriptors{};
     VkPipelineLayout layout{};
     VkSampler sampler{};
-    std::vector<SurfaceSlot> slots;
+    std::vector<SurfaceImage> slots;
     // Acquire under the registry. A presenter can keep the slot alive
     // across a driver call but must release this before relocking it.
     std::unique_ptr<std::mutex> menuFlight=std::make_unique<std::mutex>();

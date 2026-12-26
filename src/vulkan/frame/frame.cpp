@@ -109,8 +109,11 @@ void end_frame(char boundary) {
     const auto now=uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count());
     const auto last=rt->frameTimes.last;
-    rt->metrics.finish_pipelines(rt->frame,last && now>last?now-last:0);
+    ULONG64 cycles{};
+    QueryThreadCycleTime(GetCurrentThread(),&cycles);
+    rt->metrics.finish_frame(rt->frame,last,now,boundary,rt->transitions.focused(),GetCurrentThreadId(),cycles);
     rt->frameTimes.note(now);
+    std::optional<Timing::Measure> maintenance(std::in_place,rt->metrics.maintenanceCost);
     if (rt->metrics.sampleStart && rt->frame==rt->metrics.sampleStart+1) {
         for (const auto &[key,n]:rt->metrics.samples)
             rt->log<<"passes "<<rt->metrics.sampleStart<<" "<<n[0]<<"/"<<n[1]<<" "<<key<<'\n';
@@ -131,6 +134,7 @@ void end_frame(char boundary) {
     rt->meshes.expire(rt->frame);
     rt->uploads.expire(rt->frame,rt->budget.limit && rt->budget.usage>=rt->budget.limit-rt->budget.limit/10);
     rt->kernels.advance_images(GetTickCount64());
+    maintenance.reset();
     Timing::Measure timer{rt->metrics.uiCost};
     try { present_scripts(); } catch (...) { rt->log<<"Frame scripts failed"<<std::endl; }
     // Non-indexed draws read this without the guard. The gate follows one frame late.

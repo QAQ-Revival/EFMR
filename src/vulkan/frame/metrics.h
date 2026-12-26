@@ -1,6 +1,7 @@
 #pragma once
 #include "efmi/rules.h"
 #include "cutout_misses.h"
+#include "frame_costs.h"
 #include "glow_misses.h"
 #include <algorithm>
 #include <atomic>
@@ -11,7 +12,7 @@
 
 namespace ef::vk {
 struct Timing {
-    uint64_t ns{};
+    uint64_t ns{},reported{},frameStart{};
     struct Measure {
         Timing &t;
         uint64_t *frameCost{};
@@ -22,13 +23,33 @@ struct Timing {
             if (frameCost) *frameCost+=cost;
         }
     };
-    double per(u32 n) {return double(std::exchange(ns,0ull))/(std::max(1u,n)*1e6);}
+    // A report may run midway through a game interval. Keep the two
+    // consumers independent without a second update on every draw.
+    double per(u32 n) {
+        const auto total=std::exchange(ns,0ull);
+        reported+=total;
+        return double(total)/(std::max(1u,n)*1e6);
+    }
+    uint64_t frame_delta() {
+        const auto total=reported+ns;
+        return total-std::exchange(frameStart,total);
+    }
 };
 
 struct Metrics {
+    QueueCosts queues;
+    void note_submit(uint64_t ns) {queues.submit(ns);}
+    void note_present(uint64_t ns) {queues.present(ns);}
+    FrameSamples samplesByTime;
+    Timing maintenanceCost,reportCost;
+    uint64_t firstDraw{},lastDraw{},lastCycles{};
+    u32 drawThread{},lastThread{};
+    void finish_frame(u32 frame,uint64_t start,uint64_t end,char boundary,bool focused,u32 thread,uint64_t cycles);
+    void reset_frames();
     std::atomic_uint64_t scripted{},fallback{};
     u32 patched{},patchFailed{},postfxBuilt{};
     uint64_t painted{},menuRecordings{},menuReplays{},menuRefreshes{};
+    uint64_t menuSpare{},menuSaturated{};
     Timing menuWait,menuSubmit;
     uint64_t privateDraws{},privateHits{},privateMisses{};
     Timing privateWait;
@@ -60,6 +81,7 @@ struct Metrics {
     Timing lockWait,graphicsSetup,patchCost,textureHashCost;
     Timing variantCost,variantFirstUse,variantPatch;
     u32 warmQueued{},warmHits{},warmWaits{},warmMisses{},warmFailed{};
+    u32 warmEvicted{},warmLate{},warmThrottled{},warmQueueFull{};
     Timing warmWait;
     struct PipelineFrame {
         uint64_t frame{},interval{},original{},setup{},firstUse{};

@@ -23,6 +23,14 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
     if (found==rt->pipelines.end()) return false;
     auto &layout=found->second;
     std::optional<Timing::Measure> prepare(std::in_place,rt->metrics.prepareCost);
+    // Reuse the existing preparation timestamp. No additional clock read
+    // or trace allocation on the draw path.
+    auto &metrics=rt->metrics;
+    metrics.lastDraw=std::chrono::duration_cast<std::chrono::nanoseconds>(prepare->start.time_since_epoch()).count();
+    if (!metrics.firstDraw) {
+        metrics.firstDraw=metrics.lastDraw;
+        metrics.drawThread=GetCurrentThreadId();
+    }
     ef::Input in{hash,count,first,instances,start};
     in.overrides=layout.overrides.get();
     in.indirect=indirect;

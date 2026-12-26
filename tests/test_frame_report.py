@@ -30,6 +30,24 @@ def parse(data):
 
 
 class FrameReportTests(unittest.TestCase):
+    def test_queue_totals_and_slow_frames_do_not_double_count_the_calls(self):
+        first = ("queue driver measured=99 focused=95 over20=8 focusedOver20=7 over50=1 "
+                 "submitCalls=150 submitMs=40 submitMaxMs=7 presentCalls=396 presentMs=210 presentMaxMs=18\n"
+                 "slow frame=81 intervalMs=56 by=P focus=1 thread=1200 presentMs=20 scriptMs=4\n"
+                 "slow frame=76 intervalMs=29 by=D focus=0 thread=14 presentMs=10 scriptMs=3\n"
+                 "prewarm queued=1 ready=2 evicted=1 late=0 throttled=2 queueFull=3\n")
+        second = ("queue driver measured=100 focused=100 over20=0 focusedOver20=0 over50=0 "
+                  "submitCalls=120 submitMs=21 submitMaxMs=2 presentCalls=400 presentMs=200 presentMaxMs=8\n")
+        session, = parse(HEADER + window(extra=first) + window(extra=second))
+        rows = session.windows
+        self.assertEqual([s["by"] for s in rows[0]["slow_frames"]], ["P", "D"])
+        self.assertNotIn("slow_frames", rows[1])
+        totals = report.summarize(rows)
+        self.assertEqual((totals["measured_frames"], totals["focused_20ms"]), (199, 7))
+        self.assertEqual((totals["queue_submit_calls"], totals["queue_submit_ms"]), (270, 61))
+        self.assertEqual((totals["queue_present_max_ms"], totals["queue_present_ms"]), (18, 410))
+        self.assertEqual((totals["prewarm_evicted"], totals["prewarm_queue_full"]), (1, 3))
+
     def test_game_lows_stay_per_window_and_prewarm_events_are_sparse(self):
         one = window(extra="prewarm queued=4 ready=2 waited=1 waitMs=3.5 takenOver=1 failed=0\n")
         data = (one + window()).replace("p99=16", "p99=16 gameLow1Fps=42").replace(

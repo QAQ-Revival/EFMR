@@ -63,7 +63,7 @@ class PrivateRenderer final : public RedirectBatch {
         if (!rt->privateQueue || !memory.memoryTypeCount || !api.CmdPipelineBarrier) return false;
         surface.family=rt->privateFamily;
         surface.slots.resize(1);
-        if (make_overlay_layout(surface) && make_overlay_slot(surface.slots.front(),surface.family)) return true;
+        if (make_overlay_layout(surface) && make_overlay_slot(surface.slots.front().recordings.front(),surface.family)) return true;
         lost=true;
         return false;
     }
@@ -80,7 +80,7 @@ class PrivateRenderer final : public RedirectBatch {
         // One additional 96 MiB set can be made while older draws are in
         // flight. Never overwrite a sampled layer to make room.
         if (*rt->privateBytes>(96ull<<20) || !initialize()) return false;
-        auto &slot=surface.slots.front();
+        auto &slot=surface.slots.front().recordings.front();
         if (!record_layers(surface,slot,items,true)) return false;
         auto output=std::make_shared<Production>();
         output->items=std::move(items);

@@ -11,14 +11,14 @@ namespace ef::vk {
 // A job belongs to exactly one game pipeline. Never share a pipeline by a
 // shader hash: layout, render pass, specializations and raster state matter.
 struct WarmVariant {
-    enum State {Queued,Building,Complete,Cancelled};
+    enum State {Queued,Building,Complete,Cancelled,Evicted};
     std::atomic<State> state{Queued};
     std::shared_ptr<const PipelineRecipe> recipe;
     std::shared_ptr<const PipelineLayout> layout;
     VkDevice device{};
     VkPipelineCache cache{};
     VkPipeline pipeline{};
-    u32 stride{};
+    u32 stride{},queuedFrame{};
     bool glow{};
 
     ~WarmVariant() { if (pipeline) api.DestroyPipeline(device,pipeline,nullptr); }
@@ -63,22 +63,36 @@ struct WarmVariant {
 };
 
 struct VariantWarmer {
+    static constexpr size_t queueLimit=24,capacity=64;
+    // On sustained misses at most one full cache turns over in this
+    // many game frames. Extra frame-generation presents do not age it.
+    static constexpr u32 retainFrames=1200;
+    struct Work {
+        std::weak_ptr<WarmVariant> job;
+        VkPipeline retire{};
+    };
+    VkDevice device=rt->device;
     std::mutex mutex;
     std::condition_variable wake;
-    std::deque<std::weak_ptr<WarmVariant>> queue;
+    std::deque<Work> queue;
     std::vector<std::weak_ptr<WarmVariant>> unclaimed;
     bool stop{};
     std::jthread worker{[this] {
         SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
         for (;;) {
             std::shared_ptr<WarmVariant> job;
+            VkPipeline retire{};
             {
                 std::unique_lock lock(mutex);
                 wake.wait(lock,[&]{return stop || !queue.empty();});
-                if (stop) return;
-                job=queue.front().lock();
+                if (queue.empty()) return;
+                if (!stop) job=queue.front().job.lock();
+                retire=queue.front().retire;
                 queue.pop_front();
             }
+            // Drain retirements even on shutdown, owner destruction or
+            // foreground takeover. Release before building the replacement.
+            if (retire) api.DestroyPipeline(device,retire,nullptr);
             auto pending=WarmVariant::Queued;
             if (!job || !job->state.compare_exchange_strong(pending,WarmVariant::Building)) continue;
             try {job->compile();} catch (...) { /* Let the draw retry. */ }
@@ -97,12 +111,22 @@ struct VariantWarmer {
 
     void schedule(const GraphicsPipeline &g,bool glow,std::shared_ptr<WarmVariant> &out) {
         std::lock_guard lock(mutex);
-        if (queue.size()>=24) return;
-        // Bound the extra live driver objects too. If predictions go unused
-        // for this scene, stop speculating until draws or teardown free slots.
-        if (unclaimed.size()>=64) {
+        if (queue.size()>=queueLimit) {++rt->metrics.warmQueueFull;return;}
+        // Prefer free entries. When the live game pipelines keep every
+        // unused prediction alive, only rotate old completed results in FIFO
+        // order. With one compiler all later entries are at least as young.
+        std::shared_ptr<WarmVariant> oldest;
+        if (unclaimed.size()>=capacity) {
             std::erase_if(unclaimed,[](const auto &job){return job.expired();});
-            if (unclaimed.size()>=64) return;
+            if (unclaimed.size()>=capacity) {
+                oldest=unclaimed.front().lock();
+                if (oldest && (oldest->state.load()!=WarmVariant::Complete ||
+                    (oldest->pipeline && rt->frame-oldest->queuedFrame<retainFrames))) {
+                    ++rt->metrics.warmThrottled;
+                    return;
+                }
+                if (!oldest) unclaimed.erase(unclaimed.begin());
+            }
         }
         auto job=std::make_shared<WarmVariant>();
         job->recipe=g.recipe;
@@ -111,8 +135,19 @@ struct VariantWarmer {
         job->cache=rt->graphicsCache.handle;
         job->stride=g.stride[2];
         job->glow=glow;
-        unclaimed.emplace_back(job);
-        queue.emplace_back(job);
+        job->queuedFrame=rt->frame;
+        if (!oldest) unclaimed.emplace_back(job);
+        auto &work=queue.emplace_back(job);
+        if (oldest) {
+            // Both schedule and take_warmed run under the registry guard.
+            // Complete publishes the worker's final write to the handle.
+            if ((work.retire=std::exchange(oldest->pipeline,nullptr))) {
+                oldest->state.store(WarmVariant::Evicted);
+                ++rt->metrics.warmEvicted;
+            }
+            unclaimed.erase(unclaimed.begin());
+            unclaimed.emplace_back(job);
+        }
         out=std::move(job);
         ++rt->metrics.warmQueued;
         wake.notify_one();
@@ -144,6 +179,7 @@ VkPipeline take_warmed(std::shared_ptr<WarmVariant> &pending) {
         return {};
     }
     auto &m=rt->metrics;
+    if (expected==WarmVariant::Evicted) {++m.warmLate;return {};}
     if (expected==WarmVariant::Building) {
         ++m.warmWaits;
         Timing::Measure wait{m.warmWait};

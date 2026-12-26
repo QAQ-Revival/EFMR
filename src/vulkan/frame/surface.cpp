@@ -159,16 +159,18 @@ void close_surface(Surface &sc) {
     sc.registered.clear();
     sc.firstSerial=0;
     sc.trace={};
-    for (auto &slot:sc.slots) {
-        if (slot.submitted) api.WaitForFences(d,1,&slot.complete,VK_TRUE,UINT64_MAX);
-        if (slot.pool) api.DestroyCommandPool(d,slot.pool,nullptr);
-        if (slot.descriptorPool) api.DestroyDescriptorPool(d,slot.descriptorPool,nullptr);
-        if (slot.command) reset_recording(slot.command,true);
-        slot.targets.reset();
-        if (slot.ready) api.DestroySemaphore(d,slot.ready,nullptr);
-        if (slot.complete) api.DestroyFence(d,slot.complete,nullptr);
-        if (slot.framebuffer) api.DestroyFramebuffer(d,slot.framebuffer,nullptr);
-        if (slot.view) api.DestroyImageView(d,slot.view,nullptr);
+    for (auto &image:sc.slots) {
+        for (auto &slot:image.recordings) {
+            if (slot.submitted) api.WaitForFences(d,1,&slot.complete,VK_TRUE,UINT64_MAX);
+            if (slot.pool) api.DestroyCommandPool(d,slot.pool,nullptr);
+            if (slot.descriptorPool) api.DestroyDescriptorPool(d,slot.descriptorPool,nullptr);
+            if (slot.command) reset_recording(slot.command,true);
+            slot.targets.reset();
+            if (slot.complete) api.DestroyFence(d,slot.complete,nullptr);
+        }
+        if (image.ready) api.DestroySemaphore(d,image.ready,nullptr);
+        if (image.framebuffer) api.DestroyFramebuffer(d,image.framebuffer,nullptr);
+        if (image.view) api.DestroyImageView(d,image.view,nullptr);
     }
     for (auto &[_,p]:sc.pipelines) if (p.handle) api.DestroyPipeline(d,p.handle,nullptr);
     if (sc.layout) api.DestroyPipelineLayout(d,sc.layout,nullptr);
@@ -215,12 +217,20 @@ bool make_overlay_slot(SurfaceSlot &slot,u32 family) {
     auto d=rt->device;
     VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     pool.queueFamilyIndex=family;
-    if (api.CreateCommandPool(d,&pool,nullptr,&slot.pool)!=VK_SUCCESS) return false;
+    VkCommandPool commands{};
+    if (api.CreateCommandPool(d,&pool,nullptr,&commands)!=VK_SUCCESS) return false;
     VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-    ai.commandPool=slot.pool;ai.commandBufferCount=1;
-    if (api.AllocateCommandBuffers(d,&ai,&slot.command)!=VK_SUCCESS) return false;
+    ai.commandPool=commands;ai.commandBufferCount=1;
+    VkCommandBuffer cmd{};
+    VkFence done{};
     VkFenceCreateInfo ci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    return api.CreateFence(d,&ci,nullptr,&slot.complete)==VK_SUCCESS;
+    if (api.AllocateCommandBuffers(d,&ai,&cmd)!=VK_SUCCESS ||
+        api.CreateFence(d,&ci,nullptr,&done)!=VK_SUCCESS) {
+        api.DestroyCommandPool(d,commands,nullptr);
+        return false;
+    }
+    slot.pool=commands;slot.command=cmd;slot.complete=done;
+    return true;
 }
 
 bool make_surface(VkSwapchainKHR chain,Surface &sc,u32 family) {
@@ -265,7 +275,7 @@ bool make_surface(VkSwapchainKHR chain,Surface &sc,u32 family) {
         if(api.CreateFramebuffer(d,&fi,nullptr,&slot.framebuffer)!=VK_SUCCESS) return false;
         VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         if (api.CreateSemaphore(d,&si,nullptr,&slot.ready)!=VK_SUCCESS ||
-            !make_overlay_slot(slot,family)) return false;
+            !make_overlay_slot(slot.recordings.front(),family)) return false;
     }
     return true;
 }

@@ -1,4 +1,5 @@
-#include "vulkan/frame/surface.h"
+#include "vulkan/runtime_state.h"
+#include "vulkan/hooks.h"
 #include <sstream>
 
 namespace {
@@ -15,6 +16,83 @@ VkResult VKAPI_CALL enumerate(VkDevice,VkSwapchainKHR,uint32_t *count,VkImage *i
     if (incomplete) {*count=1;return VK_INCOMPLETE;}
     images[1]=second;
     return VK_SUCCESS;
+}
+
+bool queue_calls() {
+    using namespace ef::vk;
+    auto runtime=std::make_unique<Runtime>();
+    rt=runtime.get();
+    static const auto queue=reinterpret_cast<VkQueue>(1);
+    static const auto cmd=reinterpret_cast<VkCommandBuffer>(2);
+    static const auto fence=reinterpret_cast<VkFence>(3);
+    static const auto semaphore=reinterpret_cast<VkSemaphore>(4);
+    const auto buffer=reinterpret_cast<VkBuffer>(5);
+    api.QueueSubmit=[](VkQueue q,uint32_t n,const VkSubmitInfo *info,VkFence f) {
+        if (q!=queue || f!=fence) return VK_ERROR_UNKNOWN;
+        if (!n && !info) return VK_SUCCESS;
+        if (n==1 && info->commandBufferCount==1 && info->pCommandBuffers[0]==cmd) return VK_ERROR_DEVICE_LOST;
+        return VK_ERROR_UNKNOWN;
+    };
+    PFN_vkQueueSubmit2 submit2=[](VkQueue,uint32_t n,const VkSubmitInfo2 *info,VkFence f) {
+        if (n!=1 || f!=fence) return VK_ERROR_UNKNOWN;
+        if (info->commandBufferInfoCount==1 && info->pCommandBufferInfos[0].commandBuffer==cmd) return VK_SUCCESS;
+        if (info->signalSemaphoreInfoCount==1 && info->pSignalSemaphoreInfos[0].semaphore==semaphore) return VK_SUCCESS;
+        return VK_ERROR_UNKNOWN;
+    };
+    api.QueuePresentKHR=[](VkQueue q,const VkPresentInfoKHR *p) {
+        if (q!=queue || p->waitSemaphoreCount!=1 || p->pWaitSemaphores[0]!=semaphore) return VK_ERROR_UNKNOWN;
+        // Simulate another thread closing a frame during the call. This
+        // present is still in flight and must appear in the next interval.
+        if (active.load()) {
+            const auto previous=rt->metrics.queues.take();
+            if (previous.submit.calls!=5 || previous.present.calls) return VK_ERROR_UNKNOWN;
+        }
+        return VK_SUBOPTIMAL_KHR;
+    };
+    VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+    const auto chain=reinterpret_cast<VkSwapchainKHR>(6);
+    const uint32_t image=0;
+    present.swapchainCount=1;present.pSwapchains=&chain;present.pImageIndices=&image;
+    present.waitSemaphoreCount=1;present.pWaitSemaphores=&semaphore;
+    if (onQueueSubmit(queue,0,nullptr,fence)!=VK_SUCCESS ||
+        onQueuePresentKHR(queue,&present)!=VK_SUBOPTIMAL_KHR) return false;
+    const auto inactive=rt->metrics.queues.take();
+    if (inactive.submit.calls || inactive.present.calls || rt->metrics.presents) return false;
+
+    rt->device=reinterpret_cast<VkDevice>(7);
+    active.store(rt->device);
+    rt->last=std::chrono::steady_clock::now();
+    rt->budget.next=UINT64_MAX;
+    auto &region=rt->buffers[buffer];
+    region.size=4;region.index=true;region.serial=1;
+    auto &state=rt->commands[cmd];
+    auto &write=index_commands(state).writes.emplace_back(IndexWrite::Fill,buffer,1,0,4);
+    write.pattern=0x11223344;
+    VkSubmitInfo failed{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    failed.commandBufferCount=1;failed.pCommandBuffers=&cmd;
+    if (onQueueSubmit(queue,1,&failed,fence)!=VK_ERROR_DEVICE_LOST || region.uploaded) return false;
+
+    state.indexed=10;state.lastScript=1;
+    VkCommandBufferSubmitInfo command{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+    command.commandBuffer=cmd;
+    VkSubmitInfo2 work{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+    work.commandBufferInfoCount=1;work.pCommandBufferInfos=&command;
+    if (onQueueSubmit2(submit2,queue,1,&work,fence)!=VK_SUCCESS || !region.uploaded ||
+        region.uploaded->read(0,4).size()!=4 || region.uploaded->read(0,4)[0]!=0x44) return false;
+    // A fence on the right queue and a signal on another queue must
+    // both leave this script batch waiting for its own final signal.
+    VkSemaphoreSubmitInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    signal.semaphore=semaphore;
+    VkSubmitInfo2 end{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+    end.signalSemaphoreInfoCount=1;end.pSignalSemaphoreInfos=&signal;
+    if (onQueueSubmit(queue,0,nullptr,fence)!=VK_SUCCESS || rt->clock.ready ||
+        onQueueSubmit2(submit2,reinterpret_cast<VkQueue>(8),1,&end,fence)!=VK_SUCCESS || rt->clock.ready ||
+        onQueueSubmit2(submit2,queue,1,&end,fence)!=VK_SUCCESS || !rt->clock.ready) return false;
+    rt->clock={};rt->clock.drew=false;
+    if (onQueuePresentKHR(queue,&present)!=VK_SUBOPTIMAL_KHR || rt->metrics.presents!=1) return false;
+    const auto completed=rt->metrics.queues.take();
+    active.store(nullptr);rt=nullptr;
+    return !completed.submit.calls && completed.present.calls==1;
 }
 }
 
@@ -57,4 +135,5 @@ int main() {
     std::ostringstream grouped;
     replacement->write(grouped,VK_ERROR_OUT_OF_DATE_KHR,true);
     if (grouped.str().find(" groupResult="+std::to_string(VK_ERROR_OUT_OF_DATE_KHR))==line.npos) return 8;
+    if (!queue_calls()) return 9;
 }

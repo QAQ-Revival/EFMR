@@ -65,6 +65,7 @@ private:
         passes.clear();
     }
 public:
+    bool focused() const {return current.focus;}
     void focus(bool active) {
         changed|=haveFocus && active!=current.focus;
         current.focus=active;

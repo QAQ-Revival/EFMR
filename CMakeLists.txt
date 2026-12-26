@@ -287,7 +287,7 @@ add_library(efruntime STATIC
   src/vulkan/frame/activity.h
   src/vulkan/frame/control.cpp src/vulkan/frame/control.h
   src/vulkan/frame/frame.cpp src/vulkan/frame/frame.h src/vulkan/frame/reload.cpp
-  src/vulkan/frame/frame_clock.h
+  src/vulkan/frame/frame_clock.h src/vulkan/frame/frame_costs.h
   src/vulkan/frame/frame_trace.h
   src/vulkan/frame/menu_renderer.cpp
   src/vulkan/frame/menu_input.cpp src/vulkan/frame/menu_input.h
@@ -439,6 +439,10 @@ add_executable(surface_trace_tests tests/surface_trace.cpp)
 target_compile_definitions(surface_trace_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(surface_trace_tests PRIVATE efruntime user32)
 add_test(NAME surface_trace COMMAND surface_trace_tests)
+add_executable(frame_costs_tests tests/frame_costs.cpp)
+target_compile_definitions(frame_costs_tests PRIVATE VK_NO_PROTOTYPES)
+target_link_libraries(frame_costs_tests PRIVATE efruntime user32)
+add_test(NAME frame_costs COMMAND frame_costs_tests)
 add_executable(predicate_tests tests/predicates.cpp)
 target_link_libraries(predicate_tests PRIVATE efruntime)
 add_test(NAME predicates COMMAND predicate_tests)
