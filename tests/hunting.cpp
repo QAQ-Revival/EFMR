@@ -1,10 +1,46 @@
 #include "vulkan/runtime_state.h"
+#include "vulkan/frame/frame.h"
 #include <iostream>
 #include <sstream>
 using namespace ef::vk;
 #define CHECK(x) do {if (!(x)) {std::cerr<<"Failed at "<<__LINE__<<": "<<#x<<"\n";return 1;}} while(0)
 int main() {
     auto runtime=std::make_unique<Runtime>();
+    rt=runtime.get();
+    rt->base="diagnostics-case";
+    fs::create_directories(rt->base);
+    const auto settings=rt->base/"efmr-diagnostics.ini";
+    const auto logfile=rt->base/"efmr.log";
+    std::ofstream(logfile)<<"old";
+    std::ofstream(rt->base/"efmr-hunting.ini")<<"[hunting]\nenabled=1\narguments=1\n";
+    std::ofstream(rt->base/"efmr-ui-probe.flag");
+    std::ofstream(settings)<<"[diagnostics]\nenabled=off\n";
+    CHECK(configure_diagnostics(Refresh::All));
+    rt->log<<"ignored"<<std::endl;
+    CHECK(fs::file_size(logfile)==3 && !rt->hunting.enabled() && !rt->uiProbe.enabled());
+    std::ofstream(settings)<<"[diagnostics]\nstatistics=off\nfeatures=off\nsamples=off\n";
+    CHECK(configure_diagnostics(Refresh::Logs));
+    CHECK(rt->hunting.reads_arguments() && rt->uiProbe.enabled());
+    rt->last=std::chrono::steady_clock::now()-std::chrono::seconds(11);
+    log_frame();
+    rt->log.flush();
+    CHECK(!rt->metrics.sampleStart);
+    const auto size=fs::file_size(logfile);
+    CHECK(size>3);
+    std::ofstream(settings)<<"[diagnostics]\nenabled=on\nenabled=off\n";
+    CHECK(!configure_diagnostics(Refresh::Logs) && rt->diagnostics.enabled);
+    std::ofstream(settings)<<"[diagnostics]\nenabled=off\n";
+    CHECK(configure_diagnostics(Refresh::Logs) && !rt->hunting.reads_arguments() && !rt->uiProbe.enabled());
+    rt->log<<"silent"<<std::endl;
+    fs::remove(settings);
+    CHECK(configure_diagnostics(Refresh::Logs) && rt->diagnostics.sampling());
+    rt->log<<"again"<<std::endl;
+    rt->log.close();
+    std::ifstream input(logfile);
+    const std::string output{std::istreambuf_iterator<char>(input),{}};
+    CHECK(output.find("queue driver")!=output.npos && output.find("game fps=")==output.npos);
+    CHECK(output.find("silent")==output.npos && output.find("again")!=output.npos);
+    runtime=std::make_unique<Runtime>();
     rt=runtime.get();
     auto &h=rt->hunting;
     std::ostringstream log;

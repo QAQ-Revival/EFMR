@@ -87,7 +87,7 @@ static void present_scripts() {
     for (const auto &item:rt->scripts.overlay())
         if (item.widget) widgets.push_back({item.params[0],item.params[1],item.params[2],item.params[3]});
     filter_menu_input(focused && !hidden?hwnd:nullptr,widgets,rt->scripts.gamepad_menu(),rt->log);
-    if (menuEdge) {
+    if (menuEdge && rt->diagnostics.enabled && rt->diagnostics.menu) {
         rt->log<<"Menu shortcut frame="<<rt->frame<<" accepted="<<rt->scripts.stats().keyActivations-before<<std::endl;
         rt->traceMenu=3;
     }
@@ -109,9 +109,11 @@ void end_frame(char boundary) {
     const auto now=uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count());
     const auto last=rt->frameTimes.last;
-    ULONG64 cycles{};
-    QueryThreadCycleTime(GetCurrentThread(),&cycles);
-    rt->metrics.finish_frame(rt->frame,last,now,boundary,rt->transitions.focused(),GetCurrentThreadId(),cycles);
+    if (rt->diagnostics.enabled && rt->diagnostics.slow) {
+        ULONG64 cycles{};
+        QueryThreadCycleTime(GetCurrentThread(),&cycles);
+        rt->metrics.finish_frame(rt->frame,last,now,boundary,rt->transitions.focused(),GetCurrentThreadId(),cycles);
+    } else rt->metrics.finish_pipelines(rt->frame,0);
     rt->frameTimes.note(now);
     std::optional<Timing::Measure> maintenance(std::in_place,rt->metrics.maintenanceCost);
     if (rt->metrics.sampleStart && rt->frame==rt->metrics.sampleStart+1) {
@@ -121,7 +123,7 @@ void end_frame(char boundary) {
         rt->metrics.sampleStart=0;
         rt->log.flush();
     }
-    const bool capture=rt->transitions.finish(rt->frame,boundary,[](const auto &s) {
+    const bool capture=rt->diagnostics.sampling() && rt->transitions.finish(rt->frame,boundary,[](const auto &s) {
         rt->log<<"transition frame="<<s.frame<<" by="<<s.boundary<<" focus="<<s.focus
                <<" focusChanged="<<s.focusChange<<" multi="<<s.multi<<" rateChanged="<<s.rateChange
                <<" presents="<<s.presents<<" during="<<s.during<<" batches="<<s.batches

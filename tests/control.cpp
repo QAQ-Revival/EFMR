@@ -28,6 +28,11 @@ int protocol() {
     CHECK(parse("efmr/1 l list").request.command==Command::List);
     CHECK(parse("efmr/1 h hotkeys").request.command==Command::Hotkeys && command_name(Command::Hotkeys)=="hotkeys");
     CHECK(error("efmr/1 h hotkeys 0")==Error::Malformed);
+    CHECK(parse("efmr/1 x diagnostics").request.command==Command::Diagnostics);
+    CHECK(parse("efmr/1 x diagnostics hunting").request.diagnostics==DiagnosticPart::Hunting);
+    CHECK(parse("efmr/1 x diagnostics probe").request.diagnostics==DiagnosticPart::Probe);
+    CHECK(error("efmr/1 x diagnostics probe extra")==Error::Malformed);
+    CHECK(error("efmr/1 x diagnostics unknown")==Error::Malformed);
     {
         const auto hide=parse("efmr/1 m mods hide"),show=parse("efmr/1 m mods show");
         CHECK(hide.error==Error::None && hide.request.alternate && show.error==Error::None && !show.request.alternate);

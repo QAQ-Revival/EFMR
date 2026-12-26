@@ -12,8 +12,8 @@ constexpr std::array<std::string_view,19> errorNames{
     "", "malformed", "version", "too_long", "unknown_command", "not_ready", "stale", "not_found", "unsupported",
     "inactive", "unavailable", "range", "menu_disabled", "mods_hidden", "failed", "reload_failed", "too_large",
     "timeout", "closing"};
-constexpr std::array<std::string_view,12> commandNames{
-    "status","reload","mods","list","key","button","slider","hotkeys","files","play","pause","speed"};
+constexpr std::array<std::string_view,13> commandNames{
+    "status","reload","mods","list","key","button","slider","hotkeys","files","play","pause","speed","diagnostics"};
 
 bool valid_id(std::string_view id) {
     if (id.empty() || id.size()>MaxId) return false;
@@ -216,6 +216,10 @@ Parsed parse(std::string_view message) {
     if (name=="status" || name=="reload" || name=="list") {
         r.command=name=="status"?Command::Status:name=="reload"?Command::Reload:Command::List;
         valid=args.empty();
+    } else if (name=="diagnostics") {
+        r.command=Command::Diagnostics;
+        valid=args.empty() || (args.size()==1 && (args[0]=="hunting" || args[0]=="probe"));
+        if (args.size()==1) r.diagnostics=args[0]=="hunting"?DiagnosticPart::Hunting:DiagnosticPart::Probe;
     } else if (name=="hotkeys") {
         r.command=Command::Hotkeys;
         valid=args.empty();

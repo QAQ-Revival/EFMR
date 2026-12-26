@@ -6,7 +6,6 @@
 #include "game/camera.h"
 #include "game/squad_fx.h"
 #include "game/crash_upload.h"
-#include "frame/streamline.h"
 #include "frame/hdr_output.h"
 #include "frame/key_input.h"
 #include "draw/hdr_twin.h"
@@ -75,6 +74,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         rt->scripts.set_dispatch([](const fs::path &path,ef::Compute &cs){
             Timing::Measure measure{rt->metrics.gpuCost};
             const auto result=rt->kernels.execute(path,cs);
+            if (!rt->diagnostics.enabled || !rt->diagnostics.statistics) return result;
             auto u8=path.filename().u8string();
             auto &cost=rt->metrics.costs[std::string(u8.begin(),u8.end())];
             cost.ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-measure.start).count();
@@ -96,9 +96,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         }
         rt->kernels.prewarm(rt->scripts.compute_files());
         rt->activity.configure(rt->scripts);
-        rt->uiProbe.configure(rt->base,rt->log);
-        rt->hunting.configure(rt->base,rt->log);
-        if (rt->hunting.watches_streamline()) watch_streamline();
+        configure_diagnostics(Refresh::All);
         hdr_configure();
         configure_scene();
         const auto &stats=rt->scripts.stats();
@@ -127,8 +125,8 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     } catch (...) {
         rt->log << "Rule loading failed. Leaving draws unchanged." << std::endl;
         rt->scripts=ef::Scripts{};
+        rt->shortcuts.configure(rt->scripts,rt->hunting.enabled(),rt->log);
     }
-    rt->shortcuts.configure(rt->scripts,rt->hunting.enabled(),rt->log);
     control_loaded();
     rt->started=rt->last = std::chrono::steady_clock::now();
     track_meshes.store(true);

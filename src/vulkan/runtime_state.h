@@ -13,6 +13,7 @@
 #include "draw/state.h"
 #include "frame/activity.h"
 #include "frame/control.h"
+#include "frame/diagnostics.h"
 #include "frame/frame_clock.h"
 #include "frame/frame_trace.h"
 #include "frame/metrics.h"
@@ -111,6 +112,7 @@ struct Runtime {
     u32 frame=1,lastFrame=1;
     std::unordered_map<VkPipelineLayout,std::shared_ptr<PipelineLayout>> layouts;
     fs::path base;
+    Diagnostics diagnostics;
     std::ofstream log;
     std::chrono::steady_clock::time_point last;
     std::chrono::steady_clock::time_point started;

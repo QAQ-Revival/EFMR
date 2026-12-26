@@ -284,6 +284,31 @@ The menu does not need to be open, the control does not need to be on the curren
 * If the game presents no frames, for example while minimised, a request waits up to 10 seconds and a reload up to 120 seconds, then returns `timeout`. A request that had not started by then never runs. A reload that had started still completes. Its result appears in the log and in `status`.
 * While no request is waiting, each frame only reads one flag and compares the published status.
 
+## Diagnostics
+
+From 1.1.0.296, `efmr/1 <id> diagnostics` reads the log settings at the next frame boundary.
+Append `hunting` to also reload the capture file and its shortcuts, or `probe` to check the UI marker
+and start another series if enabled. A change to the master switch always refreshes both.
+The reply is the usual success acknowledgement or an error. No scripts reload and the generation stays the same.
+
+`efmr-diagnostics.ini` beside the runtime contains a single `[diagnostics]` section.
+Each of these optional entries accepts `on` (default) or `off`. Startup and F10 also read this file.
+Invalid files leave the current choices in effect.
+
+| Entry | Records |
+| --- | --- |
+| `enabled` | Local log and all captures. Off preserves the files and their settings. Resuming within a session appends to its log. |
+| `statistics` | Ten-second frame, script, graphics and memory totals |
+| `slow` | Driver timings and slow frame breakdowns |
+| `features` | Periodic UID, LOD, camera, squad, upload block and HDR reports |
+| `samples` | Automatic draw samples and frame transitions |
+| `menu` | Menu shortcut and following frames |
+| `controls` | Individual control requests and outcomes |
+
+The master switch also pauses [manual captures](draw-analysis.md) and sampling requested by
+`efmr-ui-probe.flag`. It does not change the game's crash upload policy. Turning off Streamline
+observation stops its log output. Shared hooks remain installed until the game exits.
+
 ## Log lines
 
 Each settled reload, from F10 or the pipe, writes one line.

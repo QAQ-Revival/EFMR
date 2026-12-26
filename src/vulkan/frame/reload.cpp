@@ -6,7 +6,6 @@
 #include "game/camera.h"
 #include "game/squad_fx.h"
 #include "game/crash_upload.h"
-#include "streamline.h"
 #include "hdr_output.h"
 #include "vulkan/draw/hdr_twin.h"
 
@@ -54,10 +53,7 @@ void reload_scripts(bool pressed,bool requested) {
     const auto relinked=Clock::now();
     rt->reloadUI.store(true);
     rt->activity.configure(rt->scripts);
-    rt->uiProbe.configure(rt->base,rt->log);
-    rt->hunting.configure(rt->base,rt->log);
-    rt->shortcuts.configure(rt->scripts,rt->hunting.enabled(),rt->log);
-    if (rt->hunting.watches_streamline()) watch_streamline();
+    configure_diagnostics(Refresh::All);
     hdr_configure();
     configure_scene();
     // Every buffer already recorded remains pinned to its own command buffer.

@@ -61,7 +61,7 @@ int VKAPI_CALL tag_frame(const void *frame,const void *viewport,const SlTag *tag
     static std::map<uint32_t,std::tuple<uint64_t,uint32_t,uint32_t,uint32_t>> last;
     try {
         std::unique_lock lock(rt->guard);
-        for (uint32_t i=0;i<count && tags && lines<256;++i) {
+        for (uint32_t i=0;i<count && tags && lines<256 && rt->hunting.watches_streamline();++i) {
             const auto &t=tags[i];
             const auto *r=t.resource;
             const auto key=std::tuple{r?reinterpret_cast<uint64_t>(r->native):0,r?r->nativeFormat:0u,
@@ -85,7 +85,7 @@ int dlssg_options(const void *viewport,const SlDlssgOptions &o) {
         std::unique_lock lock(rt->guard);
         static std::tuple<uint32_t,uint32_t,uint32_t,uint32_t> previous{~0u,~0u,~0u,~0u};
         const std::tuple current{o.mode,o.frames,o.flags,o.colorFormat};
-        if (current!=previous && lines<256) {
+        if (current!=previous && lines<256 && rt->hunting.watches_streamline()) {
             previous=current;
             ++lines;
             rt->log<<"Streamline DLSS-G mode="<<o.mode<<" generated="<<o.frames<<" flags=0x"<<std::hex<<o.flags<<std::dec
@@ -112,7 +112,7 @@ VkResult VKAPI_CALL app_create(VkDevice d,const VkSwapchainCreateInfoKHR *ci,con
     const auto result=hdr_engaged()?hdr_interposer_create(below(),d,ci,a,out):createSwapchain(d,ci,a,out);
     try {
         std::unique_lock lock(rt->guard);
-        if (lines++<256)
+        if (rt->hunting.watches_streamline() && lines++<256)
             rt->log<<"Streamline app swapchain format="<<ci->imageFormat<<" colorSpace="<<ci->imageColorSpace
                    <<" images="<<ci->minImageCount<<" usage=0x"<<std::hex<<ci->imageUsage<<" flags=0x"<<ci->flags<<std::dec
                    <<" extent="<<ci->imageExtent.width<<'x'<<ci->imageExtent.height<<" result="<<result<<std::endl;
@@ -124,7 +124,7 @@ VkResult VKAPI_CALL app_images(VkDevice d,VkSwapchainKHR chain,uint32_t *count,V
     const auto result=hdr_engaged()?hdr_interposer_images(below(),d,chain,count,images):getImages(d,chain,count,images);
     if (images && count && result==VK_SUCCESS) try {
         std::unique_lock lock(rt->guard);
-        if (lines++<256) {
+        if (rt->hunting.watches_streamline() && lines++<256) {
             rt->log<<"Streamline app images count="<<*count<<" images=";
             for (uint32_t i=0;i<*count;++i) rt->log<<(i?",":"")<<image_name(reinterpret_cast<uint64_t>(images[i]));
             rt->log<<std::endl;
@@ -162,7 +162,7 @@ Hook createHook{},imagesHook{},presentHook{},destroyHook{},tagHook{},featureHook
 
 bool watch_streamline() noexcept {
     static bool installed=false;
-    if (installed) return true;
+    if (installed) return tagHook==Hook::Live && featureHook==Hook::Live;
     const auto module=GetModuleHandleW(L"sl.interposer.dll");
     if (!module) return false;
     const bool ok=ensure(createHook,module,"vkCreateSwapchainKHR",&app_create,createSwapchain) &&

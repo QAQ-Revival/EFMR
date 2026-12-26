@@ -77,7 +77,8 @@ class Hunting {
     bool append_dispatch(const CommandState &,const DispatchEvent &);
     bool append_transfer(const CommandState &,const char *kind,VkImage src,VkImage dst);
 public:
-    void configure(const std::filesystem::path &base,std::ostream &log);
+    void configure(const std::filesystem::path &base,std::ostream &log,bool allowed=true);
+    bool valid() const {return filter.valid;}
     void advance(u32 frame,std::ostream &log,bool focused,bool capture,bool hide);
     bool enabled() const {return filter.enabled;}
     bool active() const {return remaining || suppress;}

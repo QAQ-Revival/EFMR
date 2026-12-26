@@ -56,7 +56,7 @@ template<class Submit> void note_submission(VkDevice device,VkQueue queue,u32 n,
     }
     const auto now=GetTickCount64();
     sample_focus(now);
-    if (lastScript) rt->transitions.submit(signals);
+    if (lastScript && rt->diagnostics.sampling()) rt->transitions.submit(signals);
     rt->clock.submission(GetCurrentThreadId(),draws,now,lastScript!=0,signals,reinterpret_cast<uintptr_t>(queue),lastScript);
 }
 
@@ -143,7 +143,7 @@ VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *inf
             sample=rt->budget;
             measure=device;
         }
-        rt->transitions.present(rt->clock.recording);
+        if (rt->diagnostics.sampling()) rt->transitions.present(rt->clock.recording);
         if (rt->clock.present(ms)) end_frame('P');
         if (role==HdrRole::Game) {
             // The menu goes onto the stand-in inside the encoder.

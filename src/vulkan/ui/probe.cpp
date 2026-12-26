@@ -133,9 +133,10 @@ struct UiProbe::Session {
 UiProbe::UiProbe()=default;
 UiProbe::~UiProbe()=default;
 
-void UiProbe::configure(const std::filesystem::path &base,std::ostream &log) noexcept {
+void UiProbe::configure(const std::filesystem::path &base,std::ostream &log,bool allowed) noexcept {
     session.reset();
     capture=false;
+    if (!allowed) return;
     try {
         auto marker=base/"efmr-ui-probe.flag";
         std::error_code ec;

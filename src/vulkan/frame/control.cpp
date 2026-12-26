@@ -17,6 +17,7 @@ control::Status current() {
 }
 
 void note(const control::Request &request,Error error) {
+    if (!rt->diagnostics.controls) return;
     rt->log<<"Control "<<control::command_name(request.command)<<" request="<<request.id
            <<" result="<<(error==Error::None?std::string_view("ok"):control::error_name(error))<<'\n';
 }
@@ -44,8 +45,14 @@ bool take_control() {
         case control::Command::Status:
             reply(*exchange,control::status_reply(request.id,c.server.version(),status));
             break;
+        case control::Command::Diagnostics: {
+            bool ok=false;
+            try {ok=configure_diagnostics(request.diagnostics);} catch (...) {}
+            reply(*exchange,ok?control::done_reply(request.id):control::error_reply(request.id,Error::Failed));
+            break;
+        }
         case control::Command::Reload:
-            rt->log<<"Control reload request="<<request.id<<'\n';
+            if (rt->diagnostics.controls) rt->log<<"Control reload request="<<request.id<<'\n';
             c.reloads.push_back(exchange);
             reload=true;
             break;

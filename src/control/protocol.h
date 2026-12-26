@@ -17,13 +17,15 @@ constexpr size_t MaxRequest=1024;
 constexpr size_t MaxReply=size_t(1)<<20;
 constexpr size_t MaxId=64;
 
-enum class Command : uint8_t { Status, Reload, Mods, List, Key, Button, Slider, Hotkeys, Files, Play, Pause, Speed };
+enum class Command : uint8_t { Status, Reload, Mods, List, Key, Button, Slider, Hotkeys, Files, Play, Pause, Speed, Diagnostics };
 enum class Error : uint8_t {
     None, Malformed, Version, TooLong, UnknownCommand, NotReady, Stale, NotFound, Unsupported,
     Inactive, Unavailable, Range, MenuDisabled, ModsHidden, Failed, ReloadFailed, TooLarge, Timeout, Closing
 };
 std::string_view error_name(Error error);
 std::string_view command_name(Command command);
+
+enum class DiagnosticPart { Logs, Hunting, Probe, All };
 
 struct Request {
     std::string id;
@@ -32,6 +34,7 @@ struct Request {
     // back for a key, secondary for a button, hide for mods
     bool alternate{};
     float value{};
+    DiagnosticPart diagnostics{};
 };
 // On error, request.id holds the identifier if it was valid.
 struct Parsed {

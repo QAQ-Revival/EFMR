@@ -286,6 +286,7 @@ add_library(efruntime STATIC
 
   src/vulkan/frame/activity.h
   src/vulkan/frame/control.cpp src/vulkan/frame/control.h
+  src/vulkan/frame/diagnostics.cpp src/vulkan/frame/diagnostics.h
   src/vulkan/frame/frame.cpp src/vulkan/frame/frame.h src/vulkan/frame/reload.cpp
   src/vulkan/frame/frame_clock.h src/vulkan/frame/frame_costs.h
   src/vulkan/frame/frame_trace.h

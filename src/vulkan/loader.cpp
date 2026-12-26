@@ -181,16 +181,31 @@ bool device_exports() {
 }
 }
 
-bool start_runtime(HMODULE loader, const fs::path &base) {
-    if (!loader) return false;
-    rt = new Runtime();
-    rt->base = base;
+void configure_log(const Diagnostics &settings) {
+    const auto &base=rt->base;
+    const bool resuming=!rt->diagnostics.enabled;
+    rt->diagnostics=settings;
+    if (!settings.enabled) {
+        rt->log.flush();
+        rt->log.setstate(std::ios::failbit);
+        return;
+    }
+    if (resuming) rt->log.clear();
+    if (rt->log.is_open()) return;
     keep_capture_log(base);
     // The previous session's log survives one restart, for reports after a
     // crash or hang. A log just kept as a capture is no longer there.
     std::error_code previous;
     fs::rename(base / "efmr.log", base / "efmr.previous.log", previous);
     rt->log.open(base / "efmr.log", std::ios::trunc);
+    if (resuming) rt->log<<"EFMR ready "<<EF_BUILD<<std::endl;
+}
+
+bool start_runtime(HMODULE loader, const fs::path &base) {
+    if (!loader) return false;
+    rt = new Runtime();
+    rt->base = base;
+    configure_log(Diagnostics::read(base).value_or(Diagnostics{}));
 #define GET(fn) api.fn = reinterpret_cast<PFN_vk##fn>(GetProcAddress(loader, "vk" #fn));
     EF_VULKAN_API(GET)
 #undef GET

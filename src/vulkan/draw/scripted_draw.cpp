@@ -127,7 +127,8 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
     if (result.failed) {
         if (hunt) rt->hunting.resolve(hunt,{"fallback","script"});
         ++rt->metrics.fallback;
-        if (result.reason.starts_with("skeleton ") && rt->metrics.reasons.size()<512)
+        if (rt->diagnostics.enabled && rt->diagnostics.statistics &&
+            result.reason.starts_with("skeleton ") && rt->metrics.reasons.size()<512)
             ++rt->metrics.reasons[result.reason];
         return false;
     }
@@ -161,7 +162,7 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
     for (size_t i=0;i<result.draws.size();++i) batch.emplace_back(&arena);
     for (size_t i=0;i<batch.size();++i) if (!prepare_packet(cmd,s,layout,in,result.draws[i],batch[i],poses?&*poses:nullptr)) {
         if (hunt) rt->hunting.resolve(hunt,{"fallback",batch[i].step,i});
-        if (rt->metrics.reasons.size()<512) {
+        if (rt->diagnostics.enabled && rt->diagnostics.statistics && rt->metrics.reasons.size()<512) {
             std::ostringstream msg;
             msg<<"ib="<<std::hex<<hash<<std::dec<<" count="<<count<<" draw="<<i<<" strides(game/mod)";
             for (size_t j=0;j<layout.stride.size();++j) if (layout.perVertex[j]) {
@@ -181,7 +182,7 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
     }
     // Compare only CPU-resident replacement records. Shadows and outlines
     // use different shader families and need not share the colour config.
-    if (!vertices && in.depth && (in.outputs==3 || in.outputs==31) && in.materials[0]>=0 &&
+    if (rt->diagnostics.sampling() && !vertices && in.depth && (in.outputs==3 || in.outputs==31) && in.materials[0]>=0 &&
         in.instances==1 && result.draws.front().slots.wideBlend) {
         using D=ef::SampledDepth;
         const auto compare=s.depth.get(rt->metrics.sampleStart.load(),layout.dynamicDepth,D::Compare,int(layout.depthCompare));

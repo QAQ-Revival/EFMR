@@ -115,7 +115,7 @@ bool keep_capture_log(const std::filesystem::path &base) noexcept {
     return false;
 }
 
-void Hunting::configure(const std::filesystem::path &base,std::ostream &log) {
+void Hunting::configure(const std::filesystem::path &base,std::ostream &log,bool allowed) {
     snapshot.store(false,std::memory_order_relaxed);
     measure.store(false,std::memory_order_relaxed);
     computeTrace.store(false,std::memory_order_relaxed);
@@ -123,8 +123,10 @@ void Hunting::configure(const std::filesystem::path &base,std::ostream &log) {
     sampled=measured=dispatched=lostDispatches=transfers=0;
     filter={};previous=suppress=false;remaining=seen=recorded=dropped=0;pending=0;rows.clear();plain.store(false);
     remarks.clear();
+    blocks.clear();
     inspected=unresolved=0;uninspected=0;
     request={};
+    if (!allowed) return;
     const auto path=base/"efmr-hunting.ini";
     std::ifstream file(path,std::ios::binary);
     if (!file) return;
