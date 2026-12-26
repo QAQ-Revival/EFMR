@@ -46,12 +46,13 @@ struct Lock {
     // Method infos, passed back to the methods they describe.
     struct {
         Object modelLoaded{},modelSet{},partRecover{},partSet{},npcSetup{},npcSync{},npcSet{},crowdSet{};
+        Object weaponLoaded{},weaponAttached{};
         Object check{},registerBias{},bias{},groupForce{},cloth{},face{},culled{},loaded{};
     } m;
     // Originals, each stored before its hook is enabled.
-    Void0 modelLoaded{},partRecover{},npcSetup{},registerBias{};
+    Void0 modelLoaded{},partRecover{},weaponLoaded{},npcSetup{},registerBias{};
     SetLod modelSet{},partSet{},npcSet{},crowdSet{},groupForce{};
-    Sync npcSync{};
+    Sync npcSync{},weaponAttached{};
     Bool0 check{},cloth{},face{},culled{},loaded{};
     TagBias bias{};
     std::array<int32_t,16> tags{};
@@ -65,11 +66,13 @@ struct Lock {
     Object pipeline{};
     Ring models,parts,npcs;
     std::atomic<uint64_t> pinned{},refreshed{},kept{},failures{};
+    std::atomic<uint64_t> weaponRequests{};
     // Calls of each hook.
     struct {
         Probe modelSet{"BaseModelComponent.ForceSetLod"},partSet{"BaseModelViewPart.ForceSetLod"};
         Probe npcSet{"NPCAvatar.ForceSetLod"},crowdSet{"NPCCrowdEntityComponent.ForceSetLod"};
         Probe modelLoaded{"BaseModelComponent.OnModelLoaded"},partRecover{"BaseModelViewPart._RecoverRenderVisibility"};
+        Probe weaponLoaded{"WeaponModelViewPart.PostDealLoadedModel"},weaponAttached{"WeaponModelViewPart._AppearOnNodeUnsafe"};
         Probe npcSetup{"NPCAvatar.SetUpLodConfig"},npcSync{"NPCAvatar.SyncLodSetting"};
         Probe registerBias{"HGRenderPipeline.RegisterArtTagLODBias"},check{"HGRenderPipeline.CheckGloablSetting"};
         Probe cloth{"NPCCrowdLOD.CanUpdateBeyondCloth"},face{"NPCCrowdLOD.CanUpdateFace"};
@@ -82,6 +85,7 @@ struct Lock {
     State reported=State::Idle;
     unsigned reportedHooks{};
     uint64_t reportedPinned{},reportedRefreshed{},reportedFailures{};
+    uint64_t reportedWeapons{};
     unsigned attempts{};
     uint64_t nextAttempt{};
 };
@@ -201,13 +205,33 @@ void model_loaded(Object self,const void *method) {
     invoke(s,s.modelSet,self,0,static_cast<const void *>(s.m.modelSet));
     s.pinned.fetch_add(1,std::memory_order_relaxed);
 }
+bool pin_part(Lock &s,Object self) {
+    if (!self || !on_main(s)) return false;
+    track(s,s.parts,self);
+    if (!on(s) || !s.partSet) return false;
+    invoke(s,s.partSet,self,0,static_cast<const void *>(s.m.partSet));
+    return true;
+}
 void part_recover(Object self,const void *method) {
     auto &s=lod();
     s.probes.partRecover.hit();
     s.partRecover(self,method);
-    if (!self || !on_main(s)) return;
-    track(s,s.parts,self);
-    if (on(s)) invoke(s,s.partSet,self,0,static_cast<const void *>(s.m.partSet));
+    pin_part(s,self);
+}
+// A weapon can finish loading after its owner. The base load populates
+// the part's own LOD groups. Both idle and combat reattach through the
+// same node method, without necessarily changing renderer visibility.
+void weapon_loaded(Object self,const void *method) {
+    auto &s=lod();
+    s.probes.weaponLoaded.hit();
+    s.weaponLoaded(self,method);
+    if (pin_part(s,self)) s.weaponRequests.fetch_add(1,std::memory_order_relaxed);
+}
+void weapon_attached(Object self,Object node,const void *method) {
+    auto &s=lod();
+    s.probes.weaponAttached.hit();
+    s.weaponAttached(self,node,method);
+    if (pin_part(s,self)) s.weaponRequests.fetch_add(1,std::memory_order_relaxed);
 }
 void npc_setup(Object self,const void *method) {
     auto &s=lod();
@@ -280,6 +304,7 @@ bool discover(Lock &s,Object domain) {
     auto &m=s.m;
     const auto model=type("Beyond.Gameplay.View","BaseModelComponent");
     const auto part=type("Beyond.Gameplay.View","BaseModelViewPart");
+    const auto weapon=type("Beyond.Gameplay.View","WeaponModelViewPart");
     const auto npc=type("Beyond.NPC.Avatar","NPCAvatar");
     const auto crowd=type("Beyond.NPC","NPCCrowdEntityComponent");
     const auto crowdLod=type("Beyond.NPC.Lod","NPCCrowdLOD");
@@ -295,6 +320,18 @@ bool discover(Lock &s,Object domain) {
     if (part) {
         m.partRecover=find(api,part,"_RecoverRenderVisibility",Void,{});
         m.partSet=find(api,part,"ForceSetLod",Void,{integer});
+        // Only call the base setter on a verified subclass. find() also
+        // searches ancestors, so never bind a missing override to its base.
+        auto base=weapon;
+        while (base && base!=part) base=api.class_get_parent(base);
+        if (base==part) {
+            auto declared=[&](const char *name,std::initializer_list<Param> params) {
+                const auto method=find(api,weapon,name,Void,params);
+                return method==find(api,api.class_get_parent(weapon),name,Void,params)?nullptr:method;
+            };
+            m.weaponLoaded=declared("PostDealLoadedModel",{});
+            m.weaponAttached=declared("_AppearOnNodeUnsafe",{{Class}});
+        }
     }
     if (npc) {
         m.npcSetup=find(api,npc,"SetUpLodConfig",Void,{});
@@ -379,7 +416,11 @@ unsigned install(Lock &s,HMODULE game) {
     hook(m.npcSet,&npc_set,s.npcSet,p.npcSet);
     hook(m.crowdSet,&crowd_set,s.crowdSet,p.crowdSet);
     if (s.modelSet) hook(m.modelLoaded,&model_loaded,s.modelLoaded,p.modelLoaded);
-    if (s.partSet) hook(m.partRecover,&part_recover,s.partRecover,p.partRecover);
+    if (s.partSet) {
+        hook(m.partRecover,&part_recover,s.partRecover,p.partRecover);
+        hook(m.weaponLoaded,&weapon_loaded,s.weaponLoaded,p.weaponLoaded);
+        hook(m.weaponAttached,&weapon_attached,s.weaponAttached,p.weaponAttached);
+    }
     if (s.npcSet) {
         hook(m.npcSetup,&npc_setup,s.npcSetup,p.npcSetup);
         hook(m.npcSync,&npc_sync,s.npcSync,p.npcSync);
@@ -471,8 +512,10 @@ void report(std::ostream &log) {
     const auto state=s.state.load();
     const auto hooks=s.hooks.load();
     const auto pinned=s.pinned.load(),refreshed=s.refreshed.load(),failures=s.failures.load();
+    const auto weapons=s.weaponRequests.load();
     if (state==s.reported && hooks==s.reportedHooks && pinned==s.reportedPinned &&
-        refreshed==s.reportedRefreshed && failures==s.reportedFailures) return;
+        refreshed==s.reportedRefreshed && failures==s.reportedFailures && weapons==s.reportedWeapons) return;
+    s.reportedWeapons=weapons;
     s.reported=state;s.reportedHooks=hooks;
     s.reportedPinned=pinned;s.reportedRefreshed=refreshed;s.reportedFailures=failures;
     log<<"LOD0 lock "<<labels[unsigned(state)]<<(on(s)?"":" (switched off)")<<" hooks="<<hooks;
@@ -482,6 +525,10 @@ void report(std::ostream &log) {
         log<<" tags="<<s.tagCount<<" ("<<s.tagNote<<") distanceBias="<<bool(s.bias);
         if (!s.bias && !s.biasNote.empty()) log<<" ("<<s.biasNote<<')';
         log<<" frameEntry="<<bool(s.check);
+        const auto weaponHooks=unsigned(s.probes.weaponLoaded.hooked.load())+unsigned(s.probes.weaponAttached.hooked.load());
+        log<<" weaponHooks="<<weaponHooks
+           <<" weaponLoaded="<<s.probes.weaponLoaded.count()<<" weaponAttached="<<s.probes.weaponAttached.count()
+           <<" weaponRequests="<<weapons;
         if (!s.shared.empty()) log<<" shared=("<<s.shared<<')';
     }
     log<<" pinned="<<pinned<<" refreshed="<<refreshed<<" keptMoving="<<s.kept.load()<<" failures="<<failures<<std::endl;
