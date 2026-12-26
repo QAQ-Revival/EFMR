@@ -1,3 +1,9 @@
-EFMR 是终末地的原生 Vulkan Mod 加载器，直接处理模型、骨骼、贴图和材质，由 QAQR 直接启动，不依赖 XXMI。仅支持 NVIDIA 显卡。
+<p align="center">
+  <img src=".github/mira.svg" alt="EFMR 图标" width="144" />
+</p>
 
-根目录布局、启动器命令行和状态文件见 [docs/loader.md](docs/loader.md)。
+<h1 align="center">EFMR</h1>
+
+<p align="center">
+  适用于 NVIDIA 显卡的《明日方舟：终末地》<a href="docs/loader.md">原生 Vulkan Mod 加载器</a>，支持模型、骨骼、贴图和材质替换。
+</p>
