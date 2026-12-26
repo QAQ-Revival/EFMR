@@ -103,6 +103,11 @@ void Machine::texture_desc(Data &data,const Decl &decl) {
     if (decl.width) data.width=positive(eval(decl.width));
     if (decl.height) data.height=positive(eval(decl.height));
     if (decl.mips) data.mips=positive(eval(decl.mips));
+    if (data.image && decl.array) {
+        const auto layers=eval(decl.array);
+        // A fractional declaration cannot qualify as a single-layer target.
+        data.layers=layers==std::trunc(layers)?positive(layers):0;
+    }
     if (decl.widthMultiplier) data.width=positive(data.width*eval(decl.widthMultiplier));
     if (decl.heightMultiplier) data.height=positive(data.height*eval(decl.heightMultiplier));
 }
@@ -118,12 +123,13 @@ void Machine::init_view(Id id) {
     data->structured=d.structured;
     data->format=d.fmt;
     data->stride=d.stride ? positive(eval(d.stride)) : format_width(d.fmt);
-    texture_desc(*data,d);
     auto ext=lower(utf(d.path.extension()));
     data->image=d.image || ext==".dds" || ext==".png" || ext==".jpg";
+    if (d.image && d.path.empty()) data->layers=d.volume?Data::noArray:1;
+    texture_desc(*data,d);
     // Only explicit single-layer colour allocations can leave a draw's
     // recording. A copied game description never grants this permission.
-    data->privateColor=d.private_color() && data->mips==1 && (!d.array || eval(d.array)==1);
+    data->privateColor=d.private_color() && data->mips==1 && data->layers==1;
     if (!data->image && data->file.empty() && !d.initial.empty()) {
         initial_buffer(d,*data,d.array?positive(eval(d.array)):0);
     } else if (!data->image && data->file.empty() && d.array) {

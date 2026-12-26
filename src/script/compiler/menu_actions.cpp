@@ -66,6 +66,11 @@ void Compiler::check_menu_commands() const {
         if (!s.name.starts_with('$') || s.persist || !published.insert(id).second)
             throw Fault{"menu state needs a distinct nonpersistent variable"};
     }
+    for (const auto &clock:program.animationClocks) for (auto id:{clock.seconds,clock.frame,clock.active}) if (id) {
+        const auto &s=program.symbols[id];
+        if (!s.name.starts_with('$') || s.persist || !published.insert(id).second)
+            throw Fault{"animation needs a distinct nonpersistent variable"};
+    }
     MenuGraph graph{program};
     for (auto id:program.menuCommands) graph.visit(id);
 }

@@ -72,6 +72,14 @@ bool take_control() {
             } catch (...) {reply(*exchange,control::error_reply(request.id,Error::Failed));}
             break;
         }
+        case control::Command::Play:
+        case control::Command::Pause:
+        case control::Command::Speed: {
+            const auto error=control::animate(rt->scripts,request);
+            note(request,error);
+            reply(*exchange,error==Error::None?control::done_reply(request.id):control::error_reply(request.id,error));
+            break;
+        }
         case control::Command::List: {
             control::Snapshot snapshot;
             try {

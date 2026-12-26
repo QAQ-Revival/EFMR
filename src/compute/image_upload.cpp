@@ -28,10 +28,10 @@ std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,
     const bool fromGame=!old && bool(data->gamePixels);
     // Capture before reading. An edit during decoding must invalidate
     // the upload on the next reload even if the file length is unchanged.
-    FileVersion version;
+    FileTextures::Probe probe;
     if (fromFile && !fromGame && !write) {
-        version=file_version(data->file);
-        if (auto resident=files.alias(*data,version,limit)) return resident;
+        probe.open(data->file);
+        if (auto resident=files.alias(*data,probe,limit)) return resident;
     }
     if (fromGame && !data->gamePixels(&pixels)) return {};
     if (fromFile) {
@@ -41,6 +41,7 @@ std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,
         const auto loaded=read_pixels(data->file,pixels,[this](size_t size) {
             return allocate(size)?std::span(mapped,size):std::span<unsigned char>{};
         },limit);
+        probe.stream.reset();
         stats.decodeNs+=elapsed(decoding);
         if (!loaded) return {};
         ++stats.decoded;
@@ -50,6 +51,7 @@ std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,
         if (!limit) {
             data->width=pixels.width;data->height=pixels.height;
             data->mips=u32(pixels.levels.size());
+            if (!data->layers) data->layers=1;
             data->fileInspected=true;
         }
         if (data->format.empty()) data->format="dxgi"+std::to_string(dxgi_format(pixels.format));
@@ -141,7 +143,7 @@ std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,
     CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&barrier);
     if (!finish(stats.imageWaitNs)) return {};
     ++stats.images;
-    if (fromFile && !write && !fromGame) files.add(*data,t,version,limit);
+    if (fromFile && !write && !fromGame) files.add(*data,t,probe.version,limit,probe.stamp);
     else {
         data->fileTexture.reset();
         data->texture=t;

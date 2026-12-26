@@ -118,6 +118,7 @@ string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &
             if (candidate.stats.features.screenOpener && !features.screenOpener) return "missing screen-opener capability";
             if (candidate.stats.features.cameraFade && !features.cameraFade) return "missing camera-fade capability";
             if (candidate.stats.features.followScale && !features.followScale) return "missing follow-scale capability";
+            if (candidate.stats.features.animation && !features.animation) return "missing animation capability";
             if (candidate.stats.invalid) return "unsupported commands in "+utf(path.filename());
         } catch (const Fault &e) { return utf(path.filename())+": "+e.what; }
     }
@@ -216,6 +217,9 @@ void Compiler::check_reads() {
         for (auto id:menu.variables) give(id);
         for (auto id:menu.outputs) give(id);
     }
+    for (const auto &clock:program.animationClocks) {
+        give(clock.seconds);give(clock.frame);give(clock.active);
+    }
     for (const auto &[_,palette]:program.palettes) for (auto id:palette.ids) give(id);
     for (const auto &op:program.follows) give(op.moved);
     for (const auto &q:program.identityQueries) {
@@ -276,6 +280,7 @@ static void specialize_reads(Program &p) {
 void Compiler::load(const fs::path &mods,std::stop_token stop) {
     root=fs::absolute(mods).parent_path();
     RecursiveIncludes search(fs::absolute(mods));
+    modsFolder=lower(utf(fs::absolute(mods).filename()));
     search.walk([&](const File &file) {
         const auto first=program.keys.size();
         load_file(file);

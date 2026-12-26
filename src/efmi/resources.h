@@ -48,8 +48,13 @@ struct Data {
     // Resource description queries use the whole allocation. Immutable
     // file-backed buffers cache their size until the script is reloaded.
     mutable uint64_t bufferBytes{};
+    uint64_t buffer_size() const;
     void identify_game_view(uint64_t serial, uint64_t offset=0, uint64_t size=0);
     u32 stride{}, sourceStride{}, width{}, height{}, mips=1;
+    // Texture array size of the allocation, even for a single-layer view.
+    // Zero means the descriptor is unavailable. Volumes have no array.
+    static constexpr u32 noArray=UINT32_MAX;
+    u32 layers{};
     uint64_t revision{};
     // Names immutable bytes that several of these objects share. Zero for
     // everything else, and again after any write.

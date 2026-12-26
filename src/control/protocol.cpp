@@ -12,7 +12,8 @@ constexpr std::array<std::string_view,19> errorNames{
     "", "malformed", "version", "too_long", "unknown_command", "not_ready", "stale", "not_found", "unsupported",
     "inactive", "unavailable", "range", "menu_disabled", "mods_hidden", "failed", "reload_failed", "too_large",
     "timeout", "closing"};
-constexpr std::array<std::string_view,9> commandNames{"status","reload","mods","list","key","button","slider","hotkeys","files"};
+constexpr std::array<std::string_view,12> commandNames{
+    "status","reload","mods","list","key","button","slider","hotkeys","files","play","pause","speed"};
 
 bool valid_id(std::string_view id) {
     if (id.empty() || id.size()>MaxId) return false;
@@ -225,6 +226,10 @@ Parsed parse(std::string_view message) {
         r.command=Command::Mods;
         valid=args.size()==1 && (args[0]=="show" || args[0]=="hide");
         r.alternate=valid && args[0]=="hide";
+    } else if (name=="play" || name=="pause" || name=="speed") {
+        r.command=name=="play"?Command::Play:name=="pause"?Command::Pause:Command::Speed;
+        valid=args.size()==(name=="speed"?3:2) && whole(args[0],r.generation) && whole(args[1],r.target) &&
+              (name!="speed" || real(args[2],r.value));
     } else if (name=="key") {
         r.command=Command::Key;
         valid=args.size()>=2 && whole(args[0],r.generation) && whole(args[1],r.target) && option(2,"back");
@@ -243,11 +248,23 @@ Parsed parse(std::string_view message) {
 Error admit(const Request &request,const Status &status) {
     if (!status.ready) return Error::NotReady;
     if (request.command==Command::Files) return request.generation==status.generation?Error::None:Error::Stale;
-    if (request.command!=Command::Key && request.command!=Command::Button && request.command!=Command::Slider)
+    if (request.command!=Command::Key && request.command!=Command::Button && request.command!=Command::Slider &&
+        request.command!=Command::Play && request.command!=Command::Pause && request.command!=Command::Speed)
         return Error::None;
     if (request.generation!=status.generation) return Error::Stale;
     if (status.hidden) return Error::ModsHidden;
     return Error::None;
+}
+
+Error animate(Scripts &scripts,const Request &request) {
+    const auto index=request.target;
+    if (index>=scripts.animations().size()) return Error::NotFound;
+    switch (request.command) {
+    case Command::Play:return scripts.play_animation(index)?Error::None:Error::Unavailable;
+    case Command::Pause:return scripts.pause_animation(index,true)?Error::None:Error::Inactive;
+    case Command::Speed:return scripts.speed_animation(index,request.value)?Error::None:Error::Range;
+    default:return Error::Unsupported;
+    }
 }
 
 ControlAction action(const Request &request) {
@@ -394,6 +411,22 @@ bool write_list(Writer &w,const Snapshot &snapshot,bool compact) {
         }
         w.field("truncated",true).field("totalKeys",snapshot.keys.size())
          .field("totalMenus",snapshot.menus.size()).field("totalControls",total);
+    }
+    if (!snapshot.animations.empty()) {
+        w.key("animations").open('[');
+        for (size_t i=0;i<snapshot.animations.size();++i) {
+            const auto &track=snapshot.animations[i];
+            const auto before=w.mark();
+            w.open('{').field("index",i).field("source",std::string_view(track.source))
+             .field("name",std::string_view(track.name)).field("group",std::string_view(track.group))
+             .field("active",track.active).field("paused",track.paused).field("speed",track.speed).close('}');
+            if (w.size()>(compact?MaxReply/4:MaxReply)) {
+                if (!compact) return false;
+                w.rewind(before);
+                break;
+            }
+        }
+        w.close(']');
     }
     w.key("keys").open('[');
     for (size_t i=0;i<snapshot.keys.size();++i) {

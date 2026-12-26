@@ -72,8 +72,9 @@ struct Compiler::Parser {
             return compiler.program.expr({Code::Num,0,0,0,value});
         }
         bool exists=eat("@");
+        const bool poolIndex=!exists && eat("#");
         string n=name();
-        if (n=="proportion" && !exists && eat("(")) {
+        if (n=="proportion" && !exists && !poolIndex && eat("(")) {
             const auto source=name();
             if (!compiler.native || !source.starts_with('$') || source.size()<2 || !eat(")"))
                 throw Fault{"proportion requires a native scalar variable"};
@@ -100,9 +101,9 @@ struct Compiler::Parser {
         }
         const Id id=compiler.resolve(n);
         if (exists) return compiler.program.expr({Code::Identity,id,index});
-        const bool property=eat("->");
+        const bool property=poolIndex || eat("->");
         if (property || s.starts_with('(')) {
-            const auto method=property?compiler.program.intern(name()):Id(function_of(n));
+            const auto method=property?compiler.program.intern(poolIndex?"index":name()):Id(function_of(n));
             std::array<Id,5> a{};
             if (eat("(") && !eat(")")) {
                 size_t i=0;

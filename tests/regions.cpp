@@ -9,6 +9,7 @@ using namespace ef;
 int main() {
     const std::filesystem::path root="region-case/Mods";
     std::filesystem::create_directories(root);
+    std::ofstream(root/"lazy.buf",std::ios::binary).write("abcdefgh",8);
     std::ofstream(root/"buffers.ini")<<R"(namespace=Regions
 [ResourceRecords]
 type=StructuredBuffer
@@ -61,6 +62,69 @@ $empty=vb0->HashRegion(1,0)
 $bad=vb0->HashRegion(-1,1)
 $missing=vb1->HashRegion(0,4)
 $image=ps-t0->HashRegion(0,4)
+[ResourceFile]
+filename=lazy.buf
+stride=4
+[ResourcePlain]
+type=RWTexture2D
+width=16
+height=8
+[ResourceVolume]
+type=Texture3D
+width=4
+height=4
+[ResourceLayers]
+type=Texture2D
+array=3
+[PoolRing]
+pool_size=4
+[PoolMirror]
+[PoolDynamic]
+pool_size=#PoolRing+1
+[PoolActors]
+pool_index_type=fifo
+pool_size=2
+[PoolRecursive]
+pool_size=PoolRecursive->Size
+[TextureOverrideProperties]
+hash=1234567a
+match_index_count=3
+$fileBytes=ResourceFile->Size
+vb1=ref ResourceFile
+$plain=ResourcePlain->Array
+$volume=ResourceVolume->Array
+$declared=ResourceRecords->Array
+$buffer=vb1->Array
+$absent=ps-t2->Array
+$unknown=ps-t1->Array
+$game=ps-t[0]->Array
+ResourceAlias=ref ps-t0
+ResourceDesc=copy_desc ps-t0
+ResourceLayers=copy_desc ps-t0
+$alias=ResourceAlias->Array
+$copy=ResourceDesc->Array
+ps-t3=ref ResourceLayers
+$override=ps-t3->Array
+$unmapped=vs-t0->Size
+$single=PoolMirror->Size
+PoolMirror=ref PoolRing
+$capacity=PoolMirror->Size
+$dynamic=#PoolDynamic
+$same=@PoolMirror===@PoolRing && @PoolRing!==@PoolDynamic && @PoolRing
+PoolRing[-1]=ref ResourceFile
+$wrapped=#PoolMirror[-1]
+$length=PoolMirror[3]->Size
+$sameItem=@PoolMirror[3]===@ResourceFile
+$miss=PoolActors[17]->Index
+$PoolActors[17]=5
+$hit=#PoolActors[17]
+$ordinary=ResourceAlias->Index
+$pipeline=ps-t0->Index
+drawindexed=3,0,0
+[TextureOverrideRecursive]
+hash=1234567b
+match_index_count=3
+$broken=PoolRecursive->Size
 )";
     Scripts vm;
     vm.load(root);
@@ -94,4 +158,32 @@ $image=ps-t0->HashRegion(0,4)
     CHECK(get("index")==get("vertex") && get("mapped")==get("vertex"));
     CHECK(get("end")==-1 && get("empty")==-1 && get("bad")==-1);
     CHECK(get("missing")==-2 && get("image")==-3);
+
+    in.hash=0x1234567a;
+    unsigned reads=0;
+    in.resolve=[&](std::string_view name) -> View {
+        auto data=std::make_shared<Data>();
+        if (name=="vs-t0") {
+            data->bufferBytes=128;
+            data->mapped=[&]{++reads;return std::span<const unsigned char>{};};
+            return {data};
+        }
+        if (name!="ps-t0" && name!="ps-t1") return {};
+        data->image=true;
+        if (name=="ps-t0") data->layers=6;
+        return {data};
+    };
+    const auto props=vm.execute(in);
+    CHECK(!props.failed && props.draws.size()==1);
+    const auto &file=props.draws.front().slots.vb[1];
+    CHECK(file.data && !file.data->bytes && get("fileBytes")==8);
+    CHECK(get("unmapped")==128 && reads==0);
+    CHECK(get("plain")==1 && get("volume")==-4 && get("declared")==2 && get("buffer")==-4);
+    CHECK(get("absent")==-2 && get("unknown")==-1 && get("game")==6);
+    CHECK(get("alias")==6 && get("copy")==6 && get("override")==3);
+    CHECK(get("single")==1 && get("capacity")==4 && get("dynamic")==5 && get("same")==1);
+    CHECK(get("wrapped")==3 && get("length")==8 && get("sameItem")==1);
+    CHECK(get("miss")==-1 && get("hit")==0 && get("ordinary")==-2 && get("pipeline")==-3);
+    in.hash=0x1234567b;
+    CHECK(vm.execute(in).failed);
 }

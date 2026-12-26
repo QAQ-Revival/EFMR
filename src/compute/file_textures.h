@@ -3,6 +3,7 @@
 #include "efmi/file_version.h"
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <tuple>
 #include <vector>
 
@@ -12,14 +13,22 @@ namespace ef {
 class FileTextures {
     // A nonzero size limit keys a reduced material copy of the same file.
     using Key=std::tuple<std::filesystem::path,int,u32>;
-    struct Resident {std::shared_ptr<Texture> texture; FileVersion version;};
-    struct Entry {std::shared_ptr<Resident> resident; uint64_t generation;};
+    using Stamp=std::array<unsigned char,32>;
+    struct Resident {std::shared_ptr<Texture> texture;};
+    struct Entry {
+        std::shared_ptr<Resident> resident;
+        uint64_t generation;
+        FileVersion version;
+        std::optional<Stamp> stamp;
+    };
     using Table=std::map<Key,Entry>;
     Table files;
     // A path may be a hard link or pass through a directory junction.
     // Index the underlying file only when the filesystem provides a USN.
     using Source=std::tuple<FileVersion,int,u32>;
-    std::map<Source,std::weak_ptr<Resident>> sources;
+    using Content=std::tuple<uint64_t,Stamp,int,u32>;
+    std::multimap<Source,const Table::value_type *> sources;
+    std::multimap<Content,const Table::value_type *> contents;
     std::vector<Table::iterator> cold;
     uint64_t now{},remaining{},generation=1;
     static int format(const Data &d) {
@@ -38,16 +47,24 @@ class FileTextures {
     }
     bool unlink(const Table::value_type &item) {
         const auto &[key,entry]=item;
+        const auto color=std::get<1>(key);
+        const auto limit=std::get<2>(key);
+        auto remove=[&](auto &index,const auto &id) {
+            const auto [first,last]=index.equal_range(id);
+            for (auto it=first;it!=last;++it) if (it->second==&item) {index.erase(it);break;}
+        };
+        if (entry.version) remove(sources,Source{entry.version,color,limit});
+        if (entry.stamp) remove(contents,Content{entry.version.size,*entry.stamp,color,limit});
         if (entry.resident.use_count()!=1) return false;
-        const auto &source=*entry.resident;
-        if (source.version) sources.erase({source.version,std::get<1>(key),std::get<2>(key)});
-        bytes-=source.texture->allocation;
+        bytes-=entry.resident->texture->allocation;
         return true;
     }
+    bool insert(Data &d,u32 limit,Entry entry);
     static void link(Data &d,const std::shared_ptr<Texture> &t,u32 limit) {
         if (limit) {d.reducedTexture=t;return;}
         d.fileTexture=t;
         d.width=t->width;d.height=t->height;d.mips=t->mips;
+        if (!d.layers) d.layers=1;
         d.image=true;d.fileInspected=true;
         if (d.format.empty()) d.format="dxgi"+std::to_string(dxgi_format(t->format));
     }
@@ -72,7 +89,7 @@ public:
             if (it==files.end()) return {};
             t=it->second.resident->texture;
             if (it->second.generation!=generation) {
-                const auto &before=it->second.resident->version;
+                const auto &before=it->second.version;
                 if (!before || file_version(d.file)!=before) {
                     std::erase(cold,it);
                     unlink(*it);
@@ -89,34 +106,26 @@ public:
         t->lastSampleMs=now;
         return t;
     }
-    std::shared_ptr<Texture> alias(Data &d,const FileVersion &version,u32 limit=0) {
-        if (!version) return {};
-        auto it=sources.find({version,format(d),limit});
-        if (it==sources.end()) return {};
-        auto resident=it->second.lock();
-        if (!resident) return {};
-        if (!files.emplace(Key{d.file,format(d),limit},Entry{resident,generation}).second) return {};
-        refresh(d);
-        auto &t=resident->texture;
-        t->lastSampleMs=now;
-        link(d,t,limit);
-        ++shared;
-        return t;
-    }
-    void add(Data &d,const std::shared_ptr<Texture> &t,FileVersion version={},u32 limit=0) {
-        refresh(d);
-        auto resident=std::make_shared<Resident>(t,version);
-        if (!files.emplace(Key{d.file,format(d),limit},Entry{resident,generation}).second) return;
-        if (version) sources.emplace(Source{version,format(d),limit},resident);
-        t->lastSampleMs=now;
+    // The read lock spans fingerprinting and decoding. Only the stamp
+    // survives the upload, never a file handle or a second pixel buffer.
+    struct Probe {
+        BinaryFile stream;
+        FileVersion version;
+        std::optional<Stamp> stamp;
+        void open(const std::filesystem::path &path);
+    };
+    std::shared_ptr<Texture> alias(Data &d,Probe &probe,u32 limit=0);
+    void add(Data &d,const std::shared_ptr<Texture> &t,FileVersion version={},u32 limit=0,
+             std::optional<Stamp> stamp={}) {
+        if (!insert(d,limit,{std::make_shared<Resident>(t),generation,version,stamp})) return;
         bytes+=t->allocation;
         peak=std::max(peak,bytes);
-        link(d,t,limit);
     }
     void clear() {
         ++generation;
         cold.clear();
         sources.clear();
+        contents.clear();
         files.clear();
         bytes=remaining=0;
     }
@@ -126,7 +135,7 @@ public:
         cold.clear();
         remaining=0;
         std::erase_if(files,[&](const auto &item) {
-            if (item.second.generation==generation && item.second.resident->version) return false;
+            if (item.second.generation==generation && item.second.version) return false;
             unlink(item);
             return true;
         });

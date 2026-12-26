@@ -114,7 +114,7 @@ struct Decl {
     string fmt,initial;
     uint16_t viewFormat{};
     Id array{},stride{},width{},height{},mips{},widthMultiplier{},heightMultiplier{};
-    bool image{},structured{},texture2D{},multisample{};
+    bool image{},structured{},texture2D{},multisample{},volume{};
     bool private_color() const {
         return texture2D && !multisample && path.empty() && initial.empty() && viewFormat && width && height;
     }
@@ -267,6 +267,13 @@ struct Program {
     std::vector<ShaderPredicate> predicates;
     std::vector<ShaderPredicate> pipelinePredicates;
     std::vector<NativeMenu> menus;
+    struct AnimationClock {
+        Id seconds{},frame{},active{};
+        bool original{}; // Unmodified time/frame_number of an existing script.
+        std::optional<float> previous;
+    };
+    std::vector<Animation> animations;
+    std::vector<AnimationClock> animationClocks;
     std::unordered_map<Id,PaletteBindings> palettes;
     std::vector<Id> menuCommands;
     std::vector<MaterialRule> materials;

@@ -40,6 +40,7 @@ ef::View binding_view(const CommandState &s,const GraphicsPipeline &layout,std::
         image->height=std::max(1u,meta->second.height>>view.level);image->image=true;
         image->format="dxgi"+std::to_string(vi->second.format?vi->second.format:meta->second.format);
         image->mips=std::min(view.levels,meta->second.mips-view.level);
+        image->layers=meta->second.layers;
         image->gamePixels=[handle=entry->image.imageView,id=view.serial,revision=meta->second.revision](ef::ImagePixels *out) {
             return original_pixels(handle,id,revision,out);
         };

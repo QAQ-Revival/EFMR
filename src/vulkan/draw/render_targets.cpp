@@ -185,6 +185,7 @@ ef::View target_view(const CommandState &s,const PassTargets &targets,u32 slot) 
     if (found!=rt->desc.imageViews.end()) {
         const auto &view=found->second;
         auto meta=rt->desc.images.find(view.image);
+        if (meta!=rt->desc.images.end()) image->layers=meta->second.layers;
         uint64_t serial=meta!=rt->desc.images.end()?meta->second.serial:0;
         if (!serial && slot<8 && !view.level && !view.layer && ref.format && ref.format==view.format) {
             for (const auto &[_,surface]:rt->surfaces) {

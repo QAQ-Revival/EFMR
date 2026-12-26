@@ -112,7 +112,7 @@ struct MaterialFeatures {
     bool identityConfig{},identityOnly{},poseStatus{},menuActions{},menuInput{},menuVisuals{},screenOpener{};
     bool sparseShape{},bindCorrection{},poseDependencies{},posePass{},menuPalette{},translucentDraws{},proportionControls{};
     bool identityComponents{},menuState{},wideIdentity{},quantizedShape{},identityQuery{},identityConfirmed{},weightedBones{};
-    bool followScale{};
+    bool followScale{},animation{};
 };
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
@@ -148,6 +148,12 @@ struct ControlAction {
     bool alternate{};
     float value{};
     Outcome outcome=Pending;
+};
+struct Animation {
+    std::string scope,source,name,group;
+    bool active=true,paused=false;
+    float speed=1;
+    double seconds{},frame{};
 };
 struct Frame {
     float time{}, cursorX{}, cursorY{};
@@ -191,6 +197,11 @@ public:
     std::vector<std::filesystem::path> compute_files() const;
     bool reads_game_texture(u32 width,u32 height) const;
     void present(const Frame &frame = {});
+    // Frame thread only. Indices and views expire at the next reload.
+    std::span<const Animation> animations() const;
+    bool play_animation(u32 index);
+    bool pause_animation(u32 index,bool paused);
+    bool speed_animation(u32 index,float speed);
     const std::vector<OverlayItem> &overlay() const;
     bool gamepad_menu() const;
     const std::vector<ShaderRule> &shader_rules() const;

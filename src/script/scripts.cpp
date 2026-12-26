@@ -23,6 +23,7 @@ void ScriptSetup::activate(Scripts &scripts) {
     next->dispatch=scripts.impl->dispatch;
     next->options=read_options(root,scripts.impl->options);
     next->initialize(root);
+    next->inherit_animations(*scripts.impl);
     scripts.impl=std::move(next);
 }
 void Scripts::load(const fs::path &mods) {

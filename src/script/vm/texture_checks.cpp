@@ -8,14 +8,7 @@ bool BufferRule::matches(const Data &data,const DrawArgs &args) const {
     if (bytes.op==DrawTest::Any) return true;
     // REF windows keep their parent allocation. COPY creates an allocation
     // with its own size. Neither requires reading device or file contents.
-    uint64_t size=data.bufferBytes;
-    if (!size && data.bytes) size=data.bytes->size();
-    if (!size && !data.file.empty()) {
-        std::error_code ec;
-        size=fs::file_size(data.file,ec);
-        if (ec) return false;
-        data.bufferBytes=size;
-    }
+    const auto size=data.buffer_size();
     return size && bytes.matches(size);
 }
 

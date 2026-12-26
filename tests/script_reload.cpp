@@ -13,6 +13,8 @@ int main() {
     const auto root=fs::absolute("reload-case"),mods=root/"Mods",values=root/"efmr-user.ini";
     fs::create_directories(mods);
     std::ofstream(root/"d3dx.ini")<<"[Include]\ninclude_recursive=Mods\n";
+    fs::create_directories(root/"Core"/"EFMI");
+    std::ofstream(root/"Core"/"EFMI"/"clock.ini")<<"namespace=Framework\n[Present]\n$wall=time\n";
     std::ofstream(values)<<"[Constants]\n";
     auto rule=[&](int n) {
         std::ofstream(mods/"rule.ini")<<"[ShaderRegexTest]\nshader_model=ps_5_0\n"
@@ -25,6 +27,9 @@ int main() {
         std::ofstream(mods/"version.ini")<<"namespace=Case\n[Constants]\nglobal $version="<<version<<R"(
 global persist $choice=2
 global persist $fallback=1
+[Present]
+$seconds=time
+$frames=frame_number
 [TextureOverrideDraw]
 hash=12345678
 handling=skip
@@ -53,6 +58,9 @@ dispatch=1,1,1
     };
     write(10);
     vm.load(mods);
+    CHECK(vm.animations().size()==1 && vm.animations()[0].source=="Mods\\version.ini");
+    vm.present(Frame{2});
+    CHECK(vm.value("$\\case\\seconds")==2 && vm.value("$\\case\\frames")==2);
     CHECK(!reload.active() && reload.poll(mods,false)==Status::Idle);
     CHECK(!reload.activate(vm,build));
     write(20);
@@ -62,8 +70,19 @@ dispatch=1,1,1
     write(30);
     CHECK(reload.poll(mods,true)==Status::Working);
     CHECK(wait(mods)==Status::Ready && draw()==10);
+    // A change after preparation still belongs to the new script generation.
+    CHECK(vm.speed_animation(0,2));
+    vm.present(Frame{3});
+    CHECK(vm.value("$\\case\\seconds")==4 && vm.value("$\\case\\frames")==4);
+    CHECK(vm.pause_animation(0,true));
     CHECK(vm.value("$\\case\\choice")==4 && vm.persist(values));
     CHECK(reload.activate(vm,build));
+    vm.present(Frame{9});
+    CHECK(vm.animations().size()==1 && vm.animations()[0].paused && vm.animations()[0].speed==2);
+    CHECK(vm.value("$\\case\\seconds")==4 && vm.value("$\\case\\frames")==4);
+    CHECK(vm.value("$\\framework\\wall")==9 && vm.play_animation(0));
+    vm.present(Frame{9.5f});
+    CHECK(vm.value("$\\case\\seconds")==5 && vm.value("$\\case\\frames")==6);
     CHECK(!build.rulesChanged && vm.shader_rules().size()==1);
     CHECK(build.shaders.size()==1 && build.shaders.front().filename()=="sample.hlsl");
     CHECK(vm.value("$\\case\\choice")==4 && draw()==30);

@@ -25,7 +25,11 @@ static u32 cell_distance(u32 a,u32 b) {
 Pool &Machine::pool_state(Id id) {
     auto &pool=program.pools[id];
     if (pool.capacity<0) {
-        pool.capacity=pool.sizeExpr?std::max(1,integer(eval(pool.sizeExpr))):0;
+        // A capacity expression may query another pool's capacity.
+        if (pool.capacity==-2) throw Fault{"recursive pool size"};
+        pool.capacity=-2;
+        try {pool.capacity=pool.sizeExpr?std::max(1,integer(eval(pool.sizeExpr))):0;}
+        catch (...) {pool.capacity=-1;throw;}
         if (pool.radiusExpr) pool.radius=std::max(1,integer(eval(pool.radiusExpr)));
         if (pool.expireExpr) pool.expiry=u32(integer(eval(pool.expireExpr)));
         if (pool.refreshExpr) pool.refresh=eval(pool.refreshExpr)!=0;

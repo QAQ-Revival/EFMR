@@ -271,6 +271,8 @@ Weapons can load after the character and reattach when entering or leaving comba
 
 ## Position shape keys
 
+Use [script animation tracks](animation.md) to pause a weighted pose, adjust playback speed or select one animation from a group.
+
 Declare `shape-keys` in the package capabilities for weighted full-position targets. The buffers use a 16-byte stride containing three float coordinates and one packed attribute. The following native command creates a new output from the base and accumulates both weighted differences in order.
 
 ```ini

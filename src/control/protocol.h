@@ -17,7 +17,7 @@ constexpr size_t MaxRequest=1024;
 constexpr size_t MaxReply=size_t(1)<<20;
 constexpr size_t MaxId=64;
 
-enum class Command : uint8_t { Status, Reload, Mods, List, Key, Button, Slider, Hotkeys, Files };
+enum class Command : uint8_t { Status, Reload, Mods, List, Key, Button, Slider, Hotkeys, Files, Play, Pause, Speed };
 enum class Error : uint8_t {
     None, Malformed, Version, TooLong, UnknownCommand, NotReady, Stale, NotFound, Unsupported,
     Inactive, Unavailable, Range, MenuDisabled, ModsHidden, Failed, ReloadFailed, TooLarge, Timeout, Closing
@@ -49,6 +49,7 @@ struct Status {
 
 // Frame-thread admission of a request that the pipe thread passed on.
 Error admit(const Request &request,const Status &status);
+Error animate(Scripts &scripts,const Request &request);
 ControlAction action(const Request &request);
 Error outcome_error(ControlAction::Outcome outcome);
 
@@ -90,6 +91,7 @@ struct KeyItem {
 struct Snapshot {
     std::vector<KeyItem> keys;
     std::vector<MenuItem> menus;
+    std::vector<Animation> animations;
     // A large library can exceed the wire budget even without its text.
     // In that case the VM omits inactive controls before reading actions.
     size_t totalControls{};

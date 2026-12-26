@@ -68,6 +68,34 @@ int protocol() {
     // Admission on the frame thread.
     Status status{true};
     status.generation=4;
+    {
+        const auto mods=fs::absolute("control-animation/Mods");
+        fs::create_directories(mods/"Role"/"Dress");
+        std::ofstream(mods/"Role"/"Dress"/"sway.ini")<<"[Present]\n$x=time\n";
+        Scripts scripts;
+        scripts.load(mods);
+        auto send=[&](std::string_view line) {
+            auto cmd=parse(line);
+            if (cmd.error!=Error::None) return cmd.error;
+            auto gate=admit(cmd.request,status);
+            return gate==Error::None?animate(scripts,cmd.request):gate;
+        };
+        CHECK(send("efmr/1 a pause 3 0")==Error::Stale);
+        CHECK(send("efmr/1 a speed 4 0 nan")==Error::Malformed);
+        CHECK(send("efmr/1 a speed 4 0 4.01")==Error::Range);
+        CHECK(send("efmr/1 a play 4 1")==Error::NotFound);
+        CHECK(send("efmr/1 a pause 4 0")==Error::None);
+        CHECK(send("efmr/1 a speed 4 0 1.5")==Error::None);
+        Snapshot state;
+        scripts.describe(state);
+        auto json=list_reply("a",4,state);
+        CHECK(json.find(R"("animations":[{"index":0,)")!=json.npos);
+        CHECK(json.find(R"("paused":true,"speed":1.5)")!=json.npos);
+        status.hidden=true;
+        CHECK(send("efmr/1 a play 4 0")==Error::ModsHidden);
+        status.hidden=false;
+        CHECK(send("efmr/1 a play 4 0")==Error::None && !scripts.animations()[0].paused);
+    }
     Request request;
     request.command=Command::Key;
     request.generation=4;

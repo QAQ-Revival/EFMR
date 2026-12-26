@@ -137,6 +137,8 @@ void Scripts::describe(control::Snapshot &out) {
     auto &vm=*impl;
     const auto &p=vm.program;
     out={};
+    const auto tracks=animations();
+    out.animations.assign(tracks.begin(),tracks.end());
     size_t minimum=0;
     for (const auto &panel:p.menus) {
         const auto &model=panel.controller.definition();

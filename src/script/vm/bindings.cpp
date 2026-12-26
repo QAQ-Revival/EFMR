@@ -170,7 +170,7 @@ void Machine::assign(const Transfer &transfer,View value,std::optional<int> elem
         d->width=src.width;d->height=src.height;d->image=src.image;
         d->stride=src.stride;d->sourceStride=src.sourceStride?src.sourceStride:src.stride;
         d->structured=src.structured;
-        d->format=src.format;d->mips=src.mips;
+        d->format=src.format;d->mips=src.mips;d->layers=src.layers;
         auto decl=program.declarations.find(target(to.name));
         if (decl!=program.declarations.end()) {
             if (d->image) texture_desc(*d,decl->second);

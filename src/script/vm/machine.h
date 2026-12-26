@@ -236,6 +236,8 @@ struct Machine {
     std::array<u32,5> indirect_arguments(const Instruction &i);
     void dispatch_shader(const List &list,const Instruction &i);
     void present_frame(const Frame &f);
+    void update_animations();
+    void inherit_animations(const Machine &previous);
     void specialize_comparisons();
     // Most operands are plain numbers and variables. Read those in place.
     float eval(Id id) {

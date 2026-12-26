@@ -123,6 +123,7 @@ void Machine::present_frame(const Frame &f) {
         hiddenUidThisFrame=0;
     }
     ++frameNo;
+    if (!program.animations.empty()) update_animations();
     waiting.clear();
     posePasses.clear();
     serial=0;

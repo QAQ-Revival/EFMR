@@ -74,6 +74,7 @@ struct Manifest {
                     else if (feature=="entry-parts" && !allowParts) allowParts=true;
                     else if (feature=="camera-fade" && !features.cameraFade) features.cameraFade=true;
                     else if (feature=="follow-scale" && !features.followScale) features.followScale=true;
+                    else if (feature=="animation" && !features.animation) features.animation=true;
                     else return "unsupported capability "+feature;
                 }
             } else if (field=="proportion_read") {

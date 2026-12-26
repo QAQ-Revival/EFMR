@@ -12,6 +12,15 @@ void Data::identify_game_view(uint64_t serial,uint64_t offset,uint64_t size) {
     const uint64_t key[]={serial,offset,size};
     identity=0x20000000u | (crc32c(key,sizeof(key))&0x1fffffffu);
 }
+uint64_t Data::buffer_size() const {
+    if (bufferBytes) return bufferBytes;
+    if (bytes) return bytes->size();
+    if (file.empty()) return 0;
+    std::error_code ec;
+    const auto size=std::filesystem::file_size(file,ec);
+    if (ec) return 0;
+    return bufferBytes=size;
+}
 void Data::dimensions() {
     if (!image || file.empty() || fileInspected) return;
     fileInspected=true;
@@ -20,6 +29,8 @@ void Data::dimensions() {
     if (!width) width=info.width;
     if (!height) height=info.height;
     mips=info.mips;
+    // open_image accepts only single-layer images.
+    if (!layers) layers=1;
     if (format.empty()) format="dxgi"+std::to_string(info.dxgi);
 }
 bool Data::load() {

@@ -39,6 +39,7 @@ public:
 private:
     Program &program;
     fs::path root;
+    string modsFolder;
     std::unordered_map<string,Id> locals;
     string space;
     // Where the expression being compiled came from (Program::sources).
@@ -63,6 +64,8 @@ private:
     void weight_map(SkeletonLayout &layout,string value);
     void check_weights(const SkeletonLayout &layout) const;
     void load_menu(const File &file,const Section &section);
+    void load_animation(const File &file,const Section &section);
+    void script_clock(const File &file,size_t firstExpression);
     Instruction palette_command(bool draw,SV value,const fs::path &dir);
     void check_menu_commands() const;
     Instruction import_skeleton(SV value);

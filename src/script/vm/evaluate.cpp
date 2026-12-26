@@ -177,7 +177,25 @@ float Machine::query(const Expr &e) {
     }
     auto &method=program.symbols[e.b].name;
     if (n=="vs" || n=="ps") return shader_query(*this,n,method,a[0]);
-    if (method=="index") return float(pool_index(target(e.a),eval(Id(e.value))));
+    if (method=="index" || (method=="size" && !e.value && n.starts_with("pool"))) {
+        const bool current=program.symbols[e.a].kind==Name::This && checkedTexture.id;
+        if (current && checkedTexture.element) return float(*checkedTexture.element);
+        const auto id=target(current?checkedTexture.id:e.a);
+        if (program.symbols[id].kind==Name::Resource) return -2.f;
+        if (!program.symbols[id].name.starts_with("pool")) return -3.f;
+        if (!e.value) return program.pools.contains(id)?float(pool_state(id).capacity):-1.f;
+        return float(pool_index(id,eval(Id(e.value))));
+    }
+    if (method=="array") {
+        // An explicit declaration belongs to the named resource. A slot
+        // referring to it still sees the actual allocation's layer count.
+        const auto decl=program.declarations.find(target(e.a));
+        if (decl!=program.declarations.end() && decl->second.array) {
+            const auto &count=program.exprs[decl->second.array];
+            if (count.op==Code::Num && count.value==std::trunc(count.value))
+                return float(positive(count.value));
+        }
+    }
     auto &v=view(e.a,Id(e.value));
     // The command-list property API distinguishes missing resources,
     // unknown metadata and requests for the wrong kind of resource.
@@ -186,8 +204,9 @@ float Machine::query(const Expr &e) {
     if (method=="size") {
         if (!v.data) return missing;
         if (v.data->image) return notBuffer;
-        const auto bytes=v.size();
-        return bytes?float(bytes):unknown;
+        if (v.length) return float(v.length);
+        const auto bytes=v.data->buffer_size();
+        return bytes>v.offset?float(bytes-v.offset):unknown;
     }
     if (method=="stride") {
         if (constant) return 16;
@@ -196,6 +215,12 @@ float Machine::query(const Expr &e) {
         return v.data->stride?float(v.data->stride):unknown;
     }
     if (method=="sourcestride") return v.data?float(v.data->sourceStride?v.data->sourceStride:v.data->stride):-1.f;
+    if (method=="array") {
+        if (!v.data) return missing;
+        if (!v.data->image || v.data->layers==Data::noArray) return notTexture;
+        if (!v.data->layers) v.data->dimensions();
+        return v.data->layers?float(v.data->layers):unknown;
+    }
     if (method=="mips" || method=="width" || method=="height") {
         if (!v.data) return missing;
         if (!v.data->image) return notTexture;
@@ -303,6 +328,11 @@ float Machine::evaluate(const Expr &e) {
     case Code::Value: return read(e.a);
     case Code::Identity: {
         if (program.symbols[e.a].kind==Name::CommandList) return target(e.a)!=e.a || (program.lists.contains(e.a) && !program.lists.at(e.a).code.empty());
+        if (!e.b && program.symbols[e.a].name.starts_with("pool")) {
+            const auto id=target(e.a);
+            // Use a disjoint range from the two resource ID ranges below.
+            return program.pools.contains(id)?std::bit_cast<float>(0x40800000u+id):0.f;
+        }
         auto &v=view(e.a,e.b);
         if (!v.data) return bool(v);
         // REF shares an identity. COPY gets a new one even when its bytes

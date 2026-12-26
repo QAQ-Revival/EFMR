@@ -53,10 +53,17 @@ Clients should ignore unknown fields, which future versions may add.
 | `mods hide`, `mods show` | Hides or shows every mod, as `mods_key` does. |
 | `hotkeys` | Lists the loaded key bindings, their source files and shortcut conflicts. |
 | `files <generation> <offset>` | Lists the current script sources one page at a time. |
-| `list` | Lists script keys and native menu controls. |
+| `list` | Lists script keys, native menu controls and available animation tracks. |
+| `play <generation> <track>` | Resumes the track and selects it in its group. |
+| `pause <generation> <track>` | Holds the active track in place. |
+| `speed <generation> <track> <value>` | Sets a finite playback multiplier from 0.1 through 4. |
 | `key <generation> <key> [back]` | Uses a script key once. |
 | `button <generation> <menu> <control> [secondary]` | Uses a native menu button. |
 | `slider <generation> <menu> <control> <value>` | Sets a native menu slider. |
+
+### Animation tracks
+
+When the scripts provide [animation tracks](animation.md), `list` includes an `animations` array. Each entry has an `index`, a relative `source` path, a display `name`, a `group` (empty for an independent track), `active`, `paused` and `speed`. Send the entry's index with the generation from the same reply. After switching groups, read the list again to see which tracks are active. An old generation returns `stale`, hidden Mods return `mods_hidden` and an inactive track cannot be paused.
 
 ### status
 

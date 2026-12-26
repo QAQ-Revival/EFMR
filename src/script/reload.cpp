@@ -85,6 +85,7 @@ bool ScriptReload::activate(Scripts &current,Build &build) {
         // Read persistent values after the last frame's writes, not when
         // the background scan began. Only this thread may dispatch commands.
         next->initialize(job->mods.parent_path(),job->legacy?&*job->legacy:nullptr);
+        next->inherit_animations(*current.impl);
         job->build.rulesChanged=next->program.patches!=current.impl->program.patches;
         build=std::move(job->build);
         current.impl.swap(next);

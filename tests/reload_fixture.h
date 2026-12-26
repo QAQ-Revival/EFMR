@@ -10,6 +10,22 @@ namespace reload_fixture {
 inline bool texture_aliases(ef::Kernels &kernels) {
     namespace fs=std::filesystem;
     const auto root=fs::absolute("gpu-case");
+    // WIC must be able to open the file while the comparison holds its
+    // read lock. The second path needs neither decode nor upload.
+    const unsigned char png[]{
+        137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,
+        0,0,0,1,115,82,71,66,0,174,206,28,233,0,0,0,13,73,68,65,84,120,156,99,104,104,104,248,
+        15,0,5,132,2,128,140,205,102,38,0,0,0,0,73,69,78,68,174,66,96,130};
+    ef::View icon{std::make_shared<ef::Data>()},duplicate{std::make_shared<ef::Data>()};
+    icon.data->file=root/"icon.png";
+    duplicate.data->file=root/"icon-copy.buf";
+    for (const auto &v:{icon,duplicate})
+        std::ofstream(v.data->file,std::ios::binary).write(reinterpret_cast<const char *>(png),sizeof(png));
+    kernels.take_stats();
+    auto atlas=kernels.image(icon);
+    if (!atlas || atlas->format!=VK_FORMAT_R8G8B8A8_SRGB || kernels.image(duplicate)!=atlas) return false;
+    const auto pngStats=kernels.take_stats();
+    if (pngStats.decoded!=1 || pngStats.images!=1) return false;
     const auto path=root/"levels.dds";
     std::uint32_t dds[37+16+4+1]{};
     dds[0]=0x20534444;dds[1]=124;dds[3]=dds[4]=4;dds[7]=3;dds[19]=32;
@@ -34,7 +50,45 @@ inline bool texture_aliases(ef::Kernels &kernels) {
     auto half=kernels.image(first,2);
     auto quarter=kernels.image(first,1);
     if (!half || half->width!=2 || !quarter || quarter->width!=1 || kernels.image(first,2)!=half) return false;
-    return kernels.image(first)==full && first.data->width==4 && first.data->mips==3;
+    if (kernels.image(first)!=full || first.data->width!=4 || first.data->mips!=3) return false;
+
+    // Independent files share the upload, including reduced views with
+    // the same limit. A different requested color format stays separate.
+    ef::View copy{std::make_shared<ef::Data>()},color{std::make_shared<ef::Data>()};
+    copy.data->file=root/"levels-copy.dds";
+    color.data->file=copy.data->file;
+    color.data->format="r8g8b8a8_unorm_srgb";
+    auto save=[&] {
+        std::ofstream(copy.data->file,std::ios::binary).write(reinterpret_cast<char *>(dds),sizeof(dds));
+    };
+    save();
+    kernels.take_stats();
+    if (kernels.image(copy)!=full || kernels.image(copy,2)!=half) return false;
+    stats=kernels.take_stats();
+    if (stats.decoded || stats.images || stats.fileShares!=2) return false;
+    auto srgb=kernels.image(color);
+    if (!srgb || srgb==full || srgb->format!=VK_FORMAT_R8G8B8A8_SRGB) return false;
+
+    // A UAV write receives its own image. Both immutable paths still
+    // point to the original recording afterwards.
+    const auto shader=root/"private-image.hlsl";
+    std::ofstream(shader)<<"RWTexture2D<float4> outputImage : register(u0);\n"
+                           "[numthreads(1,1,1)] void main(){outputImage[uint2(0,0)]=1;}\n";
+    ef::Compute cs{};
+    cs.groups={1,1,1};
+    cs.uav[0]=copy.copy();
+    if (!kernels.execute(shader,cs) || !cs.uav[0].data->texture || cs.uav[0].data->texture==full ||
+        kernels.image(copy)!=full || kernels.image(first)!=full) return false;
+
+    // Change only the last mip in the second file and preserve its size.
+    dds[37+16+4]=0xff00ff00;
+    save();
+    kernels.reload();
+    auto unchanged=kernels.image(first);
+    auto replaced=kernels.image(copy);
+    if (!unchanged || !replaced || unchanged==replaced || (journaled && unchanged!=full)) return false;
+    auto reduced=kernels.image(copy,2);
+    return reduced && reduced!=half && reduced!=kernels.image(first,2) && replaced->mips==3;
 }
 
 inline bool verify(ef::Kernels &kernels) {

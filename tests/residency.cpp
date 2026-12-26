@@ -71,8 +71,10 @@ int shared_images() {
     first.file="a.dds";other.file="b.dds";color.file="c.dds";
     color.format="r8g8b8a8_unorm_srgb";
     files.add(first,image(),version);
-    CHECK(!files.alias(other,{}) && !files.alias(color,version) && !files.alias(other,version,1024));
-    auto pin=files.alias(other,version);
+    FileTextures::Probe missing,source;
+    source.version=version;
+    CHECK(!files.alias(other,missing) && !files.alias(color,source) && !files.alias(other,source,1024));
+    auto pin=files.alias(other,source);
     CHECK(pin && pin==first.uploaded() && files.bytes==64*MiB && files.shared==1);
     files.frame(3500);
     files.budget(1100*MiB,1000*MiB,1600*MiB);
@@ -82,7 +84,49 @@ int shared_images() {
     files.budget(1100*MiB,1000*MiB,1600*MiB);
     files.frame(3700);
     CHECK(files.evicted==1 && !files.bytes && files.freed==64*MiB);
-    CHECK(!other.uploaded() && !first.uploaded() && !files.alias(other,version));
+    CHECK(!other.uploaded() && !first.uploaded() && !files.alias(other,source));
+    return 0;
+}
+
+int independent_images(bool journal) {
+    namespace fs=std::filesystem;
+    const auto root=fs::absolute("residency-case");
+    fs::create_directories(root);
+    Data a,b,c;
+    a.file=root/"first.dds";b.file=root/"copy.dds";c.file=root/"different.dds";
+    Bytes pixels(65536,0);
+    auto save=[&](Data &d) {
+        std::ofstream(d.file,std::ios::binary).write(reinterpret_cast<char *>(pixels.data()),pixels.size());
+    };
+    save(a);save(b);
+    pixels[4096]=1; // outside every sampled window
+    save(c);
+    FileTextures files;
+    auto load=[&](Data &d) {
+        FileTextures::Probe probe;
+        probe.open(d.file);
+        if (!journal) probe.version={};
+        if (auto hit=files.alias(d,probe)) return hit;
+        auto t=image();
+        files.add(d,t,probe.version,0,probe.stamp);
+        return t;
+    };
+    auto pin=load(a);
+    CHECK(load(b)==pin && files.bytes==64*MiB);
+    // The source path now has c's contents. A byte comparison against
+    // the new file cannot establish what the original upload contained.
+    save(a);
+    CHECK(load(c)!=pin && files.bytes==128*MiB);
+    files.frame(3000);
+    files.budget(1100*MiB,1000*MiB,1600*MiB);
+    files.frame(3100);
+    CHECK(files.evicted==1 && files.bytes==64*MiB && files.get(b)==pin);
+    pin.reset();
+    files.frame(6000);
+    files.budget(1100*MiB,1000*MiB,1600*MiB);
+    files.frame(6100);
+    CHECK(files.evicted==2 && !files.bytes && !a.uploaded() && !b.uploaded());
+    CHECK(load(a) && files.bytes==64*MiB);
     return 0;
 }
 
@@ -113,7 +157,9 @@ int reload_images() {
         a.file=path;
         b.file=swap;
         aliases.add(a,image(),version);
-        auto pin=aliases.alias(b,version);
+        FileTextures::Probe original;
+        original.version=version;
+        auto pin=aliases.alias(b,original);
         std::ofstream(swap)<<"two";
         aliases.reload();
         CHECK(aliases.get(a)==pin && !aliases.get(b) && !b.uploaded());
@@ -230,6 +276,8 @@ int main() {
     files.clear();
 
     CHECK(!shared_images());
+    CHECK(!independent_images(true));
+    CHECK(!independent_images(false));
     CHECK(!reload_images());
     CHECK(!reload_meshes());
     vk::MemoryBudget budget;

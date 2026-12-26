@@ -86,5 +86,85 @@ draw=from_caller
     CHECK(altered.draws.size()==1 && vertex(altered.draws[0].slots.vb[0]).x==7);
     CHECK(vertex(original.draws[0].slots.vb[0]).x==6 && vm.stats().shapeBuilds==2);
     CHECK(!vm.stats().errors && !vm.stats().dispatches);
+
+    // Two competing tracks drive separate shape weights. A third clock
+    // and the ordinary time operand stay independent of their playback.
+    mods="animation-case/Mods";dir=mods/"Local";
+    fs::create_directories(dir);
+    write("a.buf",a);write("b.buf",b);write("c.buf",c);
+    const std::string idle=R"([NativeAnimationIdle]
+name=Idle
+group=Local.Body
+active=$idle
+time=$t
+frame=$n
+)";
+    const std::string stretch=R"([NativeAnimationStretch]
+name=Stretch
+group=local.body
+active=$stretch
+time=$other
+)";
+    auto outfit=[&](const std::string &tracks) {
+        std::ofstream(dir/"body.efvk")<<"namespace=Demo\n"<<tracks<<R"([NativeAnimationHair]
+time=$hair
+[Present]
+$wall=time
+[ResourceA]
+stride=16
+filename=a.buf
+[ResourceB]
+stride=16
+filename=b.buf
+[ResourceC]
+stride=16
+filename=c.buf
+[ResourceOut]
+[TextureOverrideBody]
+hash=12481248
+match_index_count=3
+handling=skip
+shape=ResourceOut,ResourceA,ResourceB,$idle*$t,ResourceC,$stretch*$other
+vb0=ref ResourceOut
+draw=from_caller
+)";
+        vm.load(mods);
+    };
+    auto manifest=[&](const char *feature) {
+        std::ofstream(dir/"ef-vulkan.mod")<<"version=1\nrequires=base-textures,shape-keys"<<feature<<"\nentry=body.ini\n";
+    };
+    manifest("");
+    outfit(idle+stretch);
+    CHECK(vm.stats().fallbackPacks==1 && vm.animations().empty());
+    manifest(",animation");
+    outfit("[NativeAnimationBroken]\ngroup=body\ntime=$t\n");
+    CHECK(vm.stats().fallbackPacks==1);
+    outfit("[NativeAnimationBroken]\nframe=$t\ntime=$t\n");
+    CHECK(vm.stats().fallbackPacks==1);
+    outfit(idle+stretch);
+    CHECK(vm.stats().features.animation && !vm.stats().fallbackPacks && !vm.stats().unprovided);
+    CHECK(vm.animations().size()==3 && vm.animations()[0].active && !vm.animations()[1].active);
+    CHECK(vm.animations()[0].name=="Idle" && vm.animations()[0].scope=="demo");
+    CHECK(!vm.play_animation(3) && !vm.pause_animation(1,true));
+    CHECK(!vm.speed_animation(0,.09f) && !vm.speed_animation(0,4.1f));
+    CHECK(!vm.speed_animation(0,std::numeric_limits<float>::quiet_NaN()));
+    auto tick=[&](float time) {
+        vm.present(Frame{time});
+        auto out=vm.execute(in);
+        return out.draws.size()==1?vertex(out.draws[0].slots.vb[0]).x:-100.f;
+    };
+    CHECK(tick(10)==2 && tick(10.25f)==4);
+    CHECK(vm.speed_animation(0,.5f) && tick(10.75f)==6);
+    CHECK(vm.animations()[0].frame==1.5 && vm.value("$\\demo\\n")==1);
+    CHECK(vm.pause_animation(0,true) && tick(20)==6 && vm.stats().shapeReuses);
+    CHECK(vm.value("$\\demo\\wall")==20 && vm.value("$\\demo\\hair")==10);
+    CHECK(vm.speed_animation(0,2) && vm.play_animation(0) && tick(20.125f)==8);
+    CHECK(vm.play_animation(1) && !vm.animations()[0].active && vm.animations()[1].active);
+    CHECK(tick(20.375f)==1 && vm.animations()[0].seconds==.75);
+    CHECK(vm.pause_animation(1,true));
+    outfit(stretch+idle);
+    CHECK(vm.animations()[0].name=="Stretch" && vm.animations()[0].paused && !vm.animations()[1].active);
+    CHECK(tick(50)==1 && vm.play_animation(1) && tick(50.125f)==10);
+    CHECK(!vm.stats().errors);
     return 0;
 }

@@ -79,7 +79,7 @@ add_library(efrules STATIC
 
   src/script/program.h src/script/symbols.h src/script/functions.h
   src/script/material_fields.h
-  src/script/scripts.cpp src/script/scripts.h
+  src/script/scripts.cpp src/script/scripts.h src/script/animation.cpp
   src/script/options.cpp src/script/options.h
   src/script/replace_file.cpp src/script/replace_file.h
   src/script/mods_shortcut.cpp src/script/mods_shortcut.h
@@ -205,7 +205,7 @@ add_library(efruntime STATIC
   src/compute/context.h
   src/compute/iterations.cpp
   src/compute/iteration_storage.cpp
-  src/compute/file_textures.h
+  src/compute/file_textures.cpp src/compute/file_textures.h
   src/compute/dispatch.cpp
   src/compute/dispatch_cache.h
   src/compute/parameter_reads.cpp src/compute/parameter_reads.h
@@ -322,7 +322,7 @@ target_include_directories(efruntime PRIVATE vendor/glslang vendor/SPIRV-Headers
 target_include_directories(efruntime PUBLIC vendor/Vulkan-Headers/include)
 target_link_libraries(efruntime
   PUBLIC efrules
-  PRIVATE minhook reflect glslang glslang-default-resource-limits SPIRV SPIRV-Tools-opt pcre2-8-static comctl32 dinput8 dxguid
+  PRIVATE minhook reflect glslang glslang-default-resource-limits SPIRV SPIRV-Tools-opt pcre2-8-static comctl32 dinput8 dxguid bcrypt
 )
 
 if(MSVC)

@@ -31,6 +31,7 @@ void Compiler::load_resource(const Section &s,const fs::path &dir) {
             else if (k=="type") {
                 d.image=v.find("texture")!=string::npos;
                 d.texture2D=v=="texture2d";
+                d.volume=v=="texture3d" || v=="rwtexture3d";
                 d.structured=v.find("structured")!=string::npos;
             }
             else if (k=="msaa" || k=="msaa_quality") d.multisample|=number(v)!=(k=="msaa"?1:0);
@@ -68,6 +69,9 @@ void Compiler::load_pool(const Section &s) {
         else if (k=="format") {take(v,"dxgi_format_");program.declarations[id].fmt=v;}
         else if (k=="array") program.declarations[id].array=expression(v);
     }
+    // A declared pool defaults to one slot. Undeclared legacy variable
+    // pools remain sparse and accept arbitrary indices.
+    if (!p.sizeExpr) p.sizeExpr=program.expr({Code::Num,0,0,0,1.f});
 }
 
 void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
@@ -161,6 +165,8 @@ void Compiler::load_file(const File &f) {
     ++program.stats.files;
     sourceFile=u32(program.sources.size());
     program.sources.push_back({f.path,f.parts});
+    const bool mod=lower(f.path.substr(0,f.path.find_first_of("\\/")))==modsFolder;
+    const auto firstExpression=program.exprs.size(),firstAnimation=program.animations.size();
     sourceLine=0;
     space=f.ns;
     native=f.native;
@@ -189,6 +195,10 @@ void Compiler::load_file(const File &f) {
         }
         if (native && s.name.starts_with("nativeskeleton")) {load_skeleton(s);continue;}
         if (native && s.name.starts_with("nativemenu")) {load_menu(f,s);continue;}
+        if (native && s.name.starts_with("nativeanimation")) {
+            if (mod || modsFolder.empty()) load_animation(f,s);
+            continue;
+        }
         if (s.name.starts_with("resource")) { load_resource(s,f.dir); continue; }
         if (s.name.starts_with("pool")) { load_pool(s); continue; }
         const auto key=program.intern("#section"+std::to_string(program.stats.sections));
@@ -231,6 +241,7 @@ void Compiler::load_file(const File &f) {
     proportionScope=nullptr;
     const bool owned=program.stats.nativeTranslucency;
     init_translucency(f);
+    if (mod && firstAnimation==program.animations.size()) script_clock(f,firstExpression);
     if (!owned && program.stats.nativeTranslucency) {
         // The verified translucency program already routes its material
         // selectors on participant draws. Do not schedule its bookkeeping
