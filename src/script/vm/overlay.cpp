@@ -111,6 +111,7 @@ void Machine::present_frame(const Frame &f) {
     frame=f;
     clearedLayers.clear();
     menu.clear();
+    menuPad.reset();
     snapshots.clear();
     input=nullptr; out=nullptr;
     // Culling a UID label can remove the draw that normally closes its
@@ -137,6 +138,18 @@ void Machine::present_frame(const Frame &f) {
     else for (auto &action:frame.actions)
         if (action.kind!=ControlAction::Key) action.outcome=ControlAction::NotFound;
     for(auto id:program.post) invoke(id);
+    // Post lists can add a colour wheel above the panel. Draw the pad
+    // pointer last, using the same client point as the hit test.
+    if (menuPad && menuFocus.owner && menu.size()<4096 && frame.width && frame.height) {
+        auto &item=menu.emplace_back();
+        item.widget=true;
+        item.count=4;
+        const float size=std::max(18.f,frame.height/54.f);
+        auto &p=item.params;
+        p[2]=size/frame.width;p[3]=size/frame.height;
+        p[0]=menuPad->x-p[2]*.5f;p[1]=menuPad->y-p[3]*.5f;
+        p[6]=1;p[7]=-1;p[12]=float(menu::PaletteIcon::Marker);
+    }
     frame.actions={};
 }
 } // namespace ef::script

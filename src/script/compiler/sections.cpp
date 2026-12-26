@@ -92,6 +92,9 @@ void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
                 // unrestricted skip for every instance of the same mesh.
                 return invalid(k);
             }
+        } else if (native && k=="condition" && v=="follow_scale") {
+            t.range.scaledOnly=true;
+            program.stats.features.followScale=true;
         } else if (k=="match_priority") t.priority=number(v,0);
         else if (k=="match_format") {
             take(v,"dxgi_format_");
@@ -134,6 +137,10 @@ void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
     }
     if (!hash || t.image.required || !t.range.vertices.matches(0) ||
         (t.format && t.format!=57 && t.format!=42)) t.indexRule=false;
+    // Follow-only exact IB selectors can bypass index hashing while all owners
+    // are at native scale. Retain independent ranges for other users of this count.
+    if (t.range.scaledOnly && (!t.indexRule || !t.count || t.vertexRule || t.filter || t.format))
+        return invalid("follow_scale selector");
     if (t.indexRule) {
         auto &options=t.count?program.ranges[t.count]:program.anyCount;
         if (std::find(options.begin(),options.end(),t.range)==options.end()) options.push_back(t.range);

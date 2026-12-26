@@ -14,18 +14,30 @@ void Machine::follow_anchor(Id id) {
     const auto &op=program.follows[id];
     const auto key=eval(op.key),scale=eval(op.scale);
     if (!(key>=0 && key<256 && key==std::trunc(key))) throw Fault{"invalid follow anchor key"};
-    auto &anchor=anchors[size_t(key)];
-    // Shadow and colour passes draw the same record. Keep the first per frame.
-    if (anchor.frame==frameNo) return;
     const auto window=source(op.window);
     const auto bytes=window.data && !window.data->image?record_bytes(window):std::span<const unsigned char>{};
     if (bytes.empty()) throw Fault{"unreadable follow anchor"};
-    float rows[InstanceWindow::size/sizeof(float)];
-    std::memcpy(rows,bytes.data(),sizeof(rows));
-    std::memcpy(anchor.root.data(),rows+currentRoot*4,12);
-    std::memcpy(anchor.previous.data(),rows+previousRoot*4,12);
+    Anchor anchor;
+    copy_mapped(anchor.root.data(),bytes.data()+currentRoot*rowBytes,12);
+    copy_mapped(anchor.previous.data(),bytes.data()+previousRoot*rowBytes,12);
+    anchor.key=u32(key);
     anchor.scale=scale;
     anchor.frame=frameNo;
+    // Prune once on the first registration. One mesh may be submitted by
+    // several passes, but actors 0, 8, ... have distinct world-space roots.
+    if (!anchors.empty() && anchors.back().frame!=frameNo)
+        std::erase_if(anchors,[&](const Anchor &a){return !recent(a.frame,frameNo);});
+    size_t instances=0;
+    for (const auto &a:anchors) {
+        if (a.key!=anchor.key || a.frame!=frameNo) continue;
+        if (a.root==anchor.root) return;
+        ++instances;
+    }
+    // Keep up to 64 distinct actors per owner. Replace this key's stale
+    // observations only when the first current-frame observation arrives.
+    if (!instances) std::erase_if(anchors,[&](const Anchor &a){return a.key==anchor.key;});
+    if (instances>=8) return;
+    anchors.push_back(anchor);
     if (scale<0.999f || scale>1.001f) scaledFrame=ownerScaled[size_t(key)/8]=frameNo;
 }
 
@@ -36,29 +48,21 @@ void Machine::follow(Id id) {
     // Another entry already owns this draw, or nobody is scaled.
     if (out->skip || !out->draws.empty() || input->start || !follow_active()) return;
     const auto owner=eval(op.owner),inner=eval(op.inner),outer=eval(op.outer),vertical=eval(op.vertical);
-    size_t first=0,last=anchors.size();
-    if (owner>=0) {
-        // A package's own props follow only that package, and only while it is scaled.
-        if (!(owner<32) || !recent(ownerScaled[size_t(owner)],frameNo)) return;
-        first=size_t(owner)*8;
-        last=first+8;
-    }
+    if (owner>=0 && (!(owner<32) || !recent(ownerScaled[size_t(owner)],frameNo))) return;
     // Unscaled anchors still claim nearby objects, so a neighbour's scale never leaks.
-    struct Candidate {std::array<float,3> root,previous;float scale;};
-    std::array<Candidate,256> candidates;
-    size_t found=0;
-    for (size_t key=first;key<last;++key) {
-        const auto &a=anchors[key];
+    auto &candidates=followCandidates;
+    candidates.clear();
+    for (const auto &a:anchors) {
+        if (owner>=0 && a.key/8!=u32(owner)) continue;
         if (!recent(a.frame,frameNo) || !(a.scale>0.1f && a.scale<10.f)) continue;
-        auto &c=candidates[found++];
-        c={a.root,a.previous,a.scale};
+        auto &c=candidates.emplace_back(a);
         // Owner not drawn yet this frame: extrapolate last frame's root one frame ahead.
         if (a.frame!=frameNo) for (size_t i=0;i<3;++i) {
             c.previous[i]=a.root[i];
             c.root[i]=a.root[i]+(a.root[i]-a.previous[i]);
         }
     }
-    if (!found) return;
+    if (candidates.empty()) return;
     const auto count=input->instances;
     if (count>256) throw Fault{"follow instance count"};
     auto window=source(op.window);
@@ -66,7 +70,7 @@ void Machine::follow(Id id) {
     const auto size=size_t(count)*InstanceWindow::size;
     const auto bytes=count==1?record_bytes(window):window.read();
     if (bytes.size()<size) throw Fault{"short follow window"};
-    struct Move {u32 record;float scale;const Candidate *owner;};
+    struct Move {u32 record;float scale;const Anchor *owner;};
     std::array<Move,256> moves;
     size_t moved=0;
     for (u32 r=0;r<count;++r) {
@@ -75,9 +79,8 @@ void Machine::follow(Id id) {
         // The game leaves some records without a pose. They stay as written.
         if (!std::isfinite(root[0]) || !std::isfinite(root[1]) || !std::isfinite(root[2])) continue;
         float best=1e30f;
-        const Candidate *nearest{};
-        for (size_t i=0;i<found;++i) {
-            const auto &c=candidates[i];
+        const Anchor *nearest{};
+        for (const auto &c:candidates) {
             const float dx=root[0]-c.root[0],dy=root[1]-c.root[1],dz=root[2]-c.root[2];
             const float h=std::sqrt(dx*dx+dz*dz);
             if (std::abs(dy)<=vertical && h<best) {best=h;nearest=&c;}

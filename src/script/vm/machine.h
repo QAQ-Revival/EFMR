@@ -100,10 +100,10 @@ struct Machine {
     void apply_shape(Id id);
     void apply_quantized(const Shape &shape,ShapeResult &last);
     void apply_proportions(Id id);
-    // Owner roots for follow, by key (owner * 8 + actor slot). A new VM
-    // starts empty, so F10 forgets every anchor.
-    struct Anchor {std::array<float,3> root{},previous{};float scale{};u32 frame{};};
-    std::array<Anchor,256> anchors{};
+    // A key retains the existing owner*8+lowBits ABI. Distinct actors can
+    // share those bits. Scan only the live roots, never every possible slot.
+    struct Anchor {std::array<float,3> root{},previous{};float scale{};u32 frame{},key{};};
+    std::vector<Anchor> anchors,followCandidates;
     u32 scaledFrame{};
     std::array<u32,32> ownerScaled{};
     static bool recent(u32 frame,u32 now) {return frame && now-frame<=1;}
@@ -119,6 +119,7 @@ struct Machine {
     std::vector<OverlayItem> menu;
     std::unordered_map<const Data *,uint16_t> clearedLayers;
     ef::menu::Focus menuFocus;
+    std::optional<ef::menu::Point> menuPad;
     void update_menus();
     void palette_command(Id id,bool draw,unsigned depth);
     const MaterialRule *material{};

@@ -68,13 +68,21 @@ post $post=$held
     frame("lbutton",.5f,.7f);CHECK(val("x")==2 && val("y")==1.5f && val("sample")==21.5f);
     frame();CHECK(val("held")==0 && val("post")==0 && val("called")==3);
     frame("rbutton");CHECK(val("sample")==-1 && val("post")==0);
-    frame();frame("xb_a");CHECK(val("sample")==-1 && val("called")==3);
+    // The initial pad position is clamped to the lower bound (150,100).
+    frame();frame("xb_a");CHECK(val("sample")==2.75f && val("called")==4 && val("held"));
     frame();frame("lbutton");CHECK(val("held")==1);
-    frame("f8");CHECK(!val("held") && val("called")==4);
-    frame();frame("f7");frame();frame("lbutton");CHECK(val("called")==5);
+    frame("f8");CHECK(!val("held") && val("called")==5);
+    frame();frame("f7");frame();frame("lbutton");CHECK(val("called")==6);
     frame("lbutton",.8f,.5f,false);
-    CHECK(vm.overlay().empty() && val("post")==0 && val("called")==5);
-    frame("lbutton");CHECK(val("called")==5 && !val("held"));
+    CHECK(vm.overlay().empty() && val("post")==0 && val("called")==6);
+    frame("lbutton");CHECK(val("called")==6 && !val("held"));
     frame();frame("f7");frame();frame("lbutton");frame("xb_right");frame("xb_x");
     CHECK(val("sample")==-1 && !val("held") && !vm.stats().errors);
+    // The last movement clamped to (250,200). Accept captures that point
+    // and holds it independently from the mouse until the next release.
+    frame();frame("xb_a");
+    CHECK(val("held")==1 && val("sample")==8.25f && val("post")==1);
+    frame("xb_a");
+    CHECK(val("held")==1 && val("sample")==8.25f);
+    frame();CHECK(!val("held") && !val("post"));
 }

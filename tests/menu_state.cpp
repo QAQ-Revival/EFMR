@@ -1,4 +1,5 @@
 #include "script/scripts.h"
+#include <cmath>
 #include <fstream>
 #include <iostream>
 
@@ -100,6 +101,9 @@ panel=*,1,1,8,8,none
     CHECK(samples==1 && get("mirror")==1 && get("open")==1);
     tick("xb_right");
     CHECK(samples==1 && !get("mirror") && get("before")==1 && get("pad")==1 && get("x")==130 && get("y")==90);
+    const auto &pointer=vm.overlay().back().params;
+    CHECK(pointer[12]==4 && std::abs(pointer[0]+pointer[2]*.5f-.13f)<1e-5f &&
+          std::abs(pointer[1]+pointer[3]*.5f-.18f)<1e-5f);
     tick("lbutton",.15f,.2f);
     CHECK(get("down")==1 && get("drag")==1 && !get("pad"));
     tick("f9");

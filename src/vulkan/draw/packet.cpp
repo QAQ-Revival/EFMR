@@ -124,6 +124,13 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &
         }
         if (!stride || draw.maxVertex>=int64_t(v.size()/stride)) return false;
         if (layout.dynamicStride) draw.stride[j]=stride;
+        // Explicit history still wins. When both slots refer to the very
+        // same script snapshot, bind the prepared range a second time.
+        if (j==3 && draw.vb[0].buffer && v.original<0 && slots.vb[0].original<0 &&
+            HistoryStreams::same(v,slots.vb[0])) {
+            draw.vb[3]=draw.vb[0];
+            continue;
+        }
         if (v.original>=0 && size_t(v.original)<s.vb.size() && v.data->bufferSerial) {
             // Keep the reference on the original stream, including its
             // bound offset. Do not upload an entire mapped game buffer.

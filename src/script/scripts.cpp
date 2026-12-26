@@ -85,12 +85,13 @@ bool Scripts::wants_draw(const DrawArgs &draw) const {
     // An index count alone can match hundreds of unrelated scene draws.
     // Test the remaining known arguments before reading any device memory.
     const auto &p=impl->program;
+    const bool scaled=impl->follow_active();
     const auto &broad=draw.vertices?p.anyVertices:p.anyCount;
-    for (auto &range:broad) if (range.matches(draw)) return true;
+    for (auto &range:broad) if (range.matches(draw,scaled)) return true;
     const auto &ranges=draw.vertices?p.vertexRanges:p.ranges;
     auto it=ranges.find(draw.vertices?draw.vertices:draw.count);
     if (it==ranges.end()) return false;
-    for (auto &range:it->second) if (range.matches(draw)) return true;
+    for (auto &range:it->second) if (range.matches(draw,scaled)) return true;
     return false;
 }
 float Scripts::filter(u32 hash,const DrawArgs &draw,u32 format,const Data *image) const {
@@ -102,7 +103,7 @@ float Scripts::filter(u32 hash,const DrawArgs &draw,u32 format,const Data *image
         auto found=impl->program.triggers.find(id);
         if (found==impl->program.triggers.end()) continue;
         for(const auto &t:found->second) {
-            if ((t.count && t.count!=draw.count) || !t.range.matches(draw) ||
+            if ((t.count && t.count!=draw.count) || !t.range.matches(draw,impl->follow_active()) ||
                 (t.format && t.format!=format) || t.priority<priority || !t.image.matches(image)) continue;
             matched=true;
             if (t.filter) {index=*t.filter;priority=t.priority;}
@@ -118,7 +119,7 @@ float Scripts::material_filter(bool shadow) const {
 bool Scripts::interested(u32 hash,const DrawArgs &draw) const {
     auto it=impl->program.triggers.find(hash);
     if (it==impl->program.triggers.end()) return false;
-    for (auto &t:it->second) if (t.accepts(draw)) return true;
+    for (auto &t:it->second) if (t.accepts(draw,impl->follow_active())) return true;
     return false;
 }
 std::shared_ptr<const ShaderHooks> Scripts::shader_overrides(uint64_t vertex,uint64_t pixel) const {

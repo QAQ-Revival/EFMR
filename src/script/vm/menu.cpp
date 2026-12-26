@@ -83,7 +83,10 @@ void Machine::update_menus() {
             }
             // A shortcut can transfer focus to a different menu in this
             // frame. Only its controls should cover the legacy overlay.
-            if (result.open) menu.resize(begin);
+            if (result.open) {
+                menu.resize(begin);
+                menuPad=result.padPointer;
+            }
             for (const auto &item:result.items) {
                 if (menu.size()>=4096) break;
                 View image;

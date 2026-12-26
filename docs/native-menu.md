@@ -98,7 +98,9 @@ drag=2,100,50,200,200,ResourceWheel,$x,$y,$held,NativeActionMove,NativeActionRes
 
 An active shortcut can open a page outside the character screen. Like an explicit character shortcut, it transfers focus between native menus. A focused legacy menu retains priority. The opener still requires the character condition. Cursor bounds are left, top, right and bottom in design units.
 
-A drag starts inside the rectangle and updates the two variables relative to its top-left corner. Its bottom-right corner is (1,1). Coordinates can extend beyond the rectangle during capture so the action can apply a circular limit without losing direction. Use a nonpersistent variable for the held flag. Release, page changes and loss of focus clear it. The move action runs on each captured frame. The optional secondary action can reset the control. Gamepad confirmation does not sample the mouse position.
+A drag starts inside the rectangle and updates the two variables relative to its top-left corner. Its bottom-right corner is (1,1). Coordinates can extend beyond the rectangle during capture so the action can apply a circular limit without losing direction. Use a nonpersistent variable for the held flag. Release, page changes and loss of focus clear it. The move action runs on each captured frame. The optional secondary action can reset the control.
+
+Hold `accept` while using `move` to drag with the keyboard or controller. The pointer ring marks the point used for hit testing, sliders, drag pads and the native palette. Mouse movement returns control to the mouse and releases the controller's drag.
 
 ## Key names and short presses
 

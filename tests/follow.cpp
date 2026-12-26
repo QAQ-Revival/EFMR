@@ -103,6 +103,20 @@ if $moved > 0
     drawindexedinstanced=from_caller
 endif
 
+[TextureOverrideGated]
+hash=80000008
+match_index_count=63
+match_instance_count=<=256
+match_first_instance=0
+condition=follow_scale
+$owner=-1
+run=CommandListDraw
+[TextureOverrideGatedSharedCount]
+hash=80000009
+match_index_count=3
+condition=follow_scale
+$owner=-1
+run=CommandListDraw
 [TextureOverrideProp]
 hash=80000002
 match_index_count=3
@@ -144,6 +158,9 @@ post $plain=$plain+1
 
     // Nothing is scaled yet: gated hooks are skipped, others still run.
     CHECK(!vm.follow_active());
+    CHECK(!vm.wants_draw(63,0,0) && !vm.interested(0x80000008,63,0));
+    CHECK(vm.wants_draw(3,0,0) && vm.interested(0x80000001,3,0));
+    CHECK(!vm.interested(0x80000009,3,0));
     Input effect{0,3};
     effect.overrides=mixed.get();
     auto result=vm.execute(effect);
@@ -162,6 +179,9 @@ post $plain=$plain+1
     bind(owner,anchor);
     CHECK(!vm.execute(owner).failed && vm.follow_active());
 
+    CHECK(vm.wants_draw(63,0,0) && vm.interested(0x80000008,63,0));
+    CHECK(vm.interested(0x80000009,3,0));
+    CHECK(!vm.wants_draw(DrawArgs{63,0,0,1,1}) && !vm.wants_draw(DrawArgs{63,0,0,257,0}));
     Input prop{0x80000002,3};
     prop.instances=3;
     bind(prop,window);
@@ -237,6 +257,24 @@ post $plain=$plain+1
     const auto claimed=result.draws.front().slots.get(DrawSlots::VertexConstants,2);
     CHECK(same(claimed,1,window,1) && near(get(claimed,0,3),{10.6f,1.2f,20,1}));
     CHECK(vm.stats().dispatches==0);
+
+    // Slots 0 and 8 have the same legacy key. Repeated shadow and colour
+    // passes must not evict the second actor or change the first actor.
+    vm.present();
+    vm.present();
+    CHECK(!vm.wants_draw(63,0,0));
+    for (int pass=0;pass<12;++pass) vm.execute(owner);
+    Input second=owner;
+    bind(second,neighbour);
+    vm.execute(second);
+    result=vm.execute(own);
+    CHECK(result.draws.size()==1 && vm.value("$\\follow\\moved")==2);
+    const auto both=result.draws.front().slots.get(DrawSlots::VertexConstants,2);
+    CHECK(near(get(both,0,3),{10.6f,1.2f,20,1}) && near(get(both,1,3),{12.14f,1.2f,20,1}));
+    vm.present();
+    CHECK(vm.wants_draw(63,0,0) && vm.execute(own).draws.size()==1);
+    vm.present();
+    CHECK(!vm.wants_draw(63,0,0));
 
     // A reload forgets every anchor. An undeclared capability rejects the package.
     vm.load(mods);

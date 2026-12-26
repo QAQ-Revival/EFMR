@@ -25,10 +25,12 @@ struct DrawTest {
 
 struct DrawRange {
     DrawTest indices,first,base,instances,start,vertices;
+    bool scaledOnly{};
     bool operator==(const DrawRange &) const=default;
     DrawTest *field(std::string_view key);
-    bool matches(const DrawArgs &draw) const {
-        return indices.matches(draw.count) && first.matches(draw.first) && base.matches(draw.base) &&
+    bool matches(const DrawArgs &draw,bool scaled=true) const {
+        return (!scaledOnly || scaled) && indices.matches(draw.count) &&
+               first.matches(draw.first) && base.matches(draw.base) &&
                instances.matches(draw.instances) && start.matches(draw.start) && vertices.matches(draw.vertices);
     }
 };

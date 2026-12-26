@@ -190,10 +190,10 @@ Output Machine::execute(const Input &draw) {
         }
         // The same shader can serve native and legacy characters. Keep the
         // legacy material callbacks only for draws with a legacy participant.
-        result.nativeOnly=program.stats.nativeEntries && !triggers.empty() && std::none_of(triggers.begin(),triggers.end(),
-            [&](const Trigger &t){return !t.native && t.accepts(draw.arguments());});
-        result.matched=!overrides.empty() || !draw.shaderCommands.empty();
         const bool scaled=follow_active();
+        result.nativeOnly=program.stats.nativeEntries && !triggers.empty() && std::none_of(triggers.begin(),triggers.end(),
+            [&](const Trigger &t){return !t.native && t.accepts(draw.arguments(),scaled);});
+        result.matched=!overrides.empty() || !draw.shaderCommands.empty();
         for (auto hook:overrides) if (scaled || !hook.scaled) run(hook.before);
         for (auto hook:draw.shaderCommands) if (hook.before) run(hook.before);
         if (!draw.single) for (const auto &rule:program.materials) if (draw.pixelFilter==rule.filter) {
@@ -203,7 +203,7 @@ Output Machine::execute(const Input &draw) {
         }
         collectingRoutes=true;
         for (const auto &t:triggers) {
-            if (!t.accepts(draw.arguments())) continue;
+            if (!t.accepts(draw.arguments(),scaled)) continue;
             result.matched=true;
             ++program.stats.matches;
             run(t.command);
@@ -220,7 +220,7 @@ Output Machine::execute(const Input &draw) {
                 result.skip=true;
             }
         }
-        for (const auto &t:triggers) if (t.post && t.accepts(draw.arguments())) run(t.post);
+        for (const auto &t:triggers) if (t.post && t.accepts(draw.arguments(),scaled)) run(t.post);
         if (material && !result.nativeOnly) run(material->after);
         for (auto hook:draw.shaderCommands) if (hook.after) run(hook.after);
         for (auto hook:overrides) if (hook.after && (scaled || !hook.scaled)) run(hook.after);

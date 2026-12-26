@@ -140,8 +140,8 @@ struct Trigger {
     int priority{};
     DrawRange range;
     ImageRange image;
-    bool accepts(const DrawArgs &draw) const {
-        return (draw.vertices?vertexRule:indexRule) && (!count || count==draw.count) && range.matches(draw);
+    bool accepts(const DrawArgs &draw,bool scaled=true) const {
+        return (draw.vertices?vertexRule:indexRule) && (!count || count==draw.count) && range.matches(draw,scaled);
     }
     std::optional<float> filter;
 };

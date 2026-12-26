@@ -37,7 +37,7 @@ void Machine::palette_command(Id id,bool draw,unsigned depth) {
         return s;
     };
     auto s=state();
-    const auto action=s.edit({frame.cursorX,frame.cursorY},frame.focused && number(Clicked)!=0,
+    const auto action=s.edit(menuPad.value_or(menu::Point{frame.cursorX,frame.cursorY}),frame.focused && number(Clicked)!=0,
                             frame.focused && number(Held)!=0);
     put(Mode,float(s.mode));put(Drag,float(s.drag));put(Selected,float(s.selected));
     put(Changed,action==0?1.f:0.f);put(Action,float(action<0 || action==3?0:action));

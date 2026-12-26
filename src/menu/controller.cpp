@@ -99,7 +99,10 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
     if (input.cursorUnit==Unit::Normalized) {
         cursor.x*=input.viewport.x;cursor.y*=input.viewport.y;
     }
-    if (cursor.x!=lastCursor.x || cursor.y!=lastCursor.y) usingPad=false;
+    if (usingPad && (cursor.x!=lastCursor.x || cursor.y!=lastCursor.y)) {
+        usingPad=false;
+        drag=none;
+    }
     lastCursor=cursor;
     auto visible=[&](const Control &c){return geometry.visible(c,page);};
     auto hit=[&](Point p) {
@@ -133,21 +136,19 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
         dismiss|=a.close;
     };
     auto activate=[&](bool padInput,bool secondary,bool hold) {
+        // A new device must not inherit the other pointer's captured control.
+        if (usingPad!=padInput) drag=none;
         usingPad=padInput;
-        // A reset or pad action must not be overwritten by a held mouse.
-        if (padInput || secondary) cancelDrag=true;
+        if (secondary) cancelDrag=true;
         const Point point=padInput?geometry.pointer(pad):cursor;
         const auto index=hit(point);
         if (index==none) return;
         const auto &c=model.controls[index];
         if (c.pad && !secondary) {
-            if (!padInput) drag=index;
+            drag=index;
             return;
         }
-        if (c.slider && !secondary) {
-            if (padInput) slide(c,point);
-            else drag=index;
-        }
+        if (c.slider && !secondary) drag=index;
         if (hold) return;
         apply(secondary?c.secondary:c.primary);
     };
@@ -155,7 +156,7 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
         return active && !open && input.character && model.opener && model.opener->visible && usable(geometry.opener) &&
                (!focus.owner || focus.owner==model.owner);
     };
-    bool down=false;
+    bool down=false,padDown=false;
     for (size_t i=0;i<held.size();++i) {
         const auto &b=model.bindings[i];
         const bool pressed=input.focused && input.pressed && std::any_of(b.chords.begin(),b.chords.end(),
@@ -166,6 +167,7 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
         // newly exposed button or starts a drag underneath the launcher.
         if (!pressed || !b.enabled(active,wasOpen && open,input.character)) continue;
         if (b.event==Event::Hold || b.event==Event::Primary) down=true;
+        if (b.event==Event::Accept) padDown=true;
         if (!edge) continue;
         switch (b.event) {
         case Event::OpenAt:
@@ -184,7 +186,8 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
         case Event::Close: hide(focus);break;
         case Event::Move:
             if (!open) break;
-            usingPad=cancelDrag=true;
+            if (!usingPad) drag=none;
+            usingPad=true;
             pad.x=std::clamp(pad.x+b.step.x,model.padMin.x,std::max(model.padMin.x,model.padMax.x));
             pad.y=std::clamp(pad.y+b.step.y,model.padMin.y,std::max(model.padMin.y,model.padMax.y));
             break;
@@ -220,20 +223,21 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
         }
     }
     Result result;
-    if (!open || !down || cancelDrag || dismiss || (nextPage!=none && nextPage!=page)) drag=none;
+    if (!open || !(usingPad?padDown:down) || cancelDrag || dismiss || (nextPage!=none && nextPage!=page)) drag=none;
     if (drag!=none && (!visible(model.controls[drag]) || !geometry.enabled(model.controls[drag]) ||
         !usable(geometry.bounds(model.controls[drag])))) drag=none;
     if (drag!=none) {
         const auto &c=model.controls[drag];
-        if (!c.pad) slide(c,cursor);
+        const auto point=usingPad?geometry.pointer(pad):cursor;
+        if (!c.pad) slide(c,point);
         else {
             const auto r=geometry.full(c);
             if (!usable(r)) valid=false;
             else {
                 // Do not clamp axes independently. A wheel needs the original
                 // direction even when the pointer is outside the rectangle.
-                edits.push_back({c.pad->x,(cursor.x-r.x)/r.width});
-                edits.push_back({c.pad->y,(cursor.y-r.y)/r.height});
+                edits.push_back({c.pad->x,(point.x-r.x)/r.width});
+                edits.push_back({c.pad->y,(point.y-r.y)/r.height});
                 edits.push_back({c.pad->held,1.f});
                 result.heldField=c.pad->held;
                 apply(c.primary);
@@ -271,7 +275,9 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
         result.items.push_back(item);
     };
     if (open) {
-        const auto hot=hit(usingPad?geometry.pointer(pad):cursor);
+        const auto point=usingPad?geometry.pointer(pad):cursor;
+        if (usingPad) result.padPointer=Point{point.x/input.viewport.x,point.y/input.viewport.y};
+        const auto hot=hit(point);
         for (size_t i=0;i<model.controls.size();++i)
             if (visible(model.controls[i])) render(model.controls[i],i==hot,i==drag);
         const auto hover=(drag==none && !down)?hot:none;

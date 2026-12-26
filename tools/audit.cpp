@@ -1,4 +1,7 @@
 #include "efmi/rules.h"
+#include "efmi/image_file.h"
+#include "efmi/small_kernels.h"
+#include "efmi/text_layout.h"
 #include "shader/shader.h"
 #include "script/scripts.h"
 #include "material_report.h"
@@ -61,6 +64,23 @@ struct Probe {
 };
 #endif
 
+// The startup notice is a real compute call, even in an otherwise empty
+// installation. Use the runtime's CPU layout for the exact stock shader.
+// Unknown shaders and invalid font data must still report failures.
+static bool offline_text(const std::filesystem::path &path,ef::Compute &cs) {
+    const auto &font=cs.inputs[100];
+    if (!font.data || font.viewFormat || font.data->file.empty() ||
+        path.filename()!=L"TextPrinter.hlsl") return false;
+    std::string source;
+    if (!ef::include_file(path,source) || ef::recognize_kernel(source)!=ef::SmallKernel::TextLayout) return false;
+    ef::ImageFile atlas;
+    if (!ef::open_image(font.data->file,atlas) || !atlas.dds || atlas.width!=256 || atlas.height!=96 ||
+        (atlas.dxgi!=28 && atlas.dxgi!=87)) return false;
+    ef::Bytes pixels(256*96*4);
+    if (std::fread(pixels.data(),1,pixels.size(),atlas.dds.get())!=pixels.size()) return false;
+    return ef::layout_text(cs,ef::glyph_widths(pixels.data(),atlas.dxgi==87?2u:0u));
+}
+
 int wmain(int argc, wchar_t **argv) {
     const auto mode=argc>=3?std::wstring_view(argv[2]):std::wstring_view{};
     const bool scene=mode==L"--scene-probe";
@@ -114,6 +134,7 @@ int wmain(int argc, wchar_t **argv) {
     Probe probe;
 #endif
     ef::Scripts vm;
+    vm.set_dispatch(offline_text);
 #ifdef EF_GPU_TEST
     const bool warm=inspect || mode==L"--warm-probe";
     if (warm || mode==L"--gpu-probe") {
@@ -128,7 +149,9 @@ int wmain(int argc, wchar_t **argv) {
         probe.kernels.finish_prewarm();
     }
 #endif
-    vm.present();
+    ef::Frame frame{};
+    frame.width=1920;frame.height=1080;
+    vm.present(frame);
     if (mode==L"--probe" || mode==L"--gpu-probe" || mode==L"--warm-probe" || inspect) {
         auto make=[](int bytes,ef::u32 stride) {
             ef::View v{std::make_shared<ef::Data>()};
@@ -185,8 +208,8 @@ int wmain(int argc, wchar_t **argv) {
                 if (inspect) for (const auto &packet:plan.draws) materials.add(input,packet);
                 changed+=std::any_of(plan.draws.begin(),plan.draws.end(),[](auto &d){return d.slots.ib.data && !d.slots.ib.data->file.empty();});
             }
-            if (inspect) vm.present(ef::Frame{(pass+1)*0.25f});
-            else vm.present();
+            if (inspect) frame.time=(pass+1)*0.25f;
+            vm.present(frame);
             std::cout << "Simulated pass " << pass << ": " << emitted << " draws, " << changed << " custom IB plans, "
                       << skips << " skips, " << errors << " failed\n";
             if (inspect) materials.print();

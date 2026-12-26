@@ -134,6 +134,7 @@ struct Result {
     bool open{};
     Id page{},hot=none;
     Point pad{};
+    std::optional<Point> padPointer; // normalized client coordinates while navigating
     Changes changes;
     std::vector<Item> items;
     Id heldField=none;

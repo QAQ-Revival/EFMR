@@ -117,7 +117,7 @@ void Machine::check_texture(Id id,std::optional<int> element,unsigned depth,Id p
         while (!aborted && (a<exact.size() || b<general.size())) {
             const auto &t=b==general.size() || (a<exact.size() && exact[a].priority<=general[b].priority)?
                 exact[a++]:general[b++];
-            if ((t.format && t.format!=format) || !t.range.matches(draw) ||
+            if ((t.format && t.format!=format) || !t.range.matches(draw,follow_active()) ||
                 !t.image.matches(selected.data.get())) continue;
             const auto cmd=post?t.post:t.command;
             if (cmd) run(cmd,depth+1);
