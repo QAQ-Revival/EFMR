@@ -292,6 +292,7 @@ add_library(efruntime STATIC
   src/vulkan/frame/menu_renderer.cpp
   src/vulkan/frame/menu_input.cpp src/vulkan/frame/menu_input.h
   src/vulkan/frame/key_input.cpp src/vulkan/frame/key_input.h
+  src/vulkan/frame/gamepads.cpp src/vulkan/frame/gamepads.h
   src/vulkan/frame/private_renderer.cpp src/vulkan/frame/private_renderer.h
   src/vulkan/frame/private_layers.cpp src/vulkan/frame/private_layers.h
   src/vulkan/frame/overlay_bindings.cpp src/vulkan/frame/overlay_bindings.h
@@ -321,7 +322,7 @@ target_include_directories(efruntime PRIVATE vendor/glslang vendor/SPIRV-Headers
 target_include_directories(efruntime PUBLIC vendor/Vulkan-Headers/include)
 target_link_libraries(efruntime
   PUBLIC efrules
-  PRIVATE minhook reflect glslang glslang-default-resource-limits SPIRV SPIRV-Tools-opt pcre2-8-static comctl32
+  PRIVATE minhook reflect glslang glslang-default-resource-limits SPIRV SPIRV-Tools-opt pcre2-8-static comctl32 dinput8 dxguid
 )
 
 if(MSVC)

@@ -1,4 +1,5 @@
 #include "script/key_latch.h"
+#include "vulkan/frame/gamepads.h"
 #include <algorithm>
 #include <iostream>
 #include <windows.h>
@@ -16,6 +17,47 @@ bool frame(ef::KeyLatch &key,bool *fresh=nullptr) {
 
 int main() {
     using namespace ef;
+    {
+        // The render thread reads snapshots. Only a completed poll can
+        // change a button, and a late driver result cannot undo a reset.
+        vk::PadCache pads;
+        pads.configure({true,true});
+        const int xb=input_code("xb_a"),ps=input_code("ps_cross"),ns=input_code("ns_dpad_left");
+        const vk::PadButtons held{1u<<12,1u<<1,1u<<input::DpadLeft};
+        CHECK(pads.publish(pads.generation,held,10));
+        CHECK(pads.current(14).down(xb) && pads.current(14).down(ps) && pads.current(14).down(ns));
+        CHECK(!pads.current(14).down(input_code("ps_circle")) && !pads.current(14).down(input_code("ns_a")));
+        const auto inFlight=pads.generation;
+        pads.reset();
+        CHECK(!pads.publish(inFlight,held,15) && !pads.current(16).down(ps));
+        CHECK(pads.publish(pads.generation,held,20));
+        CHECK(pads.current(24).down(ps) && !pads.current(300).down(ps));
+        const auto both=pads.generation;
+        CHECK(pads.publish(both,held,310));
+        pads.configure({true,false});
+        CHECK(!pads.publish(both,held,312) && !pads.current(313).down(ps) && pads.current(313).down(xb));
+        pads.configure({true,true});
+        CHECK(!pads.current(314).down(ps));
+
+        // A controller tap and release (or disconnect) between two frames
+        // reaches the latch with the modifiers from the original press.
+        KeyLatches latches;
+        KeyFrame keys;
+        keys.focused=true;
+        keys.chord("ctrl ps_cross");
+        latches.watch(keys,315);
+        auto poll=[&](uint64_t now,vk::PadButtons buttons,uint8_t mods) {
+            pads.publish(pads.generation,buttons,now);
+            latches.next();
+            latches.sample(ps,pads.current(now).down(ps),mods);
+        };
+        poll(316,held,ModControl);
+        poll(320,{},0);
+        latches.consume(keys);
+        CHECK(keys.fresh[ps] && keys.chord("ctrl ps_cross"));
+        latches.consume(keys);
+        CHECK(!keys.chord("ps_cross"));
+    }
     {
         FrameworkKeys hot;
         hot.reload={VK_F10};

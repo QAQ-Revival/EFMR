@@ -4,8 +4,8 @@
 #include <iosfwd>
 
 namespace ef::vk {
-// Samples the inputs that chords read, both at each frame and on a polling
-// thread in between, so a press shorter than a frame is not lost.
+// Consume latched presses, including taps between frames. Only the polling
+// thread talks to controllers. Frames read its cached buttons.
 // Render thread only, under rt->guard.
 KeyFrame &sample_keys(HWND window,bool focused,const FrameworkKeys &shortcuts,std::ostream &log);
 // A new device starts with every input released.

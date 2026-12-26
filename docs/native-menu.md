@@ -129,7 +129,7 @@ Controller buttons are written with the PlayStation layout as the reference. Eac
 | `ps_touchpad`, `ps_mute` | none | none |
 | none | none | `ns_capture` |
 
-An Xbox trigger presses past XInput's standard threshold, about an eighth of its travel. The `xb_` names read XInput. The `ps_` and `ns_` names read the system joystick driver, which does not take the controller from the game.
+An Xbox trigger presses past XInput's standard threshold, about an eighth of its travel. The `xb_` names read XInput. The `ps_` and `ns_` names use DirectInput 8 in non-exclusive foreground mode. One background thread discovers controllers and reads their buttons. Frames use the cached state and latched presses. If a driver stops responding for more than 250 ms, held buttons read as released until polling resumes.
 
 One key list, such as a menu's `accept` or all `key` lines of a script key, is one binding. A controller family that the binding names anywhere uses exactly the names written for it. A family it never names follows the binding's `ps_` names by place, or its `xb_` names if it has no `ps_` names, or else its `ns_` names. A chord whose button has no counterpart, such as `ps_touchpad`, is not carried over. Keyboard keys and modifiers in a chord are carried over unchanged.
 
