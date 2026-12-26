@@ -6,7 +6,9 @@
 #include <iosfwd>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <shared_mutex>
 #include <tuple>
 #include <vector>
 
@@ -24,6 +26,20 @@ struct SurfacePresent {
     void write(std::ostream &log,VkResult result,bool group) const;
 };
 
+struct OverlayPipeline {
+    static constexpr uint32_t capacity=8,firstImage=132;
+    VkPipeline handle{};
+    std::array<int16_t,capacity> sources{};
+    uint32_t count{};
+};
+// One fully recorded window draw. Its command buffer pins all sampled
+// images and owns a separate coherent uniform range for each draw.
+struct OverlayDraw {
+    VkPipeline pipeline{};
+    uint32_t count{},instances{},first{},firstInstance{};
+    std::array<VkImageView,OverlayPipeline::capacity> images{};
+    unsigned char *params{};
+};
 struct SurfaceSlot {
     VkImage image{};
     VkImageView view{};
@@ -35,14 +51,9 @@ struct SurfaceSlot {
     VkDescriptorPool descriptorPool{};
     std::vector<VkDescriptorSet> sets;
     std::shared_ptr<OverlayTargets> targets;
+    std::vector<OverlayDraw> draws;
     uint32_t recordedFrame{};
     bool submitted{};
-};
-struct OverlayPipeline {
-    static constexpr uint32_t capacity=8,firstImage=132;
-    VkPipeline handle{};
-    std::array<int16_t,capacity> sources{};
-    uint32_t count{};
 };
 struct Surface {
     VkFormat format{};
@@ -53,6 +64,9 @@ struct Surface {
     VkPipelineLayout layout{};
     VkSampler sampler{};
     std::vector<SurfaceSlot> slots;
+    // Acquire under the registry. A presenter can keep the slot alive
+    // across a driver call but must release this before relocking it.
+    std::unique_ptr<std::mutex> menuFlight=std::make_unique<std::mutex>();
     using PipelineKey=std::tuple<std::filesystem::path,std::filesystem::path,bool,bool,
         std::shared_ptr<const GraphicsPass>,VkFormat,uint32_t,uint32_t>;
     std::map<PipelineKey,OverlayPipeline> pipelines;
@@ -82,5 +96,6 @@ bool make_surface(VkSwapchainKHR chain,Surface &surface,uint32_t family);
 bool make_overlay_layout(Surface &surface);
 bool make_overlay_slot(SurfaceSlot &slot,uint32_t family);
 void close_surface(Surface &surface);
-VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present);
+void await_menu_image(const VkPresentInfoKHR &present,std::unique_lock<std::shared_mutex> &registry);
+VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present,std::unique_lock<std::shared_mutex> *registry=nullptr);
 } // namespace ef::vk

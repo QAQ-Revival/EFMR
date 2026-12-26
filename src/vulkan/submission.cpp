@@ -83,6 +83,8 @@ VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *inf
         // Streamline's own presents of an HDR swapchain carry neither the menu
         // nor capture rows; the game-level present already handled both.
         const auto role=hdr_engaged() && active.load()?hdr_role(*info):HdrRole::Sdr;
+        if (active.load() && info->swapchainCount==1 && role==HdrRole::Sdr)
+            await_menu_image(*info,lock);
         // Snapshot the recording frame before present() can end it. Capture
         // failures must never change the game's queue operation or its result.
         if (active.load() && rt->hunting.active() && role!=HdrRole::Lower) {
@@ -116,7 +118,7 @@ VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *inf
                 display.pWaitSemaphores=&done;
             }
         } else if (active.load() && info->swapchainCount==1 && role==HdrRole::Sdr) {
-            try { done=paint(queue,*info); } catch (...) { rt->log<<"Menu rendering failed"<<std::endl; }
+            try { done=paint(queue,*info,&lock); } catch (...) { rt->log<<"Menu rendering failed"<<std::endl; }
             if (done) {
                 display.waitSemaphoreCount=1;
                 display.pWaitSemaphores=&done;

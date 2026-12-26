@@ -85,7 +85,7 @@ int main() {
     const auto set=state.sets[0].set=handle<VkDescriptorSet>(1);
     auto &src=rt->desc.sets[set];
     src.shape=std::make_shared<SetShape>();
-    rt->recordings[cmd].setPools[src.shape->replica].remaining=16;
+    rt->recordings[cmd].setPools[src.shape->replica].remaining=32;
     for (u32 i=0;i<3;++i) {
         constexpr auto type=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
         src.shape->bindings.push_back({i,type,1,i});
@@ -188,6 +188,26 @@ int main() {
     CHECK(prepare_sets(cmd,state,layout,many,third,nullptr));
     CHECK(writes==0x3ffffff8 && copies==0xc0000007 && third.sets[0].replacement!=first.sets[0].replacement);
 
+    // Interleaved sets can use the same binding number. Emit in set order,
+    // with one offset list per edit even when the two donors are identical.
+    {
+        state.sets[1]={set,{768}};
+        auto extra=input[3];extra.set=1;
+        input.push_back(extra);
+        DrawSlots mixed(Slots{});
+        mixed.bind(DrawSlots::PixelViews,31,ref);
+        mixed.bind(DrawSlots::PixelViews,3,ref);
+        mixed.bind(DrawSlots::PixelViews,4,ref);
+        alignas(std::max_align_t) std::byte storage[256];
+        std::pmr::monotonic_buffer_resource arena(storage,sizeof storage,std::pmr::null_memory_resource());
+        BatchDraw draw(&arena);
+        CHECK(prepare_sets(cmd,state,layout,mixed,draw,nullptr));
+        CHECK(draw.sets.size()==2 && draw.sets[0].slot==0 && draw.sets[1].slot==1);
+        CHECK(draw.sets[0].offsets==state.sets[0].offsets && draw.sets[1].offsets==state.sets[1].offsets);
+        CHECK(draw.sets[0].replacement!=draw.sets[1].replacement);
+        input.pop_back();
+    }
+
     // Every draw brings a new instance record. Only its offset may change,
     // and the 64 KiB binding behind it reads as zero in any draw order.
     constexpr size_t slot=65536;
@@ -199,11 +219,18 @@ int main() {
     page.ranges.rewind(true);
     const Register constants{0,31,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,slot};
     layout.vs.cb={constants};
+    layout.ps.cb={constants};
+    layout.vs.cb.front().size=128;
     auto record=[&](unsigned char value) {
         View v{std::make_shared<Data>()};
         v.data->stride=16;v.data->bytes=std::make_shared<Bytes>(256,value);
         DrawSlots one(Slots{});
         one.bind(DrawSlots::VertexConstants,0,v);
+        // One shared binding must use the vertex record but the larger
+        // pixel-stage window, despite the conflicting pixel data.
+        View pixel{std::make_shared<Data>()};
+        pixel.data->bytes=std::make_shared<Bytes>(256,0xff);
+        one.bind(DrawSlots::PixelConstants,0,pixel);
         BatchDraw draw;
         writes=0;
         if (!prepare_sets(cmd,state,layout,one,draw,nullptr) || draw.sets.size()!=1) return BatchDraw::Set{};

@@ -292,8 +292,15 @@ int main() {
     for (int i=100;i>=1;--i) times.note(t+=i*1000000ull);
     auto percentiles=times.report();
     CHECK(percentiles[0]==50 && percentiles[1]==95 && percentiles[2]==99);
+    CHECK(percentiles[3]==10);
     times.note(t+10000000);
     CHECK(times.report()[0]==10 && times.report()[0]==0);
+    t+=10000000;
+    for (unsigned i=0;i<198;++i) times.note(t+=10000000);
+    times.note(t+=15000000);
+    times.note(t+=25000000);
+    percentiles=times.report();
+    CHECK(percentiles[2]==10 && percentiles[3]==50 && times.report()[3]==0);
     clock.submission(1,1200,10);
     CHECK(clock.present(11));
     clock.drew=true;

@@ -78,12 +78,15 @@ static const OverlayPipeline &menu_pipeline(Surface &sc,const OverlayItem &item,
 bool record_layers(Surface &sc,SurfaceSlot &slot,const std::vector<OverlayItem> &items,bool privateOnly) {
     auto d=rt->device;
     auto cmd=slot.command;
+    slot.draws.clear();
     if (api.ResetCommandPool(d,slot.pool,0)!=VK_SUCCESS) return false;
     reset_recording(cmd,false);
     if (std::any_of(items.begin(),items.end(),[](const auto &item){return bool(item.target);})) {
         if (!slot.targets) slot.targets=std::make_shared<OverlayTargets>();
         slot.targets->prepare(items);
     } else slot.targets.reset();
+    const bool reusable=!privateOnly && !slot.targets;
+    if (reusable) slot.draws.reserve(items.size());
     constexpr VkDescriptorType types[]={VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,VK_DESCRIPTOR_TYPE_SAMPLER};
     if (slot.sets.size()<items.size()) {
         const auto n=std::bit_ceil(u32(items.size()));
@@ -150,25 +153,86 @@ bool record_layers(Surface &sc,SurfaceSlot &slot,const std::vector<OverlayItem> 
         const auto &program=menu_pipeline(sc,item,layer);
         const auto pipeline=program.handle;
         auto set=slot.sets[index++];
-        if (!pipeline || !bind_overlay(cmd,sc,set,program,item,slot.targets.get())) {
+        const auto instances=item.textInstances?item.textInstances:item.instances;
+        OverlayDraw draw{pipeline,item.count,instances,item.start,item.firstInstance};
+        if (!pipeline || !bind_overlay(cmd,sc,set,program,item,slot.targets.get(),reusable?&draw:nullptr)) {
             if (privateOnly) return false;
             continue;
         }
         start(layer,nullptr);
         if (pipeline!=bound) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,bound=pipeline);
         api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,sc.layout,0,1,&set,0,nullptr);
-        api.CmdDraw(cmd,item.count,item.textInstances?item.textInstances:item.instances,item.start,item.firstInstance);
+        api.CmdDraw(cmd,item.count,instances,item.start,item.firstInstance);
+        if (reusable) slot.draws.push_back(draw);
         if (layer) {
             api.CmdEndRenderPass(cmd);
             layer->ready=true;
         } else visible=true;
     }
     if (window) api.CmdEndRenderPass(cmd);
+    if (slot.draws.size()!=items.size()) slot.draws.clear();
     if (privateOnly && (!slot.targets || !slot.targets->publish(cmd))) return false;
     return api.EndCommandBuffer(cmd)==VK_SUCCESS && (privateOnly || visible);
 }
 
-VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present) {
+// Recording, surface replacement and F10 take the registry before
+// menuFlight. During these driver calls only the locked slot is touched.
+// Drop menuFlight before reacquiring the registry, even on a failed submit.
+// HDR owns additional encoder resources, so it retains the registry.
+static void driver_call(std::unique_lock<std::shared_mutex> *registry,std::unique_lock<std::mutex> &flight,
+                        Timing &cost,auto call) {
+    if (registry) registry->unlock();
+    const auto begin=std::chrono::steady_clock::now();
+    call();
+    const auto elapsed=std::chrono::steady_clock::now()-begin;
+    if (registry) {
+        flight.unlock();
+        registry->lock();
+    }
+    cost.ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
+}
+
+// Finish the preceding use before taking the frame snapshot. No borrowed
+// script, surface iterator or frame-clock decision crosses the wait.
+void await_menu_image(const VkPresentInfoKHR &present,std::unique_lock<std::shared_mutex> &registry) {
+    if (rt->scripts.overlay().empty() || uid::hud_hidden() || rt->mods.hidden()) return;
+    const auto it=rt->surfaces.find(present.pSwapchains[0]);
+    const auto index=present.pImageIndices[0];
+    if (it==rt->surfaces.end() || index>=it->second.slots.size()) return;
+    std::unique_lock flight(*it->second.menuFlight);
+    auto &slot=it->second.slots[index];
+    if (!slot.submitted) return;
+    Timing::Measure timing{rt->metrics.menuCost};
+    auto d=rt->device;
+    const auto result=api.WaitForFences(d,1,&slot.complete,VK_TRUE,0);
+    if (result==VK_SUCCESS) slot.submitted=false;
+    else if (result==VK_TIMEOUT)
+        driver_call(&registry,flight,rt->metrics.menuWait,[&] {
+            if (api.WaitForFences(d,1,&slot.complete,VK_TRUE,UINT64_MAX)==VK_SUCCESS) slot.submitted=false;
+        });
+}
+
+// The image fence has completed. For a window-only menu, all commands
+// and descriptors remain valid if each draw has the same inputs apart
+// from the UBO contents. Keep private render passes on the full path.
+static bool refresh_layers(Surface &sc,SurfaceSlot &slot,const std::vector<OverlayItem> &items) {
+    if (!slot.recordedFrame || slot.draws.size()!=items.size()) return false;
+    for (size_t i=0;i<items.size();++i) {
+        const auto &item=items[i];
+        const auto &draw=slot.draws[i];
+        if (item.target || !draw.params || draw.count!=item.count || draw.first!=item.start ||
+            draw.instances!=(item.textInstances?item.textInstances:item.instances) ||
+            draw.firstInstance!=item.firstInstance) return false;
+        const auto &program=menu_pipeline(sc,item,nullptr);
+        if (program.handle!=draw.pipeline || !same_overlay_images(draw,program,item)) return false;
+    }
+    for (size_t i=0;i<items.size();++i)
+        std::memcpy(slot.draws[i].params,items[i].params.data(),sizeof(items[i].params));
+    rt->metrics.streamBytes+=items.size()*sizeof(items.front().params);
+    return true;
+}
+
+VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present,std::unique_lock<std::shared_mutex> *registry) {
     const auto &items=rt->scripts.overlay();
     if (items.empty() || uid::hud_hidden() || rt->mods.hidden()) return {};
     Timing::Measure timer{rt->metrics.menuCost};
@@ -180,9 +244,12 @@ VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present) {
     auto d=rt->device;
     if (rt->reloadUI.exchange(false)) {
         for (auto &[_,target]:rt->surfaces) {
+            std::lock_guard flight(*target.menuFlight);
             for (auto &slot:target.slots) {
                 if (slot.submitted && api.WaitForFences(d,1,&slot.complete,VK_TRUE,UINT64_MAX)!=VK_SUCCESS) return {};
+                slot.submitted=false;
                 slot.recordedFrame=0;
+                slot.draws.clear();
                 slot.targets.reset();
             }
             for (auto &[_,pipeline]:target.pipelines) if (pipeline.handle) api.DestroyPipeline(d,pipeline.handle,nullptr);
@@ -195,23 +262,31 @@ VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present) {
         rt->log<<"Menu render pass initialization failed"<<std::endl;return {};
     }
     if (sc.family!=q->second || present.pImageIndices[0]>=sc.slots.size()) return {};
+    std::unique_lock flight(*sc.menuFlight);
     auto &slot=sc.slots[present.pImageIndices[0]];
-    if (slot.submitted && api.WaitForFences(d,1,&slot.complete,VK_TRUE,UINT64_MAX)!=VK_SUCCESS) return {};
-    slot.submitted=false;
+    if (slot.submitted) {
+        Timing::Measure wait{rt->metrics.menuWait};
+        if (api.WaitForFences(d,1,&slot.complete,VK_TRUE,UINT64_MAX)!=VK_SUCCESS) return {};
+        slot.submitted=false;
+    }
     // Each swapchain image has its own framebuffer, uniform page and
     // descriptor sets. Extra presents for one game frame can use the same
     // commands after that specific image's previous submission completed.
-    if (slot.recordedFrame!=rt->frame || !slot.recordedFrame) {
+    if (slot.recordedFrame && slot.recordedFrame==rt->frame) {
+        ++rt->metrics.menuReplays;
+    } else if (refresh_layers(sc,slot,items)) {
+        slot.recordedFrame=rt->frame;
+        ++rt->metrics.menuRefreshes;
+        ++rt->metrics.menuReplays;
+    } else {
         slot.recordedFrame=0;
         if (!record_layers(sc,slot,items,false)) return {};
         slot.recordedFrame=rt->frame;
         ++rt->metrics.menuRecordings;
-    } else {
-        ++rt->metrics.menuReplays;
-        if (!rt->replayedOnce) {
-            rt->log<<"Menu commands reused"<<std::endl;
-            rt->replayedOnce=true;
-        }
+    }
+    if (rt->metrics.menuReplays && !rt->replayedOnce) {
+        rt->log<<"Menu commands reused"<<std::endl;
+        rt->replayedOnce=true;
     }
     if (api.ResetFences(d,1,&slot.complete)!=VK_SUCCESS) return {};
     std::vector<VkPipelineStageFlags> waits(present.waitSemaphoreCount,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
@@ -219,9 +294,16 @@ VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present) {
     submit.waitSemaphoreCount=present.waitSemaphoreCount;submit.pWaitSemaphores=present.pWaitSemaphores;
     submit.pWaitDstStageMask=waits.data();submit.commandBufferCount=1;submit.pCommandBuffers=&slot.command;
     submit.signalSemaphoreCount=1;submit.pSignalSemaphores=&slot.ready;
-    if (api.QueueSubmit(queue,1,&submit,slot.complete)!=VK_SUCCESS) return {};
-    slot.submitted=true;
-    if (rt->traceMenu) rt->log<<"Menu present frame="<<rt->frame<<" submitted"<<std::endl;
-    return slot.ready;
+    const auto frame=rt->frame;
+    const bool trace=rt->traceMenu!=0;
+    VkSemaphore ready{};
+    driver_call(registry,flight,rt->metrics.menuSubmit,[&] {
+        if (api.QueueSubmit(queue,1,&submit,slot.complete)==VK_SUCCESS) {
+            slot.submitted=true;
+            ready=slot.ready;
+        }
+    });
+    if (trace && ready) rt->log<<"Menu present frame="<<frame<<" submitted"<<std::endl;
+    return ready;
 }
 } // namespace ef::vk

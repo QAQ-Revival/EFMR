@@ -2,6 +2,14 @@
 #include "state.h"
 
 namespace ef::vk {
+// Own the rewritten input until vkCreateGraphicsPipelines returns, both for
+// a first draw and for a worker compiling from a captured recipe.
+struct WideVertexInput {
+    VkPipelineVertexInputStateCreateInfo input{};
+    std::vector<VkVertexInputBindingDescription> bindings;
+    std::vector<VkVertexInputAttributeDescription> attrs;
+    void apply(VkGraphicsPipelineCreateInfo &info,u32 stride);
+};
 struct PipelineOverrides {
     VkShaderModule vs{},ps{};
     u32 extra{};

@@ -13,11 +13,16 @@ struct FrameTimes {
         if (last && now>last) intervals.push_back(now-last);
         last=now;
     }
-    std::array<double,3> report() {
+    std::array<double,4> report() {
         if (intervals.empty()) return {};
         std::sort(intervals.begin(),intervals.end());
         auto ms=[&](size_t percentile) {return intervals[(intervals.size()*percentile-1)/100]/1e6;};
-        std::array<double,3> result={ms(50),ms(95),ms(99)};
+        // Throughput of the slowest 1% of game intervals, including hitches
+        // beyond p99. Generated presents never enter the denominator.
+        const auto count=(intervals.size()+99)/100;
+        uint64_t total=0;
+        for (size_t i=0;i<count;++i) total+=intervals[intervals.size()-1-i];
+        std::array<double,4> result={ms(50),ms(95),ms(99),1e9*count/total};
         intervals.clear();
         return result;
     }

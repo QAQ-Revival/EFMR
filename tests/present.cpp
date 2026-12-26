@@ -22,6 +22,7 @@ int main(int argc,char **argv) {
     const bool layers=argc==2 && std::string_view(argv[1])=="--layers";
     const bool passes=argc==2 && std::string_view(argv[1])=="--passes";
     const bool palette=argc==2 && std::string_view(argv[1])=="--palette";
+    const bool animate=!native && !layers && !passes && !palette;
     fs::path root=native?"native-present-case":layers?"layered-present-case":passes?"passes-present-case":
         palette?"palette-present-case":"menu-case";
     fs::create_directories(root/"Mods");
@@ -39,18 +40,21 @@ filename=icon.dds
     } else if (layers) overlay_fixture::write(root/"Mods");
     else if (passes) overlay_fixture::multipass(root/"Mods");
     else if (palette) overlay_fixture::palette(root/"Mods");
-    else std::ofstream(root/"Mods/menu.ini")<<R"([Present]
+    else std::ofstream(root/"Mods/menu.ini")<<R"([Constants]
+global $opacity=0.75
+[Present]
 run=CustomShaderUI
+$opacity=0.5
 [CustomShaderUI]
 vs=ui.hlsl
 ps=ui.hlsl
-x87=0.75
+x87=$opacity
 ps-t100=ResourceIcon
 draw=4,0
 [ResourceIcon]
 filename=icon.dds
 )";
-    if (!native && !layers && !passes && !palette) std::ofstream(root/"Mods/ui.hlsl")<<R"(
+    if (animate) std::ofstream(root/"Mods/ui.hlsl")<<R"(
 Texture1D<float4> IniParams : register(t120);
 struct V { float4 pos:SV_Position0; float2 uv:TEXCOORD1; };
 #ifdef VERTEX_SHADER
@@ -192,8 +196,11 @@ void main(V v,out float4 c:SV_Target0){
     void *mapped{};
     VK(vkMapMemory(device,allocation,0,4,0,&mapped));
     std::vector<bool> shown(n);
+    std::vector<bool> dimmed(n);
     u32 checked=0;
-    for(u32 i=0;i<n+4;++i) {
+    const auto nextFrame=n+4;
+    bool sawDimmed=false;
+    for(u32 i=0;i<(animate?nextFrame*2:nextFrame);++i) {
         u32 index=0;
         VK(vkAcquireNextImageKHR(device,swap,5000000000ull,acquire,nullptr,&index));
         VK(vkResetCommandPool(device,pool,0));
@@ -232,6 +239,9 @@ void main(V v,out float4 c:SV_Target0){
         VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
         pi.swapchainCount=1;pi.pSwapchains=&swap;pi.pImageIndices=&index;
         pi.waitSemaphoreCount=1;pi.pWaitSemaphores=&ready;
+        // Extra presents replay the same frame. Once every image can
+        // have a recording, advance the game once and change just x87.
+        if (animate && i==nextFrame) ef::vk::rt->clock.drew=true;
         VK(QueuePresentKHR(q,&pi));
         VK(vkQueueWaitIdle(q));
         if (shown[index]) {
@@ -248,6 +258,9 @@ void main(V v,out float4 c:SV_Target0){
             } else if (passes) {
                 // High=2.0, Low=0.25, High+=Low, Low+=High/9, window=Low+0.125.
                 CHECK(c[1]>=158 && c[1]<=162 && !c[0] && !c[2]);
+            } else if (dimmed[index]) {
+                CHECK(c[1]>=52 && c[1]<=58 && c[0]<24 && c[2]<24);
+                sawDimmed=true;
             } else CHECK(c[1]>=120 && c[1]<=128 && c[0]<24 && c[2]<24);
             ++checked;
         }
@@ -261,8 +274,10 @@ void main(V v,out float4 c:SV_Target0){
             scripts.present(frame);
             CHECK(scripts.stats().files==1 && scripts.stats().features.menu && scripts.overlay().size()==1);
         } else shown[index]=true;
+        dimmed[index]=i>=nextFrame;
     }
     CHECK(checked);
+    if (animate) CHECK(sawDimmed && ef::vk::rt->metrics.menuRefreshes);
     if (palette) {
         const auto &scripts=ef::vk::rt->scripts;
         CHECK(!scripts.stats().errors && scripts.stats().features.menuPalette);

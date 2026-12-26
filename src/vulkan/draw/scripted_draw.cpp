@@ -143,7 +143,14 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
         }
         poses.emplace(result.poses->waits);
     }
-    std::vector<BatchDraw> batch(result.draws.size());
+    // These CPU-side records and their set lists expire after recording.
+    // Keep short batches on the stack. Vulkan resource pins and replay
+    // snapshots still belong to the command buffer.
+    alignas(std::max_align_t) std::byte scratch[4*(sizeof(BatchDraw)+2*sizeof(BatchDraw::Set))];
+    std::pmr::monotonic_buffer_resource arena(scratch,sizeof scratch);
+    std::pmr::vector<BatchDraw> batch(&arena);
+    batch.reserve(result.draws.size());
+    for (size_t i=0;i<result.draws.size();++i) batch.emplace_back(&arena);
     for (size_t i=0;i<batch.size();++i) if (!prepare_packet(cmd,s,layout,in,result.draws[i],batch[i],poses?&*poses:nullptr)) {
         if (hunt) rt->hunting.resolve(hunt,{"fallback",batch[i].step,i});
         if (rt->metrics.reasons.size()<512) {

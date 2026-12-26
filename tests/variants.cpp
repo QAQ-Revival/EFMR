@@ -1,6 +1,8 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/draw/variants.h"
+#include "vulkan/draw/variant_warmup.h"
 #include "vulkan/draw/pipeline_snapshot.h"
+#include <semaphore>
 #include <iostream>
 
 using namespace ef::vk;
@@ -9,6 +11,8 @@ using ef::u32;
 namespace {
 unsigned created{},destroyed{},modules{},released{};
 bool invalid{};
+std::binary_semaphore entered{0},resume{0};
+bool failWarm{};
 template<class T> T handle(uintptr_t i) {return reinterpret_cast<T>(i);}
 
 VkResult VKAPI_CALL make_pipeline(VkDevice,VkPipelineCache cache,u32 count,const VkGraphicsPipelineCreateInfo *info,
@@ -16,7 +20,7 @@ VkResult VKAPI_CALL make_pipeline(VkDevice,VkPipelineCache cache,u32 count,const
     ++created;
     const auto &stage=info->pStages[0];
     const auto &input=*info->pVertexInputState;
-    if (cache || count!=1 || info->renderPass!=handle<VkRenderPass>(13) ||
+    if ((cache && cache!=handle<VkPipelineCache>(8)) || count!=1 || info->renderPass!=handle<VkRenderPass>(13) ||
         info->layout!=handle<VkPipelineLayout>(12) || stage.module!=handle<VkShaderModule>(11) ||
         std::string_view(stage.pName)!="main" || stage.pSpecializationInfo->pMapEntries[0].constantID!=7 ||
         *static_cast<const uint8_t *>(stage.pSpecializationInfo->pData)!=42 ||
@@ -24,7 +28,12 @@ VkResult VKAPI_CALL make_pipeline(VkDevice,VkPipelineCache cache,u32 count,const
         info->pMultisampleState->pSampleMask[1]!=17 || info->pNext ||
         input.pVertexAttributeDescriptions[0].format!=VK_FORMAT_R16G16B16A16_UINT ||
         input.pVertexBindingDescriptions[0].stride!=16) invalid=true;
-    *out=handle<VkPipeline>(14);
+    if (cache) {
+        entered.release();
+        if (!resume.try_acquire_for(std::chrono::seconds(5))) invalid=true;
+        if (failWarm) return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    *out=handle<VkPipeline>(cache?15:14);
     return VK_SUCCESS;
 }
 }
@@ -151,6 +160,38 @@ int main() {
     CHECK(wide_pipeline(layout)==handle<VkPipeline>(14));
     CHECK(wide_pipeline(layout)==handle<VkPipeline>(14));
     CHECK(!invalid && created==1 && modules==1 && rt->metrics.builtVariants==1);
+    // Only the captured state remains. A busy compiler must not hold the
+    // registry and an unrelated queued job must never delay its first draw.
+    {
+        std::unique_lock lock(rt->guard);
+        auto candidate=layout;
+        candidate.wide=nullptr;candidate.wideTried=false;
+        candidate.perVertex[0]=true;
+        cache.handle=local;
+        prewarm_variants(candidate);
+        CHECK(!candidate.warmWide);
+        candidate.vs.t.push_back({0,0,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,0,16});
+        auto queued=candidate,failed=candidate;
+        prewarm_variants(candidate);
+        CHECK(entered.try_acquire_for(std::chrono::seconds(5)));
+        prewarm_variants(queued);
+        CHECK(queued.warmWide && !take_warmed(queued.warmWide) && rt->metrics.warmMisses==1);
+        resume.release();
+        CHECK(wide_pipeline(candidate)==handle<VkPipeline>(15));
+        CHECK(wide_pipeline(candidate)==handle<VkPipeline>(15) && created==2 && !invalid);
+        CHECK(rt->metrics.warmHits+rt->metrics.warmWaits==1);
+        candidate.release_variants(nullptr);
+        // A worker failure must not poison wideTried or the foreground build.
+        failWarm=true;
+        prewarm_variants(failed);
+        CHECK(entered.try_acquire_for(std::chrono::seconds(5)));
+        cache.handle=nullptr;
+        resume.release();
+        CHECK(wide_pipeline(failed)==handle<VkPipeline>(14));
+        CHECK(rt->metrics.warmFailed==1 && !invalid && created==4);
+        failed.release_variants(nullptr);
+        rt->variantWarmer.reset();
+    }
     auto &time=rt->metrics.currentPipelines;
     time.record_driver(300,2,2,true,false);
     time.record_driver(100,2,1,false,true);
@@ -169,6 +210,6 @@ int main() {
     CHECK(rt->metrics.slowestPipelines.frame==4 && !rt->metrics.slowestPipelines.original);
     layout.release_variants(nullptr);
     layout={};
-    CHECK(destroyed==1 && released==3);
+    CHECK(destroyed==3 && released==5);
     return 0;
 }

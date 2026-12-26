@@ -151,6 +151,9 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         rt->scaledVertices.store(false,std::memory_order_relaxed);
         rt->watchDepthCopy.store(false,std::memory_order_relaxed);
         rt->scriptReload.close();
+        // The compiler only uses owned snapshots, never the registry lock.
+        // Join it before retiring any device resources or the pipeline cache.
+        rt->variantWarmer.reset();
         rt->reloadKey=false;
         close_control();
         for (auto &[chain,surface]:rt->surfaces) close_surface(surface);

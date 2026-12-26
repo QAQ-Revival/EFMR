@@ -108,20 +108,22 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &
     const auto strideAt=[&](size_t j){return layout.dynamicStride?u32(s.strides[j]):layout.stride[j];};
     for (size_t j=0;j<16;++j) {
         if (!layout.perVertex[j]) continue;
-        auto v=slots.vb[j];
+        const auto &sourceView=slots.vb[j];
         const auto gameStride=strideAt(j);
-        if (!gameStride && !v.data) continue;
+        if (!gameStride && !sourceView.data) continue;
         if (!s.vb[j].buffer) return false;
-        if (!v.data || (v.original==int(j) && !v.offset)) continue;
+        if (!sourceView.data || (sourceView.original==int(j) && !sourceView.offset)) continue;
         if (layout.dynamicStride && (!s.dynamicStride[j] || !s.bindVertices2)) return false;
         auto stride=j==2 && draw.wide?(gameStride==4?8u:16u):gameStride;
-        auto src=v.data->sourceStride?v.data->sourceStride:v.data->stride;
+        auto src=sourceView.data->sourceStride?sourceView.data->sourceStride:sourceView.data->stride;
         if (layout.dynamicStride && src>4) stride=src;
+        ef::View repacked;
         if (src && src!=stride && src!=4) {
             if (j!=1 && j!=2) return false;
-            v=v.repack(stride);
-            if (!v) return false;
+            repacked=sourceView.repack(stride);
+            if (!repacked) return false;
         }
+        const auto &v=repacked.data?repacked:sourceView;
         if (!stride || draw.maxVertex>=int64_t(v.size()/stride)) return false;
         if (layout.dynamicStride) draw.stride[j]=stride;
         // Explicit history still wins. When both slots refer to the very

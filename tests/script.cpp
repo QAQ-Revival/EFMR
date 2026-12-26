@@ -216,6 +216,22 @@ filename=seed.bin
 stride=4
 [ResourceValues]
 [ResourceAlias]
+[TextureOverrideTemporary]
+hash=55555554
+match_index_count=3
+handling=skip
+if first_instance == 0
+    ResourceAlias=ref ResourceSeed
+elif first_instance == 1
+    ResourceAlias=null
+    run=CommandListMissing
+elif first_instance == 2
+    ResourceAlias=unless_null null
+else
+    ResourceAlias=null
+endif
+vb0=ref ResourceAlias
+drawindexed=3,first_instance,0
 [TextureOverrideVersions]
 hash=55555555
 match_index_count=3
@@ -256,6 +272,21 @@ endif
         return true;
     });
     vm.load(dir);
+    // Clearing an already initialized temporary must roll back on failure.
+    // A later clear must not invalidate the earlier packet's geometry.
+    ef::Input temporary{0x55555554,3};
+    auto seeded=vm.execute(temporary);
+    CHECK(!seeded.failed && seeded.draws.size()==1 && seeded.draws[0].slots.vb[0].data);
+    temporary.start=1;
+    CHECK(vm.execute(temporary).failed);
+    temporary.start=2;
+    auto kept=vm.execute(temporary);
+    CHECK(!kept.failed && kept.draws.size()==1 && kept.draws[0].draw.first==2);
+    CHECK(kept.draws[0].slots.vb[0].data==seeded.draws[0].slots.vb[0].data);
+    temporary.start=3;
+    auto cleared=vm.execute(temporary);
+    CHECK(!cleared.failed && cleared.draws.size()==1 && !cleared.draws[0].slots.vb[0].data);
+    CHECK(seeded.draws[0].slots.vb[0].read().size()==8);
     in.hash=0x55555555;
     const auto shaders=vm.compute_files();
     CHECK(shaders.size()==1 && shaders[0].filename()=="write.hlsl");

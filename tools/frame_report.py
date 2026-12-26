@@ -30,6 +30,9 @@ SCRIPT_COUNTERS = ("errors", "dispatches", "unavailableTextures", *VM_FIELDS)
 PATCH_COUNTERS = ("patched", "patchFailures")
 OPTIONAL_COUNTS = {
     **MATERIAL_COUNTS,
+    "prewarm queued=": {"queued": "prewarm_queued", "ready": "prewarm_ready",
+                        "waited": "prewarm_waited", "waitMs": "prewarm_wait_ms",
+                        "takenOver": "prewarm_taken_over", "failed": "prewarm_failed"},
     "compute batches=": {"batches": "compute_batches", "deviceLocal": "device_batches",
                          "avoidedSubmissions": "avoided_submissions"},
     "private passes submissions=": {"submissions": "private_submissions", "reused": "private_reused",
@@ -73,7 +76,7 @@ def add_line(row, line):
             return
     if line.startswith("game fps="):
         copy_values(row, numbers(line), {"fps": "fps", "presents/s": "presents_s",
-                    "p50": "p50_ms", "p95": "p95_ms", "p99": "p99_ms"})
+                    "p50": "p50_ms", "p95": "p95_ms", "p99": "p99_ms", "gameLow1Fps": "game_low_1_fps"})
     elif line.startswith("game frames="):
         clock = re.search(r"\bclock=(\S+)", line)
         row["clock"] = clock[1] if clock else "?"
@@ -85,6 +88,8 @@ def add_line(row, line):
             "bufferRefs": "buffer_refs", "refKB": "ref_kb_f",
             "reusedBlockKB": "reused_block_kb_f", "mirrorKB": "mirror_kb",
             "menus": "menus", "recorded": "menu_recorded", "replayed": "menu_replayed", "menuCPU": "menu_ms_f",
+            "refreshed": "menu_refreshed", "menuWait(included)": "menu_wait_ms_f",
+            "menuSubmit(included)": "menu_submit_ms_f",
         })
     elif line.startswith("scripts=") and "fallback=" in line:
         values = numbers(line)
@@ -274,7 +279,7 @@ def summarize(rows):
               "reloads", "graphics_setup_ms", "patch_ms", "hlsl_ms", "decode_ms", "compute_pipelines_ms",
               "lock_waits", "gpu_dispatches", "host_replays", "texture_hash_ms", "texture_hash_kb",
               "cpu_shape", "zero_shape", "gpu_shape", "buffer_refs", "cpu_weighted", "gpu_weighted",
-              "mesh_upload_kb", "mesh_reuses", "mesh_saved_kb", "mesh_changes")
+              "mesh_upload_kb", "mesh_reuses", "mesh_saved_kb", "mesh_changes", "menu_refreshed")
     for key in totals:
         if key in common:
             out[key] = sum(r[key] for r in rows)

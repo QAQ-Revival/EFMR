@@ -52,8 +52,20 @@ bool link_overlay(OverlayPipeline &pipeline,const Interface &stage,std::vector<u
     return true;
 }
 
+bool same_overlay_images(const OverlayDraw &draw,const OverlayPipeline &pipeline,const OverlayItem &item) {
+    // A recorded View can point at a new allocation even when the menu
+    // has not changed. Compare the actual pinned descriptor handles.
+    for (u32 i=0;i<pipeline.count;++i) {
+        const auto *v=image(item,pipeline.sources[i]);
+        if (!v || !v->data || v->data->gamePixels) return false;
+        const auto texture=rt->kernels.image(*v);
+        if (!texture || !texture->compatible() || texture->sampled(v->viewFormat)!=draw.images[i]) return false;
+    }
+    return true;
+}
+
 bool bind_overlay(VkCommandBuffer cmd,const Surface &surface,VkDescriptorSet set,
-                  const OverlayPipeline &pipeline,const OverlayItem &item,const OverlayTargets *targets) {
+                  const OverlayPipeline &pipeline,const OverlayItem &item,const OverlayTargets *targets,OverlayDraw *draw) {
     VkWriteDescriptorSet writes[2+OverlayPipeline::capacity]{};
     VkDescriptorImageInfo images[OverlayPipeline::capacity]{};
     std::array<std::shared_ptr<Texture>,OverlayPipeline::capacity> pins;
@@ -88,7 +100,12 @@ bool bind_overlay(VkCommandBuffer cmd,const Surface &surface,VkDescriptorSet set
     VkDescriptorImageInfo sampler{surface.sampler};
     init(0,15,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo=&buf;
     init(1,224,VK_DESCRIPTOR_TYPE_SAMPLER).pImageInfo=&sampler;
-    auto &owned=rt->recordings[cmd].pins;
+    auto &recording=rt->recordings[cmd];
+    if (draw) {
+        for (u32 i=0;i<pipeline.count;++i) draw->images[i]=images[i].imageView;
+        if (const auto *page=recording.page(params.buffer)) draw->params=page->ptr+params.offset;
+    }
+    auto &owned=recording.pins;
     for (u32 i=0;i<pipeline.count;++i) if (pins[i]) owned.push_back(std::move(pins[i]));
     api.UpdateDescriptorSets(rt->device,2+pipeline.count,writes,0,nullptr);
     return true;

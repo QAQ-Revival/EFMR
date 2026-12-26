@@ -28,7 +28,8 @@ struct Timing {
 struct Metrics {
     std::atomic_uint64_t scripted{},fallback{};
     u32 patched{},patchFailed{},postfxBuilt{};
-    uint64_t painted{},menuRecordings{},menuReplays{};
+    uint64_t painted{},menuRecordings{},menuReplays{},menuRefreshes{};
+    Timing menuWait,menuSubmit;
     uint64_t privateDraws{},privateHits{},privateMisses{};
     Timing privateWait;
     uint64_t hashBytes{},streamBytes{},constantBytes{},storageBytes{},lastCoreNs{},lastVertexNs{},reusedZeros{};
@@ -58,6 +59,8 @@ struct Metrics {
     u32 driverFrames{},driverSlowFrames{};
     Timing lockWait,graphicsSetup,patchCost,textureHashCost;
     Timing variantCost,variantFirstUse,variantPatch;
+    u32 warmQueued{},warmHits{},warmWaits{},warmMisses{},warmFailed{};
+    Timing warmWait;
     struct PipelineFrame {
         uint64_t frame{},interval{},original{},setup{},firstUse{};
         uint64_t longest{},editedOnly{},mixed{};

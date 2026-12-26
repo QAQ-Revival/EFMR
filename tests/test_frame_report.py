@@ -30,6 +30,17 @@ def parse(data):
 
 
 class FrameReportTests(unittest.TestCase):
+    def test_game_lows_stay_per_window_and_prewarm_events_are_sparse(self):
+        one = window(extra="prewarm queued=4 ready=2 waited=1 waitMs=3.5 takenOver=1 failed=0\n")
+        data = (one + window()).replace("p99=16", "p99=16 gameLow1Fps=42").replace(
+            "uploadKB=80", "uploadKB=80 refreshed=5 menuWait(included)=0.1 menuSubmit(included)=0.2")
+        session, = parse(HEADER + data)
+        self.assertEqual(session.windows[0]["game_low_1_fps"], 42)
+        summary = report.summarize(session.windows)
+        self.assertNotIn("game_low_1_fps", summary)
+        self.assertEqual((summary["prewarm_ready"], summary["prewarm_wait_ms"]), (2, 3.5))
+        self.assertEqual((summary["menu_refreshed"], summary["menu_submit_ms_f"]), (10, 0.2))
+
     def test_mesh_uploads_are_counted_once_per_interval_and_separate_from_shader_reuse(self):
         metrics = ("mesh hits=10 scans=1 fileUploadKB=7 reloadHits=2 reloadSavedKB=12 reloadChanged=1\n"
                    "setup interval ms HLSL=0 reloadHits=206\n")

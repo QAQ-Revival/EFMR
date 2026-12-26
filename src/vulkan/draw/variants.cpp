@@ -2,6 +2,7 @@
 #include "depth_cutout.h"
 #include "pipeline_recipe.h"
 #include "variant_build.h"
+#include "variant_warmup.h"
 #include "vulkan/runtime_state.h"
 #include "shader/patch.h"
 #include "shader/camera_fade.h"
@@ -75,6 +76,18 @@ std::shared_ptr<PipelineRecipe> capture(const VkGraphicsPipelineCreateInfo &info
 
 }
 
+void WideVertexInput::apply(VkGraphicsPipelineCreateInfo &info,u32 stride) {
+    input=*info.pVertexInputState;
+    attrs.assign(input.pVertexAttributeDescriptions,input.pVertexAttributeDescriptions+input.vertexAttributeDescriptionCount);
+    for (auto &attr:attrs)
+        if (attr.binding==2 && attr.format==VK_FORMAT_R8G8B8A8_UINT) attr.format=VK_FORMAT_R16G16B16A16_UINT;
+    bindings.assign(input.pVertexBindingDescriptions,input.pVertexBindingDescriptions+input.vertexBindingDescriptionCount);
+    for (auto &b:bindings) if (b.binding==2) b.stride=stride==4?8:16;
+    input.pVertexBindingDescriptions=bindings.data();
+    input.pVertexAttributeDescriptions=attrs.data();
+    info.pVertexInputState=&input;
+}
+
 VkPipeline build_variant(GraphicsPipeline &layout,const VkGraphicsPipelineCreateInfo &original,VkPipelineCache cache,
                  bool wide,const GraphicsPipeline::Variant *effect,bool rain,bool noFade,const PipelineOverrides *custom) {
     auto info=original;
@@ -111,19 +124,8 @@ VkPipeline build_variant(GraphicsPipeline &layout,const VkGraphicsPipelineCreate
     }
     if (effect || (custom && custom->extra)) info.layout=layout.layout->extended;
     else if (layout.recipe) info.layout=layout.layout->layout;
-    auto input=*original.pVertexInputState;
-    std::vector<VkVertexInputBindingDescription> bindings;
-    std::vector<VkVertexInputAttributeDescription> attrs;
-    if (wide) {
-        attrs.assign(input.pVertexAttributeDescriptions,input.pVertexAttributeDescriptions+input.vertexAttributeDescriptionCount);
-        for (auto &attr:attrs)
-            if (attr.binding==2 && attr.format==VK_FORMAT_R8G8B8A8_UINT) attr.format=VK_FORMAT_R16G16B16A16_UINT;
-        bindings.assign(input.pVertexBindingDescriptions,input.pVertexBindingDescriptions+input.vertexBindingDescriptionCount);
-        for (auto &b:bindings) if (b.binding==2) b.stride=layout.stride[2]==4?8:16;
-        input.pVertexBindingDescriptions=bindings.data();
-        input.pVertexAttributeDescriptions=attrs.data();
-        info.pVertexInputState=&input;
-    }
+    WideVertexInput input;
+    if (wide) input.apply(info,layout.stride[2]);
     VkPipeline out{};
     auto &m=rt->metrics;
     const auto start=std::chrono::steady_clock::now();
@@ -192,7 +194,11 @@ void plan_variants(const VkGraphicsPipelineCreateInfo &info,VkPipelineCache cach
     layout.recipe=capture(info,layout,pass);
     if (scripts.features.cutout && layout.recipe) remember_uv_source(layout);
     if (!candidates) return;
-    if (layout.recipe) {++rt->metrics.deferred;return;}
+    if (layout.recipe) {
+        ++rt->metrics.deferred;
+        if (wide && scripts.nativeEntries) prewarm_variants(layout);
+        return;
+    }
     ++rt->metrics.immediate;
     if (wide) layout.wide=build_variant(layout,info,cache,true,nullptr,false);
     for (auto effect:effects) for (bool rain:{false,true}) if (effect->enabled[rain]) {
@@ -205,7 +211,8 @@ VkPipeline wide_pipeline(GraphicsPipeline &layout) {
     if (layout.recipe && !layout.wideTried && layout.blendOffset!=UINT32_MAX) {
         Timing::Measure timer{rt->metrics.variantFirstUse,&rt->metrics.currentPipelines.firstUse};
         layout.wideTried=true;
-        layout.wide=build_variant(layout,layout.recipe->snapshot.info,nullptr,true,nullptr,false);
+        layout.wide=take_warmed(layout.warmWide);
+        if (!layout.wide) layout.wide=build_variant(layout,layout.recipe->snapshot.info,nullptr,true,nullptr,false);
     }
     return layout.wide;
 }
@@ -214,7 +221,9 @@ VkPipeline effect_pipeline(GraphicsPipeline &layout,GraphicsPipeline::Variant &e
     if (layout.recipe && effect.enabled[rain] && !effect.tried[wide][rain]) {
         Timing::Measure timer{rt->metrics.variantFirstUse,&rt->metrics.currentPipelines.firstUse};
         effect.tried[wide][rain]=true;
-        effect.pipeline[wide][rain]=build_variant(layout,layout.recipe->snapshot.info,nullptr,wide,&effect,rain);
+        auto &pipeline=effect.pipeline[wide][rain];
+        if (wide && !rain && &effect==&layout.glow) pipeline=take_warmed(layout.warmGlow);
+        if (!pipeline) pipeline=build_variant(layout,layout.recipe->snapshot.info,nullptr,wide,&effect,rain);
     }
     return effect.get(wide,rain);
 }

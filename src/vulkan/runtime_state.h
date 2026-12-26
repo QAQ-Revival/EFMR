@@ -73,6 +73,7 @@ struct Runtime {
     bool independentBlend{};
     GraphicsSources graphicsSources;
     GraphicsCache graphicsCache;
+    std::shared_ptr<struct VariantWarmer> variantWarmer;
     u32 maxSets{};
     VkDeviceSize uniformRefAlignment{},storageRefAlignment{};
     VkDeviceSize texelAlignment{};

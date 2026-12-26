@@ -154,6 +154,7 @@ VkResult VKAPI_CALL onCreateSwapchainKHR(VkDevice d,const VkSwapchainCreateInfoK
     return result;
 }
 void close_surface(Surface &sc) {
+    std::lock_guard flight(*sc.menuFlight);
     auto d=rt->device;
     sc.registered.clear();
     sc.firstSerial=0;

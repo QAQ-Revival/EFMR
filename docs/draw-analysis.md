@@ -375,6 +375,12 @@ Several passes usually copy the same vertex window in one frame. Only the first 
 
 ## Pipeline cache
 
+For native character draws with a rolling bone buffer, EFMR can prepare the wide-index and wide-index glow pipelines on one lower-priority worker. Each job uses the captured state of one pipeline. The worker only reads owned shader words, layout and render-pass replicas. It never runs script rules. The first draw claims a finished handle, waits for that specific build if already running, or takes over a queued job immediately. Failed builds retry through the ordinary draw path.
+
+The `prewarm` line reports queued jobs, ready hits, in-progress waits and their total milliseconds, queued jobs taken over by a draw, and consumed failures. Queueing and first use can fall in different intervals. A pipeline discarded without a draw need never appear as a hit or miss.
+
+`gameLow1Fps` divides the count of the slowest 1% of game intervals (rounded up) by their combined seconds. It excludes extra presents and is local to one report window. The `refreshed` count is the subset of menu replays that update uniform values for a later game frame. The menu wait and submission costs are included in `menuCPU`, in milliseconds per game frame.
+
 The runtime saves its private graphics pipeline cache under `ShaderCache/EFMR/graphics.vkcache` beside the active DLL. If the cache was used, a background worker can save it during a reporting interval, at most once every 30 seconds. An orderly shutdown waits for that worker and saves any further changes. The payload is limited to 64 MiB. Larger caches use the subset returned by [vkGetPipelineCacheData](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetPipelineCacheData.html). An unchanged payload leaves the file untouched.
 
 `Graphics cache load=restored` records the bytes the driver accepted at startup. Individual pipeline hits depend on the driver. A changed device, driver or cache UUID, a malformed file, or rejected data starts with an empty cache. The runtime never saves an application-supplied handle. F10 keeps the device cache alive.

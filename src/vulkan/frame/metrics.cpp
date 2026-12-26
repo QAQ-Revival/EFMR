@@ -26,9 +26,9 @@ void log_frame() {
     rt->lastFrame=rt->frame;
     const auto secondsElapsed=duration<double>(now-rt->last).count();
     const auto presented=rt->metrics.presents.exchange(0);
-    const auto [median,p95,p99]=rt->frameTimes.report();
+    const auto [median,p95,p99,low1]=rt->frameTimes.report();
     rt->log<<"game fps="<<frames/secondsElapsed<<" presents/s="<<presented/secondsElapsed
-           <<" game frame ms p50="<<median<<" p95="<<p95<<" p99="<<p99<<std::endl;
+           <<" game frame ms p50="<<median<<" p95="<<p95<<" p99="<<p99<<" gameLow1Fps="<<low1<<std::endl;
     const auto vertexNs=rt->scripts.stats().vertexNs;
     const auto lastVertexNs=std::exchange(rt->metrics.lastVertexNs,vertexNs);
     rt->log<<"game frames="<<frames<<" clock="<<(rt->clock.markerSeen?"reflex":rt->clock.submitSeen?"submit":"present")
@@ -47,6 +47,8 @@ void log_frame() {
            <<" mirrorKB="<<rt->mirrors.memory()/1024
            <<" menus="<<std::exchange(rt->metrics.painted,0ull)<<" menuCPU="<<rt->metrics.menuCost.per(frames)
            <<" recorded="<<std::exchange(rt->metrics.menuRecordings,0ull)<<" replayed="<<std::exchange(rt->metrics.menuReplays,0ull)
+           <<" refreshed="<<std::exchange(rt->metrics.menuRefreshes,0ull)
+           <<" menuWait(included)="<<rt->metrics.menuWait.per(frames)<<" menuSubmit(included)="<<rt->metrics.menuSubmit.per(frames)
            <<" input(included)="<<rt->metrics.inputCost.per(frames)
            <<" presentVM(included)="<<rt->metrics.presentScriptCost.per(frames)
            <<" vertices(included)="<<double(vertexNs-std::min(vertexNs,lastVertexNs))/(std::max(1u,frames)*1e6)<<std::endl;
@@ -159,6 +161,10 @@ void log_frame() {
                <<" failed="<<std::exchange(m.failedVariants,0ull)<<" createMs="<<m.variantCost.per(1)
                <<" longestMs="<<std::exchange(m.longestVariantNs,0ull)/1e6
                <<" firstDrawMs="<<m.variantFirstUse.per(1)<<" firstPatchMs="<<m.variantPatch.per(1)<<std::endl;
+    if (m.warmQueued || m.warmHits || m.warmWaits || m.warmMisses || m.warmFailed)
+        rt->log<<"prewarm queued="<<std::exchange(m.warmQueued,0u)<<" ready="<<std::exchange(m.warmHits,0u)
+               <<" waited="<<std::exchange(m.warmWaits,0u)<<" waitMs="<<m.warmWait.per(1)
+               <<" takenOver="<<std::exchange(m.warmMisses,0u)<<" failed="<<std::exchange(m.warmFailed,0u)<<'\n';
     // Driver calls on game threads can overlap. These are costs observed
     // during the longest game frame, not a partition of its wall time.
     if (m.driverFrames)

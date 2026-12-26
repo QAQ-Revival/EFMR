@@ -1,6 +1,7 @@
 #pragma once
 #include "state.h"
 #include "script/scripts.h"
+#include <memory_resource>
 
 namespace ef::vk {
 std::optional<u32> index_hash(const CommandState &s,u32 first,u32 count,bool wanted);
@@ -10,6 +11,8 @@ void dispatch_vertices(PFN_vkCmdDraw next,VkCommandBuffer cmd,u32 count,u32 inst
 bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &draw,uint64_t hunt,bool indirect);
 bool vertex_draw(VkCommandBuffer cmd,CommandState &s,u32 count,u32 instances,u32 first,u32 start,uint64_t hunt,bool indirect);
 struct BatchDraw {
+    BatchDraw()=default;
+    explicit BatchDraw(std::pmr::memory_resource *arena):sets(arena) {}
     int64_t maxVertex=-1;
     Bound ib{};
     VkIndexType type{};
@@ -25,7 +28,7 @@ struct BatchDraw {
     ef::Draw draw{};
     u32 instances{},start{};
     struct Set { u32 slot; VkDescriptorSet original, replacement; std::vector<u32> offsets; };
-    std::vector<Set> sets;
+    std::pmr::vector<Set> sets;
     Bound indirect{};
     std::optional<std::array<float,4>> blendConstants;
 };

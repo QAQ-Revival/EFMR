@@ -21,8 +21,22 @@ float Machine::read_filter(Id id) {
 
 float Machine::read(Id id) {
     auto &s=program.symbols[id];
-    if (s.kind==Name::Scalar) return s.passId?pose_pass():s.val;
-    if (s.kind==Name::Parameter) return cs.params[s.slot];
+    switch (s.kind) {
+    case Name::Scalar: return s.passId?pose_pass():s.val;
+    case Name::Parameter: return cs.params[s.slot];
+    case Name::DrawNumber: return float(serial);
+    case Name::FrameNumber: return float(frameNo);
+    case Name::DrawType: case Name::SourceDrawType:
+        if (!input) return 0;
+        return (input->vertices?3.f:4.f)+(s.kind==Name::SourceDrawType && input->indirect?2.f:0.f);
+    case Name::VertexCount: return input?float(input->vertices):0;
+    case Name::IndexCount: return input?float(input->count):0;
+    case Name::FirstIndex: return input?float(input->first):0;
+    case Name::FirstVertex: return input?float(input->base):0;
+    case Name::InstanceCount: return input?float(input->instances):0;
+    case Name::FirstInstance: return input?float(input->start):0;
+    default: break;
+    }
     if (names_view(s.kind)) return read_filter(id);
     const auto &n=s.name;
     // Numeric equality still treats both zeros as equal.
@@ -53,7 +67,6 @@ float Machine::read(Id id) {
         return native && native->texture(field).data?0.f:-0.f;
     }
     if (n=="true") return 1;
-    if (n=="frame_number") return float(frameNo);
     if (n=="vs" || n=="ps") {
         if (!input) return -0.f;
         const auto vertex=n=="vs";
@@ -75,17 +88,6 @@ float Machine::read(Id id) {
         return input && (i==8?input->depth:bool(input->outputs&(1u<<i)))?0.f:-0.f;
     }
     if (n.starts_with("dxgi_format_")) return float(format_code(SV(n).substr(12)));
-    if (n=="draw_number") return float(serial);
-    if (n=="draw_type" || n=="source_draw_type") {
-        if (!input) return 0;
-        return (input->vertices?3.f:4.f)+(n=="source_draw_type" && input->indirect?2.f:0.f);
-    }
-    if (n=="vertex_count") return input?float(input->vertices):0;
-    if (n=="index_count") return input?float(input->count):0;
-    if (n=="first_index") return input?float(input->first):0;
-    if (n=="first_vertex") return input?float(input->base):0;
-    if (n=="instance_count") return input?float(input->instances):0;
-    if (n=="first_instance") return input?float(input->start):0;
     if (n=="time") return frame.time;
     if (n=="effective_dpi") return frame.dpi;
     if ((n=="rt_width" || n=="rt_height") && drawing && drawing->graphics &&
@@ -257,6 +259,8 @@ float Machine::evaluate(const Expr &e) {
     case Code::ScalarLe: return program.symbols[e.a].val<=e.value;
     case Code::ScalarGt: return program.symbols[e.a].val>e.value;
     case Code::ScalarGe: return program.symbols[e.a].val>=e.value;
+    case Code::And: return eval(e.a) && eval(e.b);
+    case Code::Or: return eval(e.a) || eval(e.b);
     case Code::Value: return read(e.a);
     case Code::Identity: {
         if (program.symbols[e.a].kind==Name::CommandList) return target(e.a)!=e.a || (program.lists.contains(e.a) && !program.lists.at(e.a).code.empty());
@@ -283,11 +287,8 @@ float Machine::evaluate(const Expr &e) {
     if (e.op==Code::Not) return !x;
     if (e.op==Code::Neg) return -x;
     if (e.op==Code::Inv) return float(~integer(x));
-    if (e.op==Code::And && !x) return 0;
-    if (e.op==Code::Or && x) return 1;
     const auto y=eval(e.b);
     switch(e.op) {
-    case Code::And: case Code::Or: return !!y;
     case Code::Add: return x+y;
     case Code::Sub: return x-y;
     case Code::Mul: return x*y;

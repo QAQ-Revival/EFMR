@@ -97,6 +97,17 @@ View Machine::source(const Address &a) {
 
 void Machine::bind(const Transfer &transfer) {
     if (transfer.to.last) return bind_range(transfer);
+    // Native command lists clear their temporary resources after each
+    // part. Skip resolving a null source, but keep first-use initialization
+    // and aliases on the normal path, and journal the clear for rollback.
+    const auto &to=transfer.to;
+    if (!transfer.from.name && !to.index && !to.offset) {
+        auto &s=program.symbols[to.name];
+        if (s.kind==Name::Resource && s.assigned && !s.alias) {
+            if (!transfer.unlessNull) assign_binding(to.name,s.resource,View{nullptr,0,0,-2});
+            return;
+        }
+    }
     auto value=original_view(transfer.from);
     const bool copying=transfer.copy || transfer.description;
     if (!select_region(value,transfer.from,copying)) {
@@ -104,6 +115,16 @@ void Machine::bind(const Transfer &transfer) {
         // This differs from explicitly clearing a binding with a null source.
         if (copying) return;
         value={};
+    }
+    // A direct REF to a geometry slot replaces the entire binding. These
+    // slots have no declaration or saved symbol state. Preserve the slow
+    // path for missing geometry, limits, aliases and partial assignments.
+    if (!copying && value && !to.index && !to.offset && program.copyLimits.empty()) {
+        const auto &s=program.symbols[to.name];
+        if (!s.alias) {
+            if (s.kind==Name::Vertices) {slots.vb[s.slot]=std::move(value);return;}
+            if (s.kind==Name::Indices) {slots.ib=std::move(value);return;}
+        }
     }
     assign(transfer,std::move(value));
 }

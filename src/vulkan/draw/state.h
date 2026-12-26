@@ -107,6 +107,7 @@ struct ComputePipeline {
     ef::Interface cs;
     std::shared_ptr<const std::vector<u32>> words;
 };
+struct WarmVariant;
 struct GraphicsPipeline {
     RestorePipeline restore;
     PassTargets targets;
@@ -135,6 +136,7 @@ struct GraphicsPipeline {
     std::vector<std::pair<VkPipeline,std::shared_ptr<CustomPipeline>>> blends;
     std::vector<std::pair<VkPipeline,std::shared_ptr<CustomPipeline>>> normals,normalBlends;
     VkPipeline wide{};
+    std::shared_ptr<WarmVariant> warmWide,warmGlow;
     bool wideTried{};
     u32 blendOffset=UINT32_MAX;
     struct Variant {

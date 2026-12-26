@@ -259,6 +259,7 @@ add_library(efruntime STATIC
   src/vulkan/draw/pipelines.cpp
   src/vulkan/draw/pipeline_snapshot.cpp src/vulkan/draw/pipeline_snapshot.h
   src/vulkan/draw/variants.cpp src/vulkan/draw/variants.h
+  src/vulkan/draw/variant_warmup.cpp src/vulkan/draw/variant_warmup.h
   src/vulkan/draw/reload.cpp
   src/vulkan/ttl/compositor.cpp src/vulkan/ttl/compositor.h src/vulkan/ttl/shader.h
   src/vulkan/ttl/sequence.cpp src/vulkan/ttl/sequence.h src/vulkan/ttl/pass.h

@@ -44,8 +44,9 @@ u32 checked_format(const View &v) {
 void Machine::check_texture(Id id,std::optional<int> element,unsigned depth,Id phase) {
     if (!input || !id) return;
     id=target(id);
-    const auto &name=program.symbols[id].name;
-    const auto pixel=slot(name,"ps-t",128);
+    const auto &symbol=program.symbols[id];
+    const auto &name=symbol.name;
+    const int pixel=symbol.kind==Name::PixelViews?symbol.slot:-1;
     u32 hash=0;
     const View *source=nullptr;
     if (element) {
@@ -58,10 +59,15 @@ void Machine::check_texture(Id id,std::optional<int> element,unsigned depth,Id p
         if (found==pool.resources.end()) return;
         source=&found->second;
     } else if (pixel>=0) {
-        source=&slots.ps[pixel];
+        // A check is not a binding. In particular, probing a whole range
+        // of empty slots must not grow each subsequent texture snapshot.
+        source=&std::as_const(slots.ps)[pixel];
         if (source->original==-1 && !source->data) {
             hash=input->imageHashes[pixel];
-            if (!hash && program.bufferCommands) source=&view(id);
+            if (!hash) {
+                if (program.bufferCommands) source=&view(id);
+                else if (program.imageCommands.empty()) return;
+            }
         }
     } else if (slot(name,"vs-t",128)>=0 || slot(name,"cs-t",128)>=0 || name.starts_with("resource") ||
                (program.bufferCommands && (name=="ib" || slot(name,"vb",16)>=0 || slot(name,"vs-cb",16)>=0 ||

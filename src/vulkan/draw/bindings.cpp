@@ -6,6 +6,7 @@
 #include "vulkan/resources/texel_views.h"
 #include "vulkan/slot.h"
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <memory_resource>
 
@@ -63,10 +64,8 @@ struct NewBinding {
     // A Mod texture bound to the game's own pixel shader as a material.
     bool material{};
 };
-using BindingChanges=std::pmr::map<u32,NewBinding>;
-using SetChanges=std::pmr::map<u32,BindingChanges>;
 
-static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const BindingChanges &changes,
+static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,std::span<const NewBinding> changes,
                      BatchDraw &draw,VkPipelineLayout extended,PoseUploads *poses,u32 textureLimit) {
     if (index>=s.sets.size()) return false;
     auto &use=s.sets[index];
@@ -81,7 +80,8 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const B
     resolved.clear();
     auto &made=draw.sets.emplace_back();
     made.slot=index;made.original=use.set;made.offsets=use.offsets;
-    for (auto &[slot,change]:changes) {
+    for (const auto &change:changes) {
+        const auto slot=change.reg->binding;
         auto reject=[&] {draw.rejectedSlot=change.reg;return false;};
         auto b=set.shape->find(slot);
         if (!b || b->descriptorCount!=1) return reject();
@@ -114,11 +114,15 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const B
             continue;
         }
         if (!buffer_type(b->descriptorType)) return reject();
-        auto v=source;
         const bool uniform=b->descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
             b->descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-        if (uniform && change.minimum && v.size()>change.minimum) v.length=change.minimum;
-        const auto bytes=v.size();
+        auto bytes=source.size();
+        ef::View clipped;
+        if (uniform && change.minimum && bytes>change.minimum) {
+            clipped=source;
+            bytes=clipped.length=change.minimum;
+        }
+        const auto &v=clipped.data?clipped:source;
         if (!bytes) return reject();
         if (change.gameBuffer.buffer && bytes>=change.minimum && bytes<=change.gameBuffer.range) {
             entry.buffer=change.gameBuffer;
@@ -209,11 +213,17 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const B
 }
 bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeline &layout,const ef::DrawSlots &slots,
                   BatchDraw &draw,PoseUploads *poses,u32 textureLimit) {
-    // Keep the ordered set/binding maps local to this packet. Both levels
-    // use the same arena. No resource pins or replacement records live here.
+    // A packet typically edits only a few bindings. Keep a single ordered
+    // run, usually appended in register order, instead of two levels of
+    // tree nodes. Touched sets include those left unchanged by a failed REF.
+    if (slots.bindings.empty()) return true;
     alignas(std::max_align_t) std::byte scratch[1536];
     std::pmr::monotonic_buffer_resource arena(scratch,sizeof scratch);
-    SetChanges changes(&arena);
+    std::pmr::vector<NewBinding> changes(&arena);
+    changes.reserve(std::min(slots.bindings.size(),sizeof scratch/sizeof(NewBinding)));
+    u32 touched=0;
+    static_assert(std::tuple_size_v<decltype(s.sets)> <= 32);
+    auto key=[](const Register &r) {return std::pair{r.set,r.binding};};
     for (const auto &[stage,i,v]:slots.bindings) {
         if (!ef::DrawSlots::changed(v,stage,i)) continue;
         const auto &regs=stage==ef::DrawSlots::VertexConstants?layout.vs.cb:
@@ -221,18 +231,12 @@ bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeli
                          stage==ef::DrawSlots::VertexViews?layout.vs.t:layout.ps.t;
         if (i>=regs.size()) continue;
         auto &r=regs[i];
+        VkBufferView texel{};
         if (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) {
             if (!v.data || v.data->image) continue;
-            const auto handle=bind_texel(cmd,s,layout,stage,r,v);
-            if (!handle) {draw.rejectedSlot=&r;return false;}
-            auto &entry=changes[r.set][r.binding];
-            if (entry.texel && entry.texel!=handle) {draw.rejectedSlot=&r;return false;}
-            entry={0,&v};
-            entry.reg=&r;
-            entry.texel=handle;
-            continue;
-        }
-        if (!buffer_type(r.type)) {
+            texel=bind_texel(cmd,s,layout,stage,r,v);
+            if (!texel) {draw.rejectedSlot=&r;return false;}
+        } else if (!buffer_type(r.type)) {
             if (!v.data->image || (r.type!=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE &&
                 r.type!=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)) continue;
             // Mod uploads create single-sample 2D views. Another pass can
@@ -241,16 +245,28 @@ bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeli
             if (v.original<0 && !v.data->imageViewSerial && !v.data->gamePixels &&
                 r.descriptors==1 && !r.sampled2D && r.imageKind!=Register::Other) continue;
         }
-        auto &bindings=changes[r.set];
-        if (stage==ef::DrawSlots::PixelConstants) {
+        if (r.set>=s.sets.size()) return false;
+        touched|=1u<<r.set;
+        auto pos=changes.end();
+        if (!changes.empty() && key(r)<=key(*changes.back().reg))
+            pos=std::lower_bound(changes.begin(),changes.end(),key(r),
+                [&](const NewBinding &b,auto k){return key(*b.reg)<k;});
+        const bool existing=pos!=changes.end() && key(*pos->reg)==key(r);
+        if (texel) {
+            if (existing && pos->texel && pos->texel!=texel) {draw.rejectedSlot=&r;return false;}
+            auto &entry=existing?*pos:*changes.emplace(pos);
+            entry={0,&v};
+            entry.reg=&r;
+            entry.texel=texel;
+            continue;
+        }
+        if (existing && stage==ef::DrawSlots::PixelConstants) {
             // D3D has independent stage slots. Vulkan can share a single
             // binding between stages. The vertex instance override must
             // survive a later pixel-stage window on that same binding.
-            if (auto existing=bindings.find(r.binding);existing!=bindings.end()) {
-                existing->second.minimum=std::max(existing->second.minimum,r.size);
-                ++rt->metrics.sharedConstants;
-                continue;
-            }
+            pos->minimum=std::max(pos->minimum,r.size);
+            ++rt->metrics.sharedConstants;
+            continue;
         }
         const VkDescriptorImageInfo *gameImage=nullptr;
         // Attachment views carry serials for target routing too, but are
@@ -273,19 +289,25 @@ bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeli
             if (it==rt->desc.imageViews.end() || it->second.serial!=v.data->imageViewSerial) continue;
             gameImage=&entry->image;
         }
-        auto &change=bindings[r.binding];
+        auto &change=existing?*pos:*changes.emplace(pos);
         change={r.size,&v,gameImage,r.readOnly};
         change.reg=&r;
         change.material=stage==ef::DrawSlots::PixelViews;
         if (v.data->bufferSerial && v.original>=0)
             change.gameBuffer=buffer_ref(s,layout,stage,r,v);
     }
-    if (changes.empty()) return true;
+    if (!touched) return true;
     if (!layout.layout) return false;
     rt->recordings[cmd].pins.push_back(layout.layout);
-    draw.sets.reserve(draw.sets.size()+changes.size());
-    for(auto &[index,bindings]:changes)
-        if (!make_set(cmd,s,index,bindings,draw,layout.layout->extended,poses,textureLimit)) return false;
+    draw.sets.reserve(draw.sets.size()+std::popcount(touched));
+    std::span<const NewBinding> pending=changes;
+    for (;touched;touched&=touched-1) {
+        const auto index=u32(std::countr_zero(touched));
+        size_t count=0;
+        while (count<pending.size() && pending[count].reg->set==index) ++count;
+        if (!make_set(cmd,s,index,pending.first(count),draw,layout.layout->extended,poses,textureLimit)) return false;
+        pending=pending.subspan(count);
+    }
     return true;
 }
 } // namespace ef::vk

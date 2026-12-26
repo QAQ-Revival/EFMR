@@ -15,7 +15,9 @@ enum class Name : unsigned char {
     Indices, Vertices, VertexConstants, PixelConstants, VertexViews, PixelViews, Output, Depth,
     ComputeViews, ComputeOutputs, ComputeConstants, ComputeOther,
     CommandList, SaveTextures, RestoreTextures, UnbindTargets,
-    SlotArray // A register family without its index, such as ps-t in ps-t[$n].
+    SlotArray, // A register family without its index, such as ps-t in ps-t[$n].
+    DrawType, SourceDrawType, DrawNumber, FrameNumber,
+    VertexCount, IndexCount, FirstIndex, FirstVertex, InstanceCount, FirstInstance
 };
 constexpr bool names_view(Name kind) {
     return kind==Name::Resource || (kind>=Name::This && kind<=Name::PixelViews) ||
@@ -40,6 +42,16 @@ inline NameClass classify(SV n) {
     if (n=="builtincommandlistunbindallrendertargets") return {Name::UnbindTargets};
     if (n=="ib") return {Name::Indices};
     if (n=="od") return {Name::Depth,8};
+    if (n=="draw_type") return {Name::DrawType};
+    if (n=="source_draw_type") return {Name::SourceDrawType};
+    if (n=="draw_number") return {Name::DrawNumber};
+    if (n=="frame_number") return {Name::FrameNumber};
+    if (n=="vertex_count") return {Name::VertexCount};
+    if (n=="index_count") return {Name::IndexCount};
+    if (n=="first_index") return {Name::FirstIndex};
+    if (n=="first_vertex") return {Name::FirstVertex};
+    if (n=="instance_count") return {Name::InstanceCount};
+    if (n=="first_instance") return {Name::FirstInstance};
     constexpr struct {SV prefix;int limit;Name kind;} registers[]{
         {"cs-t",128,Name::ComputeViews},{"cs-u",16,Name::ComputeOutputs},{"cs-cb",16,Name::ComputeConstants},
         {"vb",16,Name::Vertices},{"vs-cb",16,Name::VertexConstants},{"ps-cb",16,Name::PixelConstants},
