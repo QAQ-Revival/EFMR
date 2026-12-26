@@ -8,11 +8,14 @@
 
 namespace ef {
 namespace {
-struct OutputRange { View target; size_t offset, size; u32 padded{}; };
+struct OutputRange { View target; size_t offset, size; const Register *repack{}; };
 
 // Preserve the number of records seen by GetDimensions and the unused
 // bytes in each record, in both directions. Typed views use their VkFormat.
-void copy_records(unsigned char *dst,u32 dstStride,const unsigned char *src,u32 srcStride,size_t count) {
+void copy_records(unsigned char *dst,u32 dstStride,const unsigned char *src,u32 srcStride,size_t count,bool paired) {
+    // Only reflected pairs of vec3 have both a packed stride and an
+    // interior gap. GetDimensions still sees one record per pair.
+    if (paired) {dstStride/=2;srcStride/=2;count*=2;}
     const auto width=std::min(dstStride,srcStride);
     for (size_t i=0;i<count;++i) {
         memcpy(dst,src,width);
@@ -92,18 +95,18 @@ bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
             stats.trimmedBytes+=data.size()-r.size;
             data=data.first(r.size);
         }
-        // Records with padding between their fields are not repacked. Name
-        // the shader and slot instead of computing from shifted bytes.
-        if (r.gappedStride && v.data && v.data->stride && v.data->stride!=r.stride &&
-            reported.emplace(path,r.binding).second)
-            *log<<"Compute record layout mismatch "<<path.filename().string()<<" binding="<<r.binding
-                <<" dataStride="<<v.data->stride<<" shaderStride="<<r.stride<<" unpadded="<<r.gappedStride<<std::endl;
         size_t length=std::max<size_t>(data.size(),r.size);
         u32 packed=0;
+        if (r.gappedStride && r.packedStride && v.data && v.data->stride==r.packedStride &&
+            data.size()%r.packedStride) return false;
         if (r.packedStride && v.data && v.data->stride==r.packedStride && data.size()>=r.packedStride) {
             packed=r.packedStride;
             length=data.size()/packed*r.stride;
             ++stats.repacked;
+        } else if (r.gappedStride && v.data && v.data->stride && v.data->stride!=r.stride &&
+                   reported.emplace(path,r.binding).second) {
+            *log<<"Compute record layout mismatch "<<path.filename().string()<<" binding="<<r.binding
+                <<" dataStride="<<v.data->stride<<" shaderStride="<<r.stride<<" unpadded="<<r.gappedStride<<std::endl;
         }
         if (!length) length=std::max<size_t>(16,r.stride);
         if (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && length>65536) return false;
@@ -120,7 +123,7 @@ bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
         }
         infos.push_back({nullptr,cursor,length});
         inputs.push_back({data,packed,v.data && v.data->mapped});
-        if (r.binding>=192) outputs.push_back({v,cursor,data.size(),packed?r.stride:0});
+        if (r.binding>=192) outputs.push_back({v,cursor,data.size(),packed?&r:nullptr});
         cursor+=(length+255)&~size_t(255);
     }
     // When the source windows already have the shader layout, compare them
@@ -172,7 +175,7 @@ bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
         auto *dst=mapped+info.offset;
         const auto &[bytes,packed,deviceMapped]=inputs[i];
         stats.inputBytes+=bytes.size();
-        if (packed) copy_records(dst,r.stride,bytes.data(),packed,bytes.size()/packed);
+        if (packed) copy_records(dst,r.stride,bytes.data(),packed,bytes.size()/packed,r.gappedStride!=0);
         else {
             if (deviceMapped && !bytes.empty()) copy_mapped(dst,bytes.data(),bytes.size());
             else if (!bytes.empty()) memcpy(dst,bytes.data(),bytes.size());
@@ -212,9 +215,9 @@ bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
     for (auto &o:outputs) {
         auto dst=o.target.write();
         if (dst.size()!=o.size) return false;
-        if (o.padded) {
-            const auto stride=o.target.data->stride;
-            copy_records(dst.data(),stride,mapped+o.offset,o.padded,o.size/stride);
+        if (o.repack) {
+            const auto &r=*o.repack;
+            copy_records(dst.data(),r.packedStride,mapped+o.offset,r.stride,o.size/r.packedStride,r.gappedStride!=0);
         } else memcpy(dst.data(),mapped+o.offset,o.size);
         stats.readbackBytes+=o.size;
     }

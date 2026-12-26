@@ -142,15 +142,13 @@ u32 skipped_levels(VkFormat format,u32 width,u32 height,u32 mips,u32 limit) {
 
 u32 skipped_levels(const std::filesystem::path &file,u32 limit) {
     ImageFile source;
-    std::ifstream f;
-    if (!limit || !open_image(file,f,source) || !source.dds) return 0;
+    if (!limit || !open_image(file,source) || !source.dds) return 0;
     return skipped_levels(image_format(source.dxgi),source.width,source.height,source.mips,limit);
 }
 
 bool read_pixels(const std::filesystem::path &file,ImagePixels &out,const PixelDestination &destination,u32 limit) {
     ImageFile source;
-    std::ifstream f;
-    if (!destination || !open_image(file,f,source,destination)) return false;
+    if (!destination || !open_image(file,source,destination)) return false;
     out.width=source.width;out.height=source.height;
     out.format=image_format(source.dxgi);
     // Start at a smaller stored level. No texel is decoded or resampled.
@@ -161,12 +159,13 @@ bool read_pixels(const std::filesystem::path &file,ImagePixels &out,const PixelD
     const auto bytes=layout_bytes(out,source.mips-skip);
     if (!bytes) return false;
     if (!source.dds) return true;
-    if (skipped && !f.seekg(std::streamoff(skipped),std::ios::cur)) return false;
+    auto *f=source.dds.get();
+    if (skipped && _fseeki64(f,skipped,SEEK_CUR)) return false;
     auto dst=destination(bytes);
     if (dst.size()<bytes) return false;
     for (const auto &level:out.levels) {
         const auto size=image_bytes(out.format,level.imageExtent.width,level.imageExtent.height);
-        if (!f.read(reinterpret_cast<char *>(dst.data()+level.bufferOffset),size)) return false;
+        if (std::fread(dst.data()+level.bufferOffset,1,size,f)!=size) return false;
     }
     return true;
 }

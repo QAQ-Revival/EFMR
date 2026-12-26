@@ -45,6 +45,11 @@ run=CommandList\Model\Model
 $height=proportion($\Body\Scale)
 $head=proportion($\Body\Head)-0.96
 $current=$\Body\Scale
+$tall=proportion($\Body\Scale)>1
+$matches=$current==1.4 && $current!=0 && $current>1 && $current>=1.4 && $current<2 && $current<=1.4
+$current=0
+$changed=$current==0
+$current=$\Body\Scale
 $skipped=4
 $nodefault=proportion($skipped)
 $zero=proportion($\Body\Zero)
@@ -75,6 +80,8 @@ proportion_read=Shared/Renderer.ini,CommandListModel,$\Body\Scale,$\Body\Head
         CHECK(vm.value("$\\model\\ui")==.71f && vm.value("$\\model\\memory")==1.4f);
         CHECK(vm.value("$\\outfit\\height")==scale && vm.value("$\\outfit\\head")==head-.96f);
         CHECK(vm.value("$\\outfit\\current")==1.4f && vm.value("$\\outfit\\nodefault")==4);
+        CHECK(vm.value("$\\outfit\\tall")==float(enabled) && vm.value("$\\outfit\\matches")==1);
+        CHECK(vm.value("$\\outfit\\changed")==1);
         CHECK(vm.value("$\\body\\head")==.82f && vm.value("$\\body\\scale")==1.4f);
         CHECK(vm.persist(saved) && content(saved)==original && content(older)==legacy);
     }

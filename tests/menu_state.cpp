@@ -27,6 +27,11 @@ global $drag=0
 global $other=0
 global $pos_x=0
 global $pos_y=0
+global $mirror=0
+[KeyMirror]
+key=f7
+type=hold
+$mirror=1
 [KeyDisable]
 key=f5
 type=hold
@@ -72,9 +77,14 @@ panel=*,1,1,8,8,none
     CHECK(load() && vm.stats().features.menuState);
     Frame frame{};
     frame.width=1000;frame.height=500;
+    unsigned samples=0;
     auto tick=[&](std::string key="",float x=.14f,float y=.2f) {
         frame.cursorX=x;frame.cursorY=y;
-        frame.pressed=[key](std::string_view k){return key==k || (key=="f9" && k=="lbutton");};
+        samples=0;
+        frame.pressed=[key,&samples](std::string_view k){
+            if (k=="f7") ++samples;
+            return key==k || (key=="f9" && k=="lbutton");
+        };
         vm.present(frame);
     };
     auto get=[&](std::string name){return vm.value("$\\test\\"+name);};
@@ -82,11 +92,14 @@ panel=*,1,1,8,8,none
         return !get("open") && !get("page") && !get("down") && !get("drag") && !get("pad") && !get("x") && !get("y");
     };
     tick();
-    CHECK(reset());
+    CHECK(reset() && samples==1 && !get("mirror"));
+    // A hold and a menu toggle read one sample and track independent edges.
     tick("f7");
-    CHECK(get("open")==1 && get("page")==1 && get("before")==0 && get("after")==1);
+    CHECK(samples==1 && get("mirror")==1 && get("open")==1 && get("page")==1 && get("before")==0 && get("after")==1);
+    tick("f7");
+    CHECK(samples==1 && get("mirror")==1 && get("open")==1);
     tick("xb_right");
-    CHECK(get("before")==1 && get("pad")==1 && get("x")==130 && get("y")==90);
+    CHECK(samples==1 && !get("mirror") && get("before")==1 && get("pad")==1 && get("x")==130 && get("y")==90);
     tick("lbutton",.15f,.2f);
     CHECK(get("down")==1 && get("drag")==1 && !get("pad"));
     tick("f9");

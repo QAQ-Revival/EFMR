@@ -4,6 +4,53 @@
 #include <fstream>
 
 namespace dispatch_fixture {
+inline bool vector_pairs(ef::Kernels &kernels) {
+    using namespace ef;
+    const auto path=std::filesystem::absolute("gpu-case/vector-pairs.hlsl");
+    std::ofstream(path)<<R"(
+        struct Vertex { float3 position; float3 normal; };
+        StructuredBuffer<Vertex> inputVertices : register(t0);
+        RWStructuredBuffer<Vertex> vertices : register(u5);
+        [numthreads(1,1,1)] void main(uint i:SV_DispatchThreadID) {
+            uint n,s,m,t;
+            vertices.GetDimensions(n,s);
+            inputVertices.GetDimensions(m,t);
+            if (n==3 && m==3 && i<n)
+                vertices[i].normal+=inputVertices[i].position+inputVertices[i].normal;
+        }
+    )";
+    Compute cs{};
+    cs.groups={3,1,1};
+    auto make=[](u32 stride) {
+        auto data=std::make_shared<Data>();
+        data->stride=stride;
+        data->bytes=std::make_shared<Bytes>(stride*3);
+        return View{data};
+    };
+    for (u32 stride:{24u,32u}) {
+        auto &in=cs.inputs[0],&out=cs.uav[5];
+        in=make(stride);
+        out=make(stride);
+        for (u32 i=0;i<3;++i) {
+            const float v[]{float(i+1),2,3,4,5,float(i+6)};
+            for (auto &view:{in,out}) for (u32 j=0;j<2;++j)
+                std::memcpy(view.write().data()+i*stride+j*stride/2,v+3*j,12);
+        }
+        const auto initial=*out.data->bytes;
+        // The second call may be replayed from the padded scratch image.
+        for (int pass=0;pass<2;++pass) {
+            *out.data->bytes=initial;
+            if (!kernels.execute(path,cs)) return false;
+            for (u32 i=0;i<3;++i) {
+                const float expected[]{float(i+1),2,3,float(i+9),12,float(2*i+15)};
+                for (u32 j=0;j<2;++j)
+                    if (std::memcmp(out.read().data()+i*stride+j*stride/2,expected+3*j,12)) return false;
+            }
+        }
+    }
+    return true;
+}
+
 inline bool signed_loads(ef::Kernels &kernels) {
     using namespace ef;
     const auto path=std::filesystem::absolute("gpu-case/signed.hlsl");

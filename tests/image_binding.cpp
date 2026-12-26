@@ -10,6 +10,58 @@ template<class T> T handle(uintptr_t n){return reinterpret_cast<T>(n);}
 u32 writes{},copies{},allocated{};
 VkImageView image{};
 VkDescriptorBufferInfo uniform{};
+
+int packet_bindings() {
+    CommandState state;
+    GraphicsPipeline layout;
+    layout.layout=std::make_shared<PipelineLayout>();
+    BatchDraw draw;
+    draw.nonIndexed=true;
+    // A gap and a large offset list both split a run of descriptor sets.
+    for (u32 i:{0,1,3,4,5}) {
+        auto &original=state.sets[i];
+        original.set=handle<VkDescriptorSet>(10+i);
+        original.offsets.assign(i==4?48:i==0?2:1,100+i);
+        auto &edit=draw.sets.emplace_back(i,original.set,handle<VkDescriptorSet>(20+i));
+        edit.offsets.assign(original.offsets.size(),200+i);
+    }
+    for (u32 i:{0,1,2,3,5}) {
+        state.vb[i]={handle<VkBuffer>(10+i),100+i};
+        draw.vb[i]={handle<VkBuffer>(20+i),200+i};
+    }
+    state.sized[1]=true;state.sizes[1]=4096;
+    state.strides[2]=12;state.strides[3]=20;
+    draw.stride[2]=16;draw.stride[3]=24;
+    static bool drawn=false,valid=true;
+    static u32 sets[2]{},vertices[2]{};
+    api.CmdBindDescriptorSets=[](VkCommandBuffer,VkPipelineBindPoint,VkPipelineLayout,u32 first,u32 count,
+                                 const VkDescriptorSet *handles,u32 n,const u32 *offsets) {
+        ++sets[drawn];
+        valid&=first==0?count==2 && n==3 && offsets[0]==offsets[1] && offsets[2]==offsets[1]+1:
+            count==1 && first>=3 && first<=5 && n==(first==4?48:1);
+        for (u32 i=0;i<count;++i) valid&=handles[i]==handle<VkDescriptorSet>((drawn?10:20)+first+i);
+        valid&=n && offsets[0]==(drawn?100:200)+first && (first!=4 || offsets[n-1]==offsets[0]);
+    };
+    state.bindVertices2=[](VkCommandBuffer,u32 first,u32 count,const VkBuffer *buffers,const VkDeviceSize *offsets,
+                           const VkDeviceSize *sizes,const VkDeviceSize *strides) {
+        ++vertices[drawn];
+        for (u32 i=0;i<count;++i)
+            valid&=buffers[i]==handle<VkBuffer>((drawn?10:20)+first+i) && offsets[i]==(drawn?100:200)+first+i;
+        if (first==2) valid&=count==2 && strides && strides[0]==(drawn?12:16) && strides[1]==(drawn?20:24) && !sizes;
+        else if (first==1) valid&=drawn && count==1 && sizes && *sizes==4096 && !strides;
+        else valid=false;
+    };
+    api.CmdBindVertexBuffers=[](VkCommandBuffer,u32 first,u32 count,const VkBuffer *buffers,const VkDeviceSize *offsets) {
+        ++vertices[drawn];
+        valid&=(first==0 && count==(drawn?1:2)) || (first==5 && count==1);
+        for (u32 i=0;i<count;++i)
+            valid&=buffers[i]==handle<VkBuffer>((drawn?10:20)+first+i) && offsets[i]==(drawn?100:200)+first+i;
+    };
+    api.CmdDraw=[](VkCommandBuffer,u32,u32,u32,u32) {drawn=true;};
+    record_packet(handle<VkCommandBuffer>(3),state,layout,draw);
+    CHECK(drawn && valid && sets[0]==4 && sets[1]==4 && vertices[0]==3 && vertices[1]==4);
+    return 0;
+}
 }
 
 int main() {
@@ -198,5 +250,6 @@ int main() {
         ++rt->desc.imageRevision;
         CHECK(!facts());
     }
+    CHECK(!packet_bindings());
     std::cout<<"preserved incompatible slots and compatible game views\n";
 }

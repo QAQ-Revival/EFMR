@@ -9,7 +9,7 @@ void Machine::update_menus() {
     event.frame=frameNo;
     event.viewport={float(frame.width),float(frame.height)};
     event.cursor={frame.cursorX,frame.cursorY};
-    event.pressed=frame.pressed;
+    if (frame.pressed) event.pressed=[this](SV chord){return sample_chord(chord);};
     event.time=frame.time;
     event.scalar=[&](Id id){return eval(id);};
     event.focused=frame.focused;

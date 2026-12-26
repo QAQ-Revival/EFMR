@@ -127,20 +127,25 @@ int wmain(int argc,wchar_t **argv) {
         [numthreads(1,1,1)] void main() { InterlockedAdd(data[0],1); }
     )",VK_SHADER_STAGE_COMPUTE_BIT,error);
     if (atomic.empty() || ef::reflect(atomic).replayable) return 10;
-    // Padding between fields (Vulkan puts the second float3 at 16) is not
-    // repackable; trailing padding (a float3 alone, or followed by uints) is.
+    // Same byte counts, different fields. Only the pair of float3 can be
+    // split into two rows of 12 bytes, each padded to 16.
     auto records=ef::compile_hlsl(R"(
         struct Gap {float3 p;float3 n;};
+        struct Other {float2 p;float4 n;};
         struct Tail {float3 p;};
         struct Brow40 {float3 p;uint rest[7];};
         RWStructuredBuffer<Gap> gap : register(u0);
         RWStructuredBuffer<Tail> tail : register(u1);
         RWStructuredBuffer<Brow40> dense : register(u2);
-        [numthreads(1,1,1)] void main() { gap[0].n=gap[0].p;tail[0].p=1;dense[0].rest[6]=2; }
+        RWStructuredBuffer<Other> other : register(u3);
+        [numthreads(1,1,1)] void main() { gap[0].n=gap[0].p;tail[0].p=1;dense[0].rest[6]=2;other[0].n=3; }
     )",VK_SHADER_STAGE_COMPUTE_BIT,error);
     if (records.empty()) {std::cerr<<error;return 66;}
-    for (const auto &r:ef::reflect(records).bindings) {
-        const bool ok=r.binding==192?r.stride==32 && !r.packedStride && r.gappedStride==24:
+    const auto reflected=ef::reflect(records);
+    if (reflected.bindings.size()!=4) return 67;
+    for (const auto &r:reflected.bindings) {
+        const bool ok=r.binding==192?r.stride==32 && r.packedStride==24 && r.gappedStride==24:
+                      r.binding==195?r.stride==32 && !r.packedStride && r.gappedStride==24:
                       r.binding==193?r.stride==16 && r.packedStride==12 && !r.gappedStride:
                       r.stride==48 && r.packedStride==40 && !r.gappedStride;
         if (!ok) {std::cerr<<r.binding<<" "<<r.stride<<" "<<r.packedStride<<" "<<r.gappedStride<<'\n';return 67;}

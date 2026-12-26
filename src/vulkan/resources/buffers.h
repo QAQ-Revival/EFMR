@@ -26,6 +26,7 @@ struct Region {
         }
     };
     std::unordered_map<std::pair<VkDeviceSize,size_t>,Signature,RangeHash> regions;
+    std::span<const unsigned char> read(VkDeviceSize start,VkDeviceSize bytes) const;
 };
 struct Mapping { const unsigned char *data; VkDeviceSize offset, size; };
 struct Bound { VkBuffer buffer; VkDeviceSize offset; };

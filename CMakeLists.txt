@@ -67,7 +67,7 @@ add_library(efrules STATIC
   src/efmi/brow_field.cpp src/efmi/brow_field.h
   src/efmi/shape_key.cpp src/efmi/shape_key.h
   src/efmi/quantized_shape.cpp src/efmi/quantized_shape.h
-  src/efmi/image_file.cpp src/efmi/image_file.h
+  src/efmi/image_file.cpp src/efmi/image_file.h src/efmi/binary_file.h
   src/efmi/resources.h
   src/efmi/rules.cpp src/efmi/rules.h
   src/efmi/shader_rule.h

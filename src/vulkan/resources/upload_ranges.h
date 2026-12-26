@@ -97,17 +97,26 @@ public:
             // Never read a write-combined GPU mapping. A growing tail is
             // always written, even if it once matched a now-unused region.
             constexpr size_t block=1024;
+            // Upload consecutive changed blocks together. When every block
+            // changed, the mirror will be discarded without copying to it.
+            size_t start=0;
+            auto flush=[&](size_t end,bool retain) {
+                if (end==start) return;
+                std::memcpy(page+offset+start,data.data()+start,end-start);
+                if (retain) std::memcpy(old.prefix.get()+start,data.data()+start,end-start);
+            };
             for (size_t pos=0;pos<data.size();pos+=block) {
                 const auto n=std::min(block,data.size()-pos);
-                const auto *src=data.data()+pos;
-                auto *last=old.prefix.get()+pos;
-                if (pos+n<=old.written && !std::memcmp(last,src,n)) {unchanged+=n;continue;}
-                std::memcpy(page+offset+pos,src,n);
-                std::memcpy(last,src,n);
+                if (pos+n>old.written || std::memcmp(old.prefix.get()+pos,data.data()+pos,n)) continue;
+                flush(pos,true);
+                unchanged+=n;
+                start=pos+n;
             }
             // A fully animated stream would copy each block twice every
             // frame. Release its prefix and periodically try again.
-            if (data.size()>=4096 && unchanged<data.size()/8) {
+            const bool discard=data.size()>=4096 && unchanged<data.size()/8;
+            flush(data.size(),!discard);
+            if (discard) {
                 old.cooldown=32;
                 reserved-=old.capacity;
                 old.capacity=0;

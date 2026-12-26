@@ -108,7 +108,7 @@ void Machine::follow(Id id) {
         for (u32 row:{0u,1u,2u,6u,7u,8u}) for (size_t i=0;i<3;++i) rows[row*4+i]*=s;
         std::memcpy(data,rows,sizeof(rows));
     }
-    auto &dst=view(op.output,0,true);
+    auto &dst=view(op.output,0,Access::Replace);
     assign_binding(op.output,dst,std::move(output));
     set(op.moved,float(moved));
 }

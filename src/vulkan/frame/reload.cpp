@@ -63,6 +63,7 @@ void reload_scripts(bool pressed,bool requested) {
     // Every buffer already recorded remains pinned to its own command buffer.
     rt->uploads.reload(rt->frame);
     rt->meshes={};
+    rt->history={};
     const auto &stats=rt->scripts.stats();
     uid::configure(rt->base,rt->scripts,rt->log);
     rt->mods.configure(rt->scripts,rt->log);

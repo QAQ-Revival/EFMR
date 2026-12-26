@@ -227,10 +227,36 @@ float Machine::query(const Expr &e) {
     throw Fault{"query "+method};
 }
 
+// Outfit conditions repeatedly compare a live variable with a literal.
+// Keep the symbol ID and literal together, without caching the result.
+void Machine::specialize_comparisons() {
+    for (auto &e:program.exprs) {
+        Code op;
+        switch (e.op) {
+        case Code::Eq: op=Code::ScalarEq; break;
+        case Code::Ne: op=Code::ScalarNe; break;
+        case Code::Lt: op=Code::ScalarLt; break;
+        case Code::Le: op=Code::ScalarLe; break;
+        case Code::Gt: op=Code::ScalarGt; break;
+        case Code::Ge: op=Code::ScalarGe; break;
+        default: continue;
+        }
+        const auto &left=program.exprs[e.a],&right=program.exprs[e.b];
+        if (left.op==Code::Scalar && right.op==Code::Num)
+            e={op,left.a,0,0,right.value};
+    }
+}
+
 float Machine::evaluate(const Expr &e) {
     switch(e.op) {
     case Code::Num: return e.value;
     case Code::Scalar: return program.symbols[e.a].val;
+    case Code::ScalarEq: return program.symbols[e.a].val==e.value;
+    case Code::ScalarNe: return program.symbols[e.a].val!=e.value;
+    case Code::ScalarLt: return program.symbols[e.a].val<e.value;
+    case Code::ScalarLe: return program.symbols[e.a].val<=e.value;
+    case Code::ScalarGt: return program.symbols[e.a].val>e.value;
+    case Code::ScalarGe: return program.symbols[e.a].val>=e.value;
     case Code::Value: return read(e.a);
     case Code::Identity: {
         if (program.symbols[e.a].kind==Name::CommandList) return target(e.a)!=e.a || (program.lists.contains(e.a) && !program.lists.at(e.a).code.empty());

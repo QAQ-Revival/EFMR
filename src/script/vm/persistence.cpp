@@ -59,6 +59,8 @@ void script::Machine::initialize(const fs::path &root,const LegacyValues *legacy
         if (source.hasDefault && !source.passId && std::isfinite(source.val))
             e=Expr{Code::Num,0,0,0,source.val};
     }
+    // A frozen proportion must never be turned back into a live read.
+    specialize_comparisons();
     // DX11 and the bridge own user_config. Only the native overlay is writable.
     for (bool native:{false,true}) {
         const auto file=native?root/"efmr-user.ini":legacy_file(root);

@@ -14,7 +14,8 @@ constexpr Id none = 0;
 
 enum class Code : unsigned char {
     Num,Value,Index,Query,FloorDiv,Identity,Neg,Not,Inv,Add,Sub,Mul,Div,Rem,Pow,
-    Eq,Ne,Identical,Different,Lt,Le,Gt,Ge,Or,And,Bor,Band,Bxor,Shl,Shr,Func,Scalar
+    Eq,Ne,Identical,Different,Lt,Le,Gt,Ge,Or,And,Bor,Band,Bxor,Shl,Shr,Func,Scalar,
+    ScalarEq,ScalarNe,ScalarLt,ScalarLe,ScalarGt,ScalarGe
 };
 struct Expr {
     Code op{};

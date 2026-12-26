@@ -45,7 +45,7 @@ void Machine::apply_quantized(const Shape &shape,ShapeResult &last) {
         last.revision=last.output.data->revision;
         ++program.stats.shapeBuilds;
     }
-    auto &dst=view(shape.destination,0,true);
+    auto &dst=view(shape.destination,0,Access::Replace);
     assign_binding(shape.destination,dst,last.output);
 }
 } // namespace ef::script

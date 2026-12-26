@@ -70,8 +70,7 @@ int wmain(int argc, wchar_t **argv) {
     }
     if (mode==L"--shader-probe") return ef::audit::shader_report(std::filesystem::absolute(argv[1]));
     if (mode==L"--layout-probe") {
-        // Compute records with padding between fields, which the runtime
-        // cannot repack from tightly packed script data.
+        // Report interior gaps even when the runtime can repack them.
         ef::Scripts scripts;
         scripts.load(argv[1]);
         size_t files=0,gapped=0;
@@ -85,7 +84,8 @@ int wmain(int argc, wchar_t **argv) {
                 ++gapped;
                 const auto name=path.lexically_relative(std::filesystem::absolute(argv[1])).u8string();
                 std::cout<<"Gapped "<<reinterpret_cast<const char *>(name.c_str())
-                         <<" binding="<<r.binding<<" stride="<<r.stride<<" packed="<<r.gappedStride<<'\n';
+                         <<" binding="<<r.binding<<" stride="<<r.stride<<" packed="<<r.gappedStride
+                         <<" repack="<<bool(r.packedStride)<<'\n';
             }
         }
         std::cout<<"Layout probe shaders="<<files<<" gapped="<<gapped<<'\n';

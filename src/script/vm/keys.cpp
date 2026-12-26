@@ -6,9 +6,10 @@
 
 namespace ef::script {
 namespace {
-bool changed(KeyButton &button,const Frame &frame,const Key &key,bool live) {
+bool changed(KeyButton &button,Machine &vm,const Key &key,bool live) {
+    const auto &frame=vm.frame;
     const bool now=live && frame.focused && frame.pressed &&
-        std::any_of(button.chords.begin(),button.chords.end(),[&](const string &chord){return frame.pressed(chord);});
+        std::any_of(button.chords.begin(),button.chords.end(),[&](const string &chord){return vm.sample_chord(chord);});
     if (now!=button.sampled || frame.time<button.since) {
         button.sampled=now;
         button.since=frame.time;
@@ -151,12 +152,13 @@ void Machine::control_keys() {
 }
 
 void Machine::update_keys() {
+    for (auto &[_,sample]:chordSamples) sample.reset();
     if (!program.presets.empty()) update_presets();
     // Only menus and control actions drive script keys in menu-only mode.
     const bool live=!options.menuOnly;
     for (auto &key:program.keys) {
-        const bool forward=changed(key.forward,frame,key,live);
-        const bool back=key.type==Key::Cycle && changed(key.back,frame,key,live);
+        const bool forward=changed(key.forward,*this,key,live);
+        const bool back=key.type==Key::Cycle && changed(key.back,*this,key,live);
         if (!forward && !back) continue;
         budget=500000;
         try {

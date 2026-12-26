@@ -31,7 +31,7 @@ void copy_mapped(void *to,const void *from,size_t n) {
     // Device-local mappings complete about twice as many lines per second
     // when each line needs two loads in place of four.
     static const bool wide=wide_loads();
-    if (wide && n>=256) {
+    if (wide && n>=32+(uintptr_t(src)&16)) {
         if (uintptr_t(src)&16) {
             _mm_storeu_si128(reinterpret_cast<__m128i *>(dst),_mm_stream_load_si128((__m128i *)src));
             src+=16;dst+=16;n-=16;
@@ -40,6 +40,10 @@ void copy_mapped(void *to,const void *from,size_t n) {
             const auto a=_mm256_stream_load_si256((__m256i *)src),b=_mm256_stream_load_si256((__m256i *)(src+32));
             _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst),a);
             _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst+32),b);
+        }
+        if (n>=32) {
+            _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst),_mm256_stream_load_si256((__m256i *)src));
+            src+=32;dst+=32;n-=32;
         }
         _mm256_zeroupper();
     }
@@ -57,6 +61,9 @@ void copy_mapped(void *to,const void *from,size_t n) {
         _mm_storeu_si128(reinterpret_cast<__m128i *>(dst),_mm_stream_load_si128((__m128i *)src));
     if (n) std::memcpy(dst,src,n);
 }
+static size_t sample_offset(size_t length,size_t i) {
+    return ((length-16)*i/3)&~size_t(15);
+}
 std::array<unsigned char,64> region_sample(const unsigned char *data,size_t length) {
     std::array<unsigned char,64> result{};
     if (length<=result.size()) {
@@ -67,7 +74,7 @@ std::array<unsigned char,64> region_sample(const unsigned char *data,size_t leng
     // Ordinary loads from write-combined mappings can serialize on PCIe.
     const bool aligned=(uintptr_t(data)&15)==0;
     for (size_t i=0;i<4;++i) {
-        const auto pos=((length-16)*i/3)&~size_t(15);
+        const auto pos=sample_offset(length,i);
         auto *dst=result.data()+i*16;
         if (aligned) {
             const auto v=_mm_stream_load_si128((__m128i *)(data+pos));
@@ -76,14 +83,26 @@ std::array<unsigned char,64> region_sample(const unsigned char *data,size_t leng
     }
     return result;
 }
-u32 mapped_crc(const unsigned char *data,size_t length,u32 seed) {
+u32 mapped_crc(const unsigned char *data,size_t length,u32 seed,std::array<unsigned char,64> *sample) {
+    if (sample && length<=sample->size()) {
+        *sample=region_sample(data,length);
+        return crc32c(sample->data(),length,seed);
+    }
     alignas(64) unsigned char local[16384];
     u32 hash=seed;
-    while (length) {
-        auto chunk=std::min(length,sizeof(local));
-        copy_mapped(local,data,chunk);
+    size_t next=0;
+    for (size_t start=0;start<length;start+=sizeof(local)) {
+        const auto chunk=std::min(length-start,sizeof(local));
+        copy_mapped(local,data+start,chunk);
+        // Both the chunks and the four sample offsets are multiples of
+        // 16, so each complete sample lies in just one chunk.
+        if (sample) while (next<4) {
+            const auto pos=sample_offset(length,next);
+            if (pos>=start+chunk) break;
+            std::memcpy(sample->data()+next*16,local+(pos-start),16);
+            ++next;
+        }
         hash=crc32c(local,chunk,hash);
-        data+=chunk; length-=chunk;
     }
     return hash;
 }

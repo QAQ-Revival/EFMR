@@ -873,6 +873,7 @@ ${end} = OpLabel\n
         CHECK(reload_fixture::verify(k));
         CHECK(iteration_fixture::verify(k));
         CHECK(dispatch_fixture::verify(k));
+        CHECK(dispatch_fixture::vector_pairs(k));
         CHECK(dispatch_fixture::signed_loads(k));
     }
     depth.release(d);

@@ -7,18 +7,20 @@
 namespace ef::vk {
 std::span<const unsigned char> mapped_bytes(Bound b,VkDeviceSize bytes) {
     auto it=rt->buffers.find(b.buffer);
-    if (it==rt->buffers.end() || b.offset>=it->second.size) return {};
-    const auto &buffer=it->second;
-    auto memory=rt->mapped.find(buffer.memory);
-    if (memory==rt->mapped.end())
-        return buffer.uploaded?buffer.uploaded->read(b.offset,std::min(bytes,buffer.size-b.offset)):
-            std::span<const unsigned char>{};
-    auto &m=memory->second;
-    if (buffer.offset+b.offset<m.offset) return {};
-    auto pos=buffer.offset+b.offset-m.offset;
+    if (it==rt->buffers.end()) return {};
+    return it->second.read(b.offset,bytes);
+}
+std::span<const unsigned char> Region::read(VkDeviceSize start,VkDeviceSize bytes) const {
+    if (start>=size) return {};
+    bytes=std::min(bytes,size-start);
+    auto it=rt->mapped.find(memory);
+    if (it==rt->mapped.end())
+        return uploaded?uploaded->read(start,bytes):std::span<const unsigned char>{};
+    const auto &m=it->second;
+    if (offset+start<m.offset) return {};
+    const auto pos=offset+start-m.offset;
     if (pos>=m.size) return {};
-    auto size=std::min({bytes,buffer.size-b.offset,m.size-pos});
-    return {m.data+pos,size_t(size)};
+    return {m.data+pos,size_t(std::min(bytes,m.size-pos))};
 }
 ef::View game_view(Bound b,VkDeviceSize length,u32 stride,int id,const CommandState *recording) {
     auto buf=rt->buffers.find(b.buffer);
@@ -48,7 +50,7 @@ ef::View game_view(Bound b,VkDeviceSize length,u32 stride,int id,const CommandSt
     data->mapped=[b,length,serial] {
         auto current=rt->buffers.find(b.buffer);
         if (current==rt->buffers.end() || current->second.serial!=serial) return std::span<const unsigned char>{};
-        return mapped_bytes(b,length);
+        return current->second.read(b.offset,length);
     };
     return {data,0,size_t(length),int16_t(id)};
 }
@@ -59,13 +61,18 @@ u32 region_crc(Region &region,VkDeviceSize offset,std::span<const unsigned char>
     auto &memo=region.regions[{offset,bytes.size()}];
     if (memo.checked==rt->frame) return memo.hash;
     memo.checked=rt->frame;
-    const auto sample=ef::region_sample(bytes.data(),bytes.size());
-    if (!memo.last || memo.samples!=sample || rt->frame-memo.last>=120) {
+    if (!memo.last || rt->frame-memo.last>=120) {
+        // The full read already includes every sample, even on first use.
+        memo.hash=ef::mapped_crc(bytes.data(),bytes.size(),0,&memo.samples);
+    } else {
+        const auto sample=ef::region_sample(bytes.data(),bytes.size());
+        if (memo.samples==sample) return memo.hash;
         memo.samples=sample;
-        memo.hash=ef::mapped_crc(bytes.data(),bytes.size());
-        memo.last=rt->frame;
-        rt->metrics.hashBytes+=bytes.size();
+        memo.hash=bytes.size()<=sample.size()?ef::crc32c(sample.data(),bytes.size()):
+            ef::mapped_crc(bytes.data(),bytes.size());
     }
+    memo.last=rt->frame;
+    rt->metrics.hashBytes+=bytes.size();
     return memo.hash;
 }
 

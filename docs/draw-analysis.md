@@ -324,19 +324,25 @@ The report counts callers left visible, suppressed calls with no packets, emitte
 
 The text probe compares the recognised EFMI text layout with the installed HLSL program using the same font atlas. It checks line offsets, counts and coordinates for all alignments, short and long text, line breaks, wrapping and DPI changes. The CPU path uses advances from the immutable uploaded atlas. Unknown programs, unsupported formats, rewritten images or layouts that cannot be represented use the compute shader.
 
-Some small compute programs run on the CPU without a queue round trip. The runtime recognises each one from its source code after includes, ignoring whitespace and line comments, so any edit falls back to Vulkan. The list is the text layout, weighted bones, position and sparse position deltas, the face and owner records, hiding, height scaling, the selected head morph when it has no effect, the grid head-field morphs (16 and 40 bytes, low and high parameter rows) and Mimino's `Brow16.hlsl` and `Brow40.hlsl`. The CPU path handles at most 4096 vertices. `Brow40.hlsl` moves positions only and runs on the CPU for every case. `Brow16.hlsl` runs on the CPU only with a zero head weight. With any other weight it also re-encodes the packed normal frame, and those 10-bit codes can differ from Vulkan's at sign and fold boundaries, so it stays on Vulkan. `Brow.hlsl` also stays on Vulkan. Its 24-byte `{float3,float3}` record is 32 bytes in the Vulkan layout. See [Structured buffer records](#structured-buffer-records). The interval line counts these programs under `cpuHead` and `gpuHead`.
+Some small compute programs run on the CPU without a queue round trip. The runtime recognises the expanded shader source, ignoring whitespace and line comments. Unrecognised programs run on Vulkan. CPU implementations include text layout, weighted bones, position and sparse position deltas, face and owner records, hiding, height scaling and head morphs.
+
+The head programs include the 16- and 40-byte grid morphs, Kay's posed streams and the owner-selected variants used by Laevatain. Estella's posed variant applies its neck adjustment after the head weight, even at zero weight. It accepts up to 8192 vertices to cover the 6520-vertex fur stream. The other grid morphs accept up to 4096. Unsupported inputs fall back to Vulkan.
+
+Mimino's `Brow40.hlsl` moves positions only. `Brow16.hlsl` runs on the CPU only with a zero head weight. With any other weight it also re-encodes the packed normal frame, and those 10-bit codes can differ from Vulkan's at sign and fold boundaries, so it stays on Vulkan. `Brow.hlsl` uses Vulkan with [structured buffer repacking](#structured-buffer-records). The interval counters `cpuHead` and `gpuHead` cover only recognised head programs. Check the per-shader entries for other programs. Their times include the CPU wait for completion.
 
 `ef_audit.exe <folder> --brow-probe` compares the CPU brow programs with the HLSL in that folder on Vulkan. Each shader is copied with one added declaration, so its fingerprint no longer selects the CPU path. The inputs cover zero, positive and negative head weights, skinned and posed vertices, two palette scales and a missing head pose. It checks that positions are within 1e-6 and that untouched words are identical.
 
 ## Structured buffer records
 
-A compute shader's structured buffer uses the Vulkan layout, where a `float3` is aligned to 16 bytes. Script data is tightly packed at its own stride. If the only difference is padding at the end of each record, for example `{float3}` (16 bytes) or `{float3; uint rest[7]}` (48 bytes), the runtime expands each record before the dispatch and packs it again afterwards. It does not repack a record with padding between fields, such as `{float3; float3}`, which takes 32 bytes with the second field at 16. When such a binding receives data whose stride differs from the shader's, the dispatch still runs on the shifted bytes. The log names it once per shader and slot, and again after F10:
+A compute shader's structured buffer uses the Vulkan layout, where a `float3` is aligned to 16 bytes. Script data is tightly packed at its own stride. If the only difference is padding at the end of each record, for example `{float3}` (16 bytes) or `{float3; uint rest[7]}` (48 bytes), the runtime expands each record before the dispatch and packs it again afterwards.
+
+For two 32-bit three-component vectors at offsets 0 and 16, the runtime expands each 24-byte script record to 32 bytes and reverses the conversion on readback. The shader sees the original record count. A 32-byte input already has the shader layout. Other interior gaps still require matching script data. A mismatch is logged once per shader and slot and again after reloading. For example, an incompatible stride of 20 would produce the following line.
 
 ```
-Compute record layout mismatch Brow.hlsl binding=197 dataStride=24 shaderStride=32 unpadded=24
+Compute record layout mismatch Brow.hlsl binding=197 dataStride=20 shaderStride=32 unpadded=24
 ```
 
-`binding` uses the runtime numbering, with u0 at 192. To keep the result correct, use `float4` fields or pad the script data to the shader's stride. `ef_audit.exe <Mods> --layout-probe` compiles every compute shader that the loaded scripts dispatch and lists each binding with padding between fields. Graphics passes bind structured buffers without repacking.
+`binding` uses the runtime numbering, with u0 at 192. `ef_audit.exe <Mods> --layout-probe` compiles every compute shader that the loaded scripts dispatch and lists each binding with padding between fields. `repack=1` means the runtime supports the reported tight stride. For other layouts, use `float4` fields or pad the script data to the shader's stride. Graphics passes bind structured buffers without repacking.
 
 ## Unprovided variables
 

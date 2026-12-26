@@ -36,8 +36,9 @@ static Bound geometry(VkCommandBuffer cmd,const ef::View &v,Upload **cached=null
     if (cached) *cached=gpu.get();
     auto &recording=rt->recordings[cmd];
     if (recording.replay) recording.replay->buffers.try_emplace(gpu->buffer,gpu->bytes,gpu);
-    recording.pins.push_back(gpu);
-    return {gpu->buffer,v.offset};
+    const auto buffer=gpu->buffer;
+    recording.pins.push_back(std::move(gpu));
+    return {buffer,v.offset};
 }
 // The script replaced vb0 with its own data and left vb3, which the game
 // binds separately with a copy of vb0's layout: its previous positions.
@@ -47,8 +48,11 @@ static void previous_positions(VkCommandBuffer cmd,const CommandState &s,const e
     const auto game=s.vb[0],old=s.vb[3];
     if (!positions.data || positions.data->mapped || positions.original>=0 ||
         (old.buffer==game.buffer && old.offset==game.offset)) return;
+    const auto current=rt->buffers.find(game.buffer),prior=rt->buffers.find(old.buffer);
+    if (current==rt->buffers.end() || prior==rt->buffers.end()) return;
+    const ef::HistoryStreams::Instance instance{{current->second.serial,game.offset},{prior->second.serial,old.offset}};
     const ef::HistoryStreams::Key key{in.hash,in.first,in.count,draw.draw.first,draw.draw.count,stride,draw.draw.base};
-    const auto last=rt->history.exchange(rt->frame,key,{uint64_t(game.buffer),game.offset},positions);
+    const auto last=rt->history.exchange(rt->frame,key,instance,positions);
     if (!last.data) return;
     const auto bound=ef::HistoryStreams::same(last,positions)?draw.vb[0]:snapshot(cmd,last);
     if (!bound.buffer) return;
@@ -80,8 +84,13 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &
         draw.type=width==2?VK_INDEX_TYPE_UINT16:VK_INDEX_TYPE_UINT32;
         u32 largest=0,smallest=UINT32_MAX;
         const auto key=std::make_tuple(slots.ib.offset+size_t(draw.draw.first)*width,draw.draw.count,width);
-        if (cached && cached->bounds.contains(key)) {
-            std::tie(smallest,largest)=cached->bounds.at(key);
+        const std::pair<u32,u32> *bounds=nullptr;
+        if (cached) {
+            auto it=cached->bounds.find(key);
+            if (it!=cached->bounds.end()) bounds=&it->second;
+        }
+        if (bounds) {
+            std::tie(smallest,largest)=*bounds;
             ++rt->meshes.indexHits;
         } else {
             for (size_t i=draw.draw.first;i<uint64_t(draw.draw.first)+draw.draw.count;++i) {
@@ -187,17 +196,66 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &
     return prepare_sets(cmd,s,layout,slots,draw,poses,textureLimit);
 }
 
+// Combine adjacent edits only. Dynamic offsets follow set order, then the
+// original binding order within each set. A large set can always go alone.
+static void bind_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeline &layout,
+                      const BatchDraw &draw,bool restore) {
+    std::array<VkDescriptorSet,std::tuple_size_v<decltype(s.sets)>> handles;
+    std::array<u32,32> offsets;
+    auto dynamic=[&](const BatchDraw::Set &set) -> const auto & {
+        return restore?s.sets[set.slot].offsets:set.offsets;
+    };
+    for (size_t i=0;i<draw.sets.size();) {
+        const auto &first=draw.sets[i++];
+        const auto &initial=dynamic(first);
+        handles[0]=restore?first.original:first.replacement;
+        u32 count=1;
+        auto n=initial.size();
+        while (i<draw.sets.size() && draw.sets[i].slot==first.slot+count) {
+            const auto &next=draw.sets[i];
+            const auto &added=dynamic(next);
+            if (n+added.size()>offsets.size()) break;
+            if (count==1) std::copy(initial.begin(),initial.end(),offsets.begin());
+            std::copy(added.begin(),added.end(),offsets.begin()+n);
+            n+=added.size();
+            handles[count++]=restore?next.original:next.replacement;
+            ++i;
+        }
+        api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout.layout->layout,
+            first.slot,count,handles.data(),u32(n),count==1?initial.data():offsets.data());
+    }
+}
+
+// A range has one optional size array and one optional stride array. Keep
+// the game's unsized and static bindings untouched when restoring a run.
+static void bind_vertices(VkCommandBuffer cmd,const CommandState &s,const BatchDraw &draw,bool restore) {
+    const auto &streams=restore?s.vb:draw.vb;
+    const auto &strides=restore?s.strides:draw.stride;
+    constexpr auto slots=std::tuple_size_v<decltype(draw.vb)>;
+    std::array<VkBuffer,slots> buffers;
+    std::array<VkDeviceSize,slots> offsets;
+    for (u32 i=0;i<slots;) {
+        if (!draw.vb[i].buffer) {++i;continue;}
+        const auto first=i;
+        const bool sized=restore && s.sized[i],stride=draw.stride[i]!=0;
+        do {
+            buffers[i-first]=streams[i].buffer;
+            offsets[i-first]=streams[i].offset;
+            ++i;
+        } while (i<slots && draw.vb[i].buffer && sized==(restore && s.sized[i]) && stride==(draw.stride[i]!=0));
+        if (sized || stride) s.bindVertices2(cmd,first,i-first,buffers.data(),offsets.data(),
+            sized?s.sizes.data()+first:nullptr,stride?strides.data()+first:nullptr);
+        else api.CmdBindVertexBuffers(cmd,first,i-first,buffers.data(),offsets.data());
+    }
+}
+
 void record_packet(VkCommandBuffer cmd, const CommandState &s, const GraphicsPipeline &layout, const BatchDraw &draw) {
-    for (auto &set:draw.sets) api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
-        layout.layout->layout,set.slot,1,&set.replacement,u32(set.offsets.size()),set.offsets.data());
+    bind_sets(cmd,s,layout,draw,false);
     if (draw.pipeline) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,draw.pipeline);
     if (draw.blendConstants) api.CmdSetBlendConstants(cmd,draw.blendConstants->data());
     if (draw.extra) api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
         layout.layout->extended,layout.layout->extras,1,&draw.extra,0,nullptr);
-    for (u32 i=0;i<draw.vb.size();++i) if (draw.vb[i].buffer) {
-        if (draw.stride[i]) s.bindVertices2(cmd,i,1,&draw.vb[i].buffer,&draw.vb[i].offset,nullptr,&draw.stride[i]);
-        else api.CmdBindVertexBuffers(cmd,i,1,&draw.vb[i].buffer,&draw.vb[i].offset);
-    }
+    bind_vertices(cmd,s,draw,false);
     if (draw.ib.buffer) api.CmdBindIndexBuffer(cmd,draw.ib.buffer,draw.ib.offset,draw.type);
     if (draw.indirect.buffer)
         api.CmdDrawIndexedIndirect(cmd,draw.indirect.buffer,draw.indirect.offset,1,sizeof(VkDrawIndexedIndirectCommand));
@@ -207,17 +265,9 @@ void record_packet(VkCommandBuffer cmd, const CommandState &s, const GraphicsPip
         if (s.indexSize) s.bindIndex2(cmd,s.ib.buffer,s.ib.offset,s.indexSize,s.type);
         else api.CmdBindIndexBuffer(cmd,s.ib.buffer,s.ib.offset,s.type);
     }
-    for (u32 i=0;i<draw.vb.size();++i) if (draw.vb[i].buffer) {
-        if (s.sized[i] || draw.stride[i]) s.bindVertices2(cmd,i,1,&s.vb[i].buffer,&s.vb[i].offset,
-            s.sized[i]?&s.sizes[i]:nullptr,draw.stride[i]?&s.strides[i]:nullptr);
-        else api.CmdBindVertexBuffers(cmd,i,1,&s.vb[i].buffer,&s.vb[i].offset);
-    }
+    bind_vertices(cmd,s,draw,true);
     if (draw.pipeline) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,game_pipeline(s.pipeline));
     if (draw.blendConstants && layout.dynamicBlend) api.CmdSetBlendConstants(cmd,s.blendConstants->data());
-    for (auto &set:draw.sets) {
-        auto &offsets=s.sets[set.slot].offsets;
-        api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout.layout->layout,set.slot,
-            1,&set.original,u32(offsets.size()),offsets.data());
-    }
+    bind_sets(cmd,s,layout,draw,true);
 }
 } // namespace ef::vk

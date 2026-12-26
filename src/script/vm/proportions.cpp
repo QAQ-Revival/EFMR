@@ -106,7 +106,7 @@ void Machine::apply_proportions(Id id) {
             if (!run_small(SmallKernel::HeightRows,local)) throw Fault{"height transform"};
         }
     }
-    auto &dst=view(op.output,0,true);
+    auto &dst=view(op.output,0,Access::Replace);
     assign_binding(op.output,dst,std::move(output));
 }
 } // namespace ef::script

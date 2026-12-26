@@ -69,7 +69,7 @@ void Controller::release_toggle_alias(std::string_view key) {
         // Preserve the author's primary shortcut and gamepad controls.
         if (b.event!=Event::Toggle || b.chords.size()<2) continue;
         const std::string_view first=b.chords.front();
-        if (first.starts_with("xb_") || first.starts_with("ps_") || first.starts_with("sw_")) continue;
+        if (first.starts_with("xb_") || first.starts_with("ps_") || first.starts_with("ns_")) continue;
         b.chords.erase(std::remove_if(b.chords.begin()+1,b.chords.end(),[&](std::string_view s) {
             if (s.starts_with("vk_")) s.remove_prefix(3);
             return s==key;

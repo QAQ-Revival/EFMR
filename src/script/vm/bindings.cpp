@@ -14,7 +14,8 @@ Id Machine::indexed_slot(Id id,Id index) {
     return program.element(id,unsigned(value));
 }
 
-View &Machine::view(Id id,Id index,bool assign) {
+View &Machine::view(Id id,Id index,Access access) {
+    const bool assign=access!=Access::Read;
     id=target(id);
     auto &symbol=program.symbols[id];
     if (!id) return symbol.resource;
@@ -33,7 +34,7 @@ View &Machine::view(Id id,Id index,bool assign) {
     }
     if (index) {
         auto resolved=indexed_slot(id,index);
-        if (resolved!=id) return view(resolved,0,assign);
+        if (resolved!=id) return view(resolved,0,access);
         return pool_item(id,pool_index(id,eval(index),assign));
     }
     View *result=nullptr;
@@ -45,7 +46,7 @@ View &Machine::view(Id id,Id index,bool assign) {
     case Name::This:
         if (!checkedTexture.id) return symbol.resource;
         if (checkedTexture.element) return pool_item(checkedTexture.id,*checkedTexture.element);
-        return view(checkedTexture.id,0,assign);
+        return view(checkedTexture.id,0,access);
     case Name::ComputeViews: computeTouched=true;return cs.inputs[i];
     case Name::ComputeOutputs: computeTouched=true;return cs.uav[i];
     case Name::ComputeConstants: computeTouched=true;return cs.cb[i];
@@ -59,7 +60,9 @@ View &Machine::view(Id id,Id index,bool assign) {
     case Name::Output: case Name::Depth: result=&targets[i];break;
     default: return symbol.resource;
     }
-    if (result->original==-1 && !result->data) {
+    // A whole-slot assignment overwrites the old game view immediately.
+    // Region writes and reads still need the currently bound resource.
+    if (access!=Access::Replace && result->original==-1 && !result->data) {
         if (input && input->resolve) *result=input->resolve(symbol.name);
         if (!*result) result->original=-2;
     }
@@ -166,7 +169,7 @@ void Machine::assign(const Transfer &transfer,View value,std::optional<int> elem
     if (!value && transfer.from.name && (program.symbols[to.name].kind==Name::Indices ||
         program.symbols[to.name].name.starts_with("vb")) && program.symbols[transfer.from.name].kind==Name::Resource &&
         !program.declarations.contains(transfer.from.name)) throw Fault{"unknown geometry resource"};
-    View &dst=element?pool_item(to.name,*element):view(to.name,to.index,true);
+    View &dst=element?pool_item(to.name,*element):view(to.name,to.index,to.offset?Access::Update:Access::Replace);
     if (&dst==&program.symbols[none].resource) return;
     // REF aliases storage, but each declared resource may have its
     // own interpretation of those bytes, including a sampled sRGB view

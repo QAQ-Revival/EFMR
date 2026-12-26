@@ -7,15 +7,17 @@
 
 namespace ef {
 using Microsoft::WRL::ComPtr;
-static bool read_dds_header(std::ifstream &f,ImageFile &out) {
+static bool read_dds_header(ImageFile &out) {
+    auto *f=out.dds.get();
+    // The four-byte magic has already been consumed.
     u32 h[32]{};
-    if (!f.read(reinterpret_cast<char *>(h),sizeof(h)) || h[1]!=124 || h[19]!=32 ||
+    if (std::fread(h+1,sizeof(u32),31,f)!=31 || h[1]!=124 || h[19]!=32 ||
         !h[3] || !h[4] || h[3]>16384 || h[4]>16384 || (h[28]&0x200)) return false;
     out.width=h[4];out.height=h[3];
     switch(h[21]) {
     case 0x30315844: {
         u32 extra[5]{};
-        if (!f.read(reinterpret_cast<char *>(extra),sizeof(extra)) || extra[1]!=3 || extra[3]!=1) return false;
+        if (std::fread(extra,sizeof(extra),1,f)!=1 || extra[1]!=3 || extra[3]!=1) return false;
         out.dxgi=extra[0]; break;
     }
     case 0x31545844: out.dxgi=71;break;
@@ -27,7 +29,6 @@ static bool read_dds_header(std::ifstream &f,ImageFile &out) {
     default: return false;
     }
     out.mips=std::max(1u,h[7]);
-    out.dds=true;
     return out.mips<=std::bit_width(std::max(out.width,out.height));
 }
 
@@ -44,11 +45,15 @@ static bool srgb_png(IWICBitmapFrameDecode *frame) {
     return gamma;
 }
 
-bool open_image(const std::filesystem::path &file,std::ifstream &f,ImageFile &out,const PixelDestination &pixels) {
-    f.open(file,std::ios::binary);
+bool open_image(const std::filesystem::path &file,ImageFile &out,const PixelDestination &pixels) {
+    auto f=open_binary(file);
     u32 magic{};
-    if (!f.read(reinterpret_cast<char *>(&magic),4)) return false;
-    if (magic==0x20534444) {f.seekg(0);return read_dds_header(f,out);}
+    if (!f || std::fread(&magic,sizeof(magic),1,f.get())!=1) return false;
+    if (magic==0x20534444) {
+        out.dds=std::move(f);
+        return read_dds_header(out);
+    }
+    f.reset();
     struct Apartment {
         HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
         ~Apartment(){if (SUCCEEDED(hr)) CoUninitialize();}

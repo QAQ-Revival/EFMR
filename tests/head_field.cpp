@@ -1,4 +1,5 @@
 #include "efmi/small_kernels.h"
+#include <cmath>
 #include <cstring>
 #include <iostream>
 
@@ -22,10 +23,11 @@ Point get(const ef::View &v,size_t i) {
 
 int main() {
     using enum ef::SmallKernel;
-    for (auto kernel:{Head16,Head40,HeadHigh16,HeadHigh40}) {
+    for (auto kernel:{Head16,Head40,HeadHigh16,HeadHigh40,SelectedMorph,SelectedMorph40,NeckMorph}) {
         ef::Compute cs;
         bool high=kernel==HeadHigh16 || kernel==HeadHigh40;
-        unsigned stride=kernel==Head16 || kernel==HeadHigh16?16:40;
+        bool selected=kernel==SelectedMorph || kernel==SelectedMorph40;
+        unsigned stride=kernel==Head40 || kernel==HeadHigh40 || kernel==SelectedMorph40?40:16;
         cs.groups={1,1,1};
         cs.cb[0]=buffer(16,16);
         auto &grid=cs.inputs[high?114:2];
@@ -38,6 +40,15 @@ int main() {
         auto &bones=cs.inputs[0];
         // Rotation around Z with translation (2,1,0) after removing scale.
         put(bones,1,{0,-2,0,4});put(bones,2,{2,0,0,2});put(bones,3,{0,0,2,0});
+        if (selected) {
+            auto &owner=cs.inputs[1];
+            owner=buffer(4,16);
+            put(owner,0,{1,1,0,0});
+            put(owner,1,{0,-1,0,2});put(owner,2,{1,0,0,1});put(owner,3,{0,0,1,0});
+            cs.inputs[0]={};
+            p[0]=p[1]=p[3]=0;
+            p[2]=.5f;
+        }
         auto &v=cs.uav[5];
         v=buffer(65,stride);
         std::fill(v.data->bytes->begin(),v.data->bytes->end(),0x55);
@@ -51,18 +62,35 @@ int main() {
             CHECK(!std::memcmp(v.read().data()+i*stride+12,before.read().data()+i*stride+12,stride-12));
         auto saved=*v.data->bytes;
         p[high?5:3]=0;
+        if (selected) put(cs.inputs[1],0,{1,0,0,0});
         CHECK(ef::run_small(kernel,cs) && *v.data->bytes==saved);
+        if (selected) {
+            put(cs.inputs[1],0,{1,1,0,0});
+            put(cs.inputs[1],3,{0,0,0,0});
+            CHECK(!ef::run_small(kernel,cs) && *v.data->bytes==saved);
+        }
         ef::u32 flags=33;
         std::memcpy(cs.cb[0].write().data()+76,&flags,4);
         put(v,0,{.5f,2,.25f,7});
         CHECK(ef::run_small(kernel,cs));
         CHECK((get(v,0)==Point{.75f,2.5f,.375f,7}));
+        if (kernel==NeckMorph) {
+            p[1]=0;
+            v=buffer(6520,16);
+            cs.groups={102,1,1};
+            put(v,6519,{1,2,1.384f,12});
+            CHECK(ef::run_small(kernel,cs));
+            CHECK(std::abs(get(v,6519)[2]-1.376f)<1e-6f && get(v,6519)[3]==12);
+            p[1]=.5f;
+            put(v,0,{0,0,1,3});
+            CHECK(ef::run_small(kernel,cs) && std::abs(get(v,0)[2]-1.484f)<1e-6f);
+        }
         saved=*v.data->bytes;
         grid.length=16*11;
         CHECK(!ef::run_small(kernel,cs) && *v.data->bytes==saved);
         grid.length=0;
-        cs.groups[0]=100;
-        v=buffer(4097,stride);
+        cs.groups[0]=150;
+        v=buffer(kernel==NeckMorph?8193:4097,stride);
         CHECK(!ef::run_small(kernel,cs));
     }
     // Mimino's brow programs. A zero head weight leaves the neck offset of

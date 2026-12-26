@@ -14,7 +14,7 @@ std::optional<u32> index_hash(const CommandState &s,u32 first,u32 count,bool wan
     if ((s.indexSize && end>s.indexSize) || s.ib.offset>ib->second.size || end>ib->second.size-s.ib.offset) return {};
     const auto offset=s.ib.offset+uint64_t(first)*width,bytes=uint64_t(count)*width;
     const auto local=local_indices(s);
-    const auto data=local?local->read(offset,bytes):mapped_bytes({s.ib.buffer,offset},bytes);
+    const auto data=local?local->read(offset,bytes):ib->second.read(offset,bytes);
     if (data.size()!=bytes) {if (wanted) ++rt->metrics.unmapped;return {};}
     if (wanted) ++rt->metrics.tested;
     // Unsubmitted contents must never populate the shared per-frame memo.

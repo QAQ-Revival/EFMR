@@ -19,6 +19,16 @@ int main() {
             std::memcpy(expected.data()+16*i,bytes+off+(((n-16)*i/3)&~size_t(15)),16);
         CHECK(ef::region_sample(bytes+off,n)==expected);
     }
+    // A full refresh must produce the same sample as the per-frame probe,
+    // including a shrinking range and samples exactly on a chunk boundary.
+    std::vector<unsigned char> mapped(65536);
+    for (size_t i=0;i<mapped.size();++i) mapped[i]=static_cast<unsigned char>(i*23+(i>>9));
+    std::array<unsigned char,64> sample;
+    for (unsigned off:{0,2,15,16,24}) for (unsigned n:{65501,49168,32784,16385,16384,16383,65,64,48,32,6,0}) {
+        const auto *src=mapped.data()+off;
+        CHECK(ef::mapped_crc(src,n,37,&sample)==ef::crc32c(src,n,37));
+        CHECK(sample==ef::region_sample(src,n));
+    }
     fs::path root = "fixtures";
     fs::create_directories(root / "DISABLED-sample");
     std::ofstream(root / "DISABLED-sample/a.ini") << "[TextureOverrideA]\nhash=12345678\nhandling=skip\n";

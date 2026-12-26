@@ -19,11 +19,18 @@ struct HistoryStreams {
             return crc32c(&k,sizeof(k));
         }
     };
-    // The game's own current-position binding names one instance of the
-    // mesh during a frame. All passes of that instance bind the same one.
+    struct Stream {
+        uint64_t serial{},offset{};
+        bool operator==(const Stream &) const = default;
+    };
     struct Instance {
-        uint64_t buffer{},offset{};
+        Stream position,history;
         bool operator==(const Instance &) const = default;
+        // A new instance can be drawn before the returning one. Accept
+        // either a stable pair or the game's rotation of vb0 into vb3.
+        bool follows(const Instance &prior) const {
+            return *this==prior || history==prior.position;
+        }
     };
     struct Entry {
         View positions;
@@ -69,7 +76,7 @@ struct HistoryStreams {
         }
         if (entry->second.ambiguous) return {};
         auto found=previous.find(key);
-        if (found==previous.end() || found->second.ambiguous ||
+        if (found==previous.end() || found->second.ambiguous || !instance.follows(found->second.instance) ||
             found->second.positions.size()!=positions.size()) return {};
         return found->second.positions;
     }

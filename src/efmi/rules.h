@@ -51,6 +51,6 @@ struct Program {
 u32 crc32c(const void *data, size_t length, u32 seed=0);
 void copy_mapped(void *to,const void *from,size_t length);
 std::array<unsigned char,64> region_sample(const unsigned char *data,size_t length);
-u32 mapped_crc(const unsigned char *data,size_t length,u32 seed=0);
+u32 mapped_crc(const unsigned char *data,size_t length,u32 seed=0,std::array<unsigned char,64> *sample=nullptr);
 Program load(const std::filesystem::path &mods);
 }

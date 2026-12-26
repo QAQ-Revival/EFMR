@@ -4,7 +4,6 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
-#include <fstream>
 
 namespace ef {
 void Data::identify_game_view(uint64_t serial,uint64_t offset,uint64_t size) {
@@ -17,8 +16,7 @@ void Data::dimensions() {
     if (!image || file.empty() || fileInspected) return;
     fileInspected=true;
     ImageFile info;
-    std::ifstream stream;
-    if (!open_image(file,stream,info)) return;
+    if (!open_image(file,info)) return;
     if (!width) width=info.width;
     if (!height) height=info.height;
     mips=info.mips;
@@ -27,12 +25,12 @@ void Data::dimensions() {
 bool Data::load() {
     if (bytes) return !bytes->empty();
     if (file.empty() || image) return false;
-    std::ifstream f(file, std::ios::binary | std::ios::ate);
-    auto length = f.tellg();
-    if (length <= 0 || length > 256ll*1024*1024) return false;
+    auto f=open_binary(file);
+    if (!f || _fseeki64(f.get(),0,SEEK_END)) return false;
+    const auto length=_ftelli64(f.get());
+    if (length<=0 || length>256ll*1024*1024 || _fseeki64(f.get(),0,SEEK_SET)) return false;
     bytes=std::make_shared<Bytes>(size_t(length));
-    f.seekg(0);
-    if (!f.read(reinterpret_cast<char *>(bytes->data()), length)) { bytes.reset(); return false; }
+    if (std::fread(bytes->data(),1,bytes->size(),f.get())!=bytes->size()) {bytes.reset();return false;}
     return true;
 }
 size_t View::size() const {

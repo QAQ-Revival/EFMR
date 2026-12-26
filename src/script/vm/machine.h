@@ -235,11 +235,14 @@ struct Machine {
     std::array<u32,5> indirect_arguments(const Instruction &i);
     void dispatch_shader(const List &list,const Instruction &i);
     void present_frame(const Frame &f);
+    void specialize_comparisons();
     // Most operands are plain numbers and variables. Read those in place.
     float eval(Id id) {
         const auto &e=program.exprs[id];
         if (e.op==Code::Num) return e.value;
-        return e.op==Code::Scalar?program.symbols[e.a].val:evaluate(e);
+        if (e.op==Code::Scalar) return program.symbols[e.a].val;
+        if (e.op==Code::ScalarEq) return program.symbols[e.a].val==e.value;
+        return evaluate(e);
     }
     float evaluate(const Expr &e);
     float read(Id id);
@@ -247,7 +250,8 @@ struct Machine {
     float query(const Expr &e);
     void set(Id id,float value);
     Id indexed_slot(Id id,Id index);
-    View &view(Id id,Id index=0,bool assign=false);
+    enum class Access { Read, Update, Replace };
+    View &view(Id id,Id index=0,Access access=Access::Read);
     View source(const Address &a);
     View original_view(const Address &a);
     bool select_region(View &view,const Address &a,bool copying);
@@ -264,6 +268,14 @@ struct Machine {
         ++program.stats.errors;
         if (program.failures.size()<512 || program.failures.contains(reason)) ++program.failures[reason];
         if (out) { out->failed=true; if (out->reason.empty()) out->reason=reason; }
+    }
+    // Chord names belong to the bindings, immutable from initialization
+    // until reload. Only the latched input is shared, never the press edge.
+    std::unordered_map<SV,std::optional<bool>> chordSamples;
+    bool sample_chord(SV chord) {
+        auto &sample=chordSamples[chord];
+        if (!sample) sample=frame.pressed(chord);
+        return *sample;
     }
 };
 } // namespace ef::script

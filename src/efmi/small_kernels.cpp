@@ -39,11 +39,14 @@ SmallKernel recognize_kernel(std::string_view s) {
     case 0xaa6ef394125c1fc2ull: return SmallKernel::Owner;
     case 0x8b512770452e5e91ull: return SmallKernel::OwnerOffset;
     case 0xa4d1ff8b7cee77f9ull: return SmallKernel::OwnerSelect;
-    case 0x54477ff739362acbull:
-    case 0x88ad643830416223ull: return SmallKernel::SelectedMorph;
+    case 0x54477ff739362acbull: return SmallKernel::SelectedMorph;
+    case 0x88ad643830416223ull: return SmallKernel::SelectedMorph40;
+    case 0xe9072335734d90f3ull: return SmallKernel::NeckMorph;
     // HeadField at t2 with row 0, or t114 with rows 245 and 246.
     // These fingerprints include the expanded interpolation function.
+    case 0x2866dba8e2048236ull: // Kay, one untouched word after position
     case 0x4516ae4b96b752ecull: return SmallKernel::Head16;
+    case 0xb764b162f8e25640ull: // Kay, seven untouched words
     case 0x9c4c5a66072b296aull:
     case 0x060f58213809555cull: return SmallKernel::Head40;
     case 0xa303fa7613dac1e9ull:
@@ -51,8 +54,7 @@ SmallKernel recognize_kernel(std::string_view s) {
     case 0xfc620b41d9eb35f9ull:
     case 0xac23c485e9e0293full: return SmallKernel::HeadHigh40;
     // Mimino's BrowDeform with its analytic head field (16 and 40 bytes).
-    // Brow.hlsl (24 bytes) stays on Vulkan: its {float3,float3} record is 32
-    // bytes there and the runtime does not repack an interior padding.
+    // Brow.hlsl (24 bytes) uses the Vulkan path with paired vec3 packing.
     case 0xf43289acabcee899ull: return SmallKernel::Brow16;
     case 0x82af6e3ede3e492full: return SmallKernel::Brow40;
     default:return SmallKernel::None;
@@ -111,14 +113,14 @@ bool run_small(SmallKernel kernel,Compute &cs) {
     if (kernel==SmallKernel::Brow16) return deform_brow(BrowLayout::Frame16,cs);
     if (kernel==SmallKernel::Brow40) return deform_brow(BrowLayout::Config40,cs);
     if (kernel==SmallKernel::OwnerSelect) return select_owner(cs);
-    if (kernel==SmallKernel::SelectedMorph) {
-        // Only the shader's no-op branch is specialized. Keep the complete
-        // GPU program for a selected instance with a valid head transform.
+    if (kernel==SmallKernel::NeckMorph) return transform_head(HeadLayout::Neck16,cs);
+    if (kernel==SmallKernel::SelectedMorph || kernel==SmallKernel::SelectedMorph40) {
         const auto selected=cs.inputs[1].read();
         float flags[2];
         if (selected.size()<sizeof(flags) || !cs.uav[5].data || cs.uav[5].data->mapped || !cs.uav[5].size()) return false;
         memcpy(flags,selected.data(),sizeof(flags));
-        return flags[0]==0 || flags[1]==0;
+        if (flags[0]==0 || flags[1]==0) return true;
+        return transform_head(kernel==SmallKernel::SelectedMorph?HeadLayout::Selected16:HeadLayout::Selected40,cs);
     }
     const bool owner=kernel==SmallKernel::Owner || kernel==SmallKernel::OwnerOffset;
     auto &output=cs.uav[owner?6:0];

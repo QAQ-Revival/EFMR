@@ -225,6 +225,10 @@ int main() {
         gpu[256]=42;
         CHECK(upload(256)==4097 && saved==0);
         CHECK(upload(256)==0 && saved==4097);
+        // Two adjacent dirty blocks, a gap and a partial final run.
+        for (size_t i:{0,1024,3072,4096}) ++source[i];
+        CHECK(upload(256)==3073 && saved==1024);
+        CHECK(upload(256)==0 && saved==4097);
     }
     {
         ef::UploadRanges history;
@@ -333,7 +337,7 @@ int main() {
         CHECK(!ef::HistoryStreams::mirrored(colour,3,0) && !ef::HistoryStreams::mirrored(plain,3,0));
         ef::HistoryStreams history;
         const ef::HistoryStreams::Key key{0x7289c46d,0,1878,0,1878,40,0};
-        const ef::HistoryStreams::Instance a{1,0},b{1,4096};
+        const ef::HistoryStreams::Instance a{{1,0},{2,0}},b{{1,4096},{2,4096}};
         auto script=allocate(800);
         word<float>(script,0)=1;
         auto f1=script.record();
@@ -352,6 +356,12 @@ int main() {
         // Another window size or a skipped frame is unknown history.
         CHECK(!history.exchange(7,key,a,allocate(400)).data && !history.exchange(9,key,a,f2).data);
         CHECK(history.exchange(10,key,a,f2).data && history.previous.size()==1);
+        // A new instance arrives first. It cannot borrow a's old positions.
+        CHECK(!history.exchange(11,key,b,f1).data && !history.exchange(11,key,a,f2).data);
+        CHECK(!history.exchange(12,key,a,f1).data);
+        const ef::HistoryStreams::Instance rotated{{3,0},{1,0}};
+        CHECK(history.exchange(13,key,rotated,f2).data==f1.data);
+        CHECK(!history.exchange(14,key,{{4,0},{5,0}},f2).data);
     }
     auto saved=uv.record(), copy=uv.copy();
     CHECK(saved.data==uv.record().data && saved.read().data()==uv.read().data());

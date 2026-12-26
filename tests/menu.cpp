@@ -62,6 +62,11 @@ struct Simulation {
 };
 
 int controls() {
+    auto pad=panel();
+    pad.bindings[1].chords={"ns_plus","f6"};
+    Controller controller{std::move(pad)};
+    controller.release_toggle_alias("f6");
+    CHECK(controller.bindings()[1].chords.size()==2);
     Simulation s;
     CHECK(s.frame("vk_lbutton").items.empty());
     s.input.character=true;

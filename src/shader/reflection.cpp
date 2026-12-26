@@ -7,7 +7,7 @@
 namespace ef {
 namespace {
 // A DX structured element can be tightly packed while its SPIR-V array
-// requires tail padding. Only expand records whose fields remain contiguous.
+// requires tail padding. This check covers contiguous fields only.
 u32 packed_stride(const SpvReflectBlockVariable &element) {
     if (!element.member_count) {
         if (element.numeric.matrix.column_count) return 0;
@@ -237,6 +237,16 @@ Interface reflect(std::span<const u32> words) {
                         tight+=size;
                     }
                     if (tight && tight<r.stride) r.gappedStride=tight;
+                    // A pair of three-component vectors can be copied as two
+                    // independently padded rows. Size alone also matches other
+                    // layouts, e.g. float2 followed by float4.
+                    const auto triple=[](const SpvReflectBlockVariable &v) {
+                        return !v.member_count && !v.array.dims_count && !v.numeric.matrix.column_count &&
+                            v.numeric.scalar.width==32 && v.numeric.vector.component_count==3;
+                    };
+                    if (r.gappedStride==24 && r.stride==32 && member.member_count==2 &&
+                        member.members[0].offset==0 && member.members[1].offset==16 &&
+                        triple(member.members[0]) && triple(member.members[1])) r.packedStride=tight;
                 }
             }
         }
